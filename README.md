@@ -114,3 +114,55 @@ In **Plex Settings → Webhooks → Add Webhook**:
 
 - **Reporting vulnerabilities**: Please report security issues privately via [GitHub Security Advisories](https://github.com/fabsau/sweeparr/security/advisories/new) instead of opening a public issue.
 - **License**: MIT — see [`LICENSE`](LICENSE).
+
+## Uploads after an import
+
+Sweeparr can queue exact local files from Sonarr, Radarr, and other supported import webhooks after Plex verifies them. Uploads are opt-in per media server. The Uploads page shows the queue, progress, ETA, and finished transfers. It also lets operators pause the queue and retry eligible jobs.
+
+Configure the upload worker under `servers[].scanner.uploads` in YAML. Run an authenticated, dedicated rclone RC service on a private network. Give rclone and Sweeparr access to the same staging directory at the same path and with the same UID. Keep staging private and on the source filesystem. Sweeparr stages uploads with hard links, so the file is stored only once locally.
+
+```yaml
+scanner:
+  uploads:
+    enabled: true
+    rclone_url: http://rclone-uploads:5572
+    rclone_user: sweeparr
+    rclone_password_file: /run/secrets/rclone-uploads-password
+    staging_dir: /media/upload-staging
+    minimum_age_seconds: 900
+    mappings:
+      - source: /media/local/movies
+        remote: media
+        destination: Movies
+        service_accounts: [media-account-1, media-account-2]
+        exclude: ["*.tmp", "*.partial"]
+    stream_limits:
+      - streams: 0
+        upload_kibps: 12288
+      - streams: 1
+        upload_kibps: 1024
+        download_kibps: 4096
+        torrent_upload_kibps: 512
+        rdt_download_mibps: 2
+    download_clients:
+      - name: usenet
+        kind: sabnzbd
+        url: http://sabnzbd:8080
+        secret_file: /run/secrets/sabnzbd-api-key
+```
+
+Set `arr_path_mappings` for webhook-to-Plex paths and `path_mappings` for Plex-to-local paths. A local file must match both a mapping and the imported Plex media part. Sweeparr holds an advisory lock during refresh and analysis. Software that writes to the same volume must respect that lock for it to coordinate writes.
+
+Each service-account entry names a remote in the rclone configuration that points to the same destination using another credential. The worker rotates to the next remote on quota errors and retries after the cooldown. Account credentials stay in rclone.
+
+Uploads retain the local file by default. To remove it after a verified copy, set `verified_remote_mount` on the mapping to the root of the corresponding cloud-only mount. Sweeparr verifies the full contents through that mount before removing the locked local file. Give this option a separate mount with a direct view of the destination. Mount verification reads the uploaded file and can consume download bandwidth.
+
+Download clients are optional. qBittorrent uses a Web API key and supports download and upload limits. SABnzbd uses its full API key and supports download limits. RDTClient uses a username and password file and controls the Bezzad per-download limit in MiB/s. When streams fall below the configured tiers, Sweeparr restores its previous client limits. Use a single Sweeparr server configuration to control each download client and rclone instance.
+
+Use **Queue local backlog** to check existing catalog items against the same source mappings. Only files present on the configured local mount are eligible. Incomplete items go through the scanner before upload. Set `active_hours` with `from_hour` and `until_hour` to limit when new transfers start, using the server's local time.
+
+Optional `maintenance` jobs run on the configured rclone instance and appear in Uploads and upload history. Each job has a unique `name`, a `kind`, and `targets` with an rclone `remote` and non-root `prefix`. Set `every_minutes` to schedule a task or queue it from the Uploads page.
+
+- `replication` requires a `source` remote and prefix. It copies additions and changes. Set `mirror: true` and a bounded `max_deletes` to also remove extra destination files.
+- `whiteout` requires a `marker_dir` and a bounded `max_deletes`. It processes empty UnionFS markers ending in `_HIDDEN~`. A marker is removed only after its target is absent from every configured remote. Directory markers require `allow_tree_deletes: true`, and their files count against the same deletion limit.
+- Use `dry_run: true` on a maintenance job to review its behavior before enabling writes.

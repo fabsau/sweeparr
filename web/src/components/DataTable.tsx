@@ -36,7 +36,7 @@ export function moveEntry<T>(entries: readonly T[], from: T, to: T): T[] {
   return next;
 }
 
-type TextField = "title" | "subtitle" | "actor" | "message";
+type TextField = "title" | "subtitle" | "actor" | "message" | "path";
 
 export function useTableText(onChange?: () => void) {
   const { t } = useTranslation();

@@ -42,6 +42,7 @@ func (w *ServerWorker) GetStatus() map[string]any {
 	usedBytes, activeParts, nextRel := w.db.UsedBudgetBytes(w.rec.ID)
 	scanSummary := w.db.GetScanSummary(w.rec.ID)
 	pendingTriggers := w.ListPendingArrTriggers()
+	uploads := w.UploadState()
 
 	w.mu.RLock()
 	defer w.mu.RUnlock()
@@ -68,6 +69,8 @@ func (w *ServerWorker) GetStatus() map[string]any {
 		activeStartedAt = w.externalStartedAt
 		externalActive = true
 	}
+	visibleConfig := w.cfg
+	visibleConfig.Uploads = nil
 	return map[string]any{
 		"server": ServerSummary{
 			ID:         w.rec.ID,
@@ -83,6 +86,7 @@ func (w *ServerWorker) GetStatus() map[string]any {
 		},
 		"version":         w.version,
 		"catalog_version": w.catalogVersion,
+		"uploads":         uploads,
 		"daemon": map[string]any{
 			"state":                   w.daemonState,
 			"detail":                  w.daemonDetail,
@@ -121,7 +125,7 @@ func (w *ServerWorker) GetStatus() map[string]any {
 		},
 		"totals":         agg,
 		"libraries":      libs,
-		"config":         w.cfg,
+		"config":         visibleConfig,
 		"config_managed": w.configManaged,
 	}
 }
@@ -220,6 +224,7 @@ func (w *ServerWorker) UpdateConfig(cfg config.ScannerConfig, allowMediaMappings
 		merged.DefaultPageSize = clean.DefaultPageSize
 		clean = config.SanitizeScannerConfig(merged)
 	} else {
+		clean.Uploads = w.cfg.Uploads
 		clean.Paused = w.cfg.Paused
 		clean.PausedUntil = w.cfg.PausedUntil
 		if !allowMediaMappings {
@@ -400,6 +405,9 @@ func (w *ServerWorker) RunCleanup() (eventsDeleted, historyDeleted int64) {
 	w.mu.RLock()
 	cfg := w.cfg
 	w.mu.RUnlock()
+	if cfg.Uploads != nil && cfg.Uploads.Enabled && cfg.HistoryRetentionDays > 0 {
+		w.db.PruneUploads(w.rec.ID, time.Now().AddDate(0, 0, -cfg.HistoryRetentionDays).Unix())
+	}
 	evDel, histDel := w.db.PruneRetention(w.rec.ID, cfg.LogRetentionDays, cfg.HistoryRetentionDays, cfg.MaxLogRows)
 	if evDel > 0 || histDel > 0 {
 		w.db.AddEvent(w.rec.ID, "info", "config", fmt.Sprintf("Retention cleanup removed %d log(s) and %d history row(s)", evDel, histDel))

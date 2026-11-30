@@ -563,3 +563,5 @@ input:focus, select:focus { outline: none; border-color: var(--accent); }
   background: var(--accent-soft);
   flex-wrap: wrap;
 }
+
+.upload-table .badge { white-space: normal; }

@@ -1,0 +1,163 @@
+package config
+
+import (
+	"fmt"
+	"path"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+// UploadConfig is deployment-owned. The rclone service must share the source
+// paths and the private staging directory with Sweeparr.
+type UploadConfig struct {
+	Enabled          bool                `yaml:"enabled" json:"enabled"`
+	RcloneURL        string              `yaml:"rclone_url" json:"rclone_url"`
+	RcloneUser       string              `yaml:"rclone_user" json:"rclone_user"`
+	RcloneSecretFile string              `yaml:"rclone_password_file" json:"rclone_password_file"`
+	StagingDir       string              `yaml:"staging_dir" json:"staging_dir"`
+	Mappings         []UploadMapping     `yaml:"mappings" json:"mappings"`
+	StreamLimits     []UploadRate        `yaml:"stream_limits" json:"stream_limits"`
+	MinAgeSeconds    int                 `yaml:"minimum_age_seconds" json:"minimum_age_seconds"`
+	MaxAttempts      int                 `yaml:"max_attempts" json:"max_attempts"`
+	DownloadClients  []DownloadClient    `yaml:"download_clients" json:"download_clients"`
+	Hours            *UploadHours        `yaml:"active_hours" json:"active_hours"`
+	Maintenance      []UploadMaintenance `yaml:"maintenance" json:"maintenance"`
+}
+
+type UploadMapping struct {
+	Source              string   `yaml:"source" json:"source"`
+	Destination         string   `yaml:"destination" json:"destination"`
+	Remote              string   `yaml:"remote" json:"remote"`
+	Accounts            []string `yaml:"service_accounts" json:"service_accounts"`
+	Exclude             []string `yaml:"exclude" json:"exclude"`
+	VerifiedRemoteMount string   `yaml:"verified_remote_mount" json:"verified_remote_mount"`
+}
+
+type UploadRate struct {
+	Streams            int   `yaml:"streams" json:"streams"`
+	UploadKiBps        int64 `yaml:"upload_kibps" json:"upload_kibps"`
+	DownloadKiBps      int64 `yaml:"download_kibps" json:"download_kibps"`
+	TorrentUploadKiBps int64 `yaml:"torrent_upload_kibps" json:"torrent_upload_kibps"`
+	RDTDownloadMiBps   int64 `yaml:"rdt_download_mibps" json:"rdt_download_mibps"`
+}
+
+type DownloadClient struct {
+	Name       string `yaml:"name" json:"name"`
+	Kind       string `yaml:"kind" json:"kind"`
+	URL        string `yaml:"url" json:"url"`
+	SecretFile string `yaml:"secret_file" json:"secret_file"`
+	Username   string `yaml:"username" json:"username"`
+}
+
+var uploadRemoteName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
+
+func lockedUploadDirectory(raw string) (string, error) {
+	clean, err := ValidateSafePath(raw)
+	if err != nil || !filepath.IsAbs(clean) || clean == "/" {
+		return "", fmt.Errorf("a non-root absolute path is required")
+	}
+	return clean, nil
+}
+
+func (c *UploadConfig) Validate() error {
+	if c == nil || !c.Enabled {
+		return nil
+	}
+	var err error
+	c.RcloneURL, err = ValidateHTTPURL(c.RcloneURL, false)
+	if err != nil {
+		return fmt.Errorf("uploads.rclone_url: %w", err)
+	}
+	if strings.TrimSpace(c.RcloneUser) == "" || HasControlChars(c.RcloneUser) || strings.Contains(c.RcloneUser, ":") {
+		return fmt.Errorf("uploads.rclone_user is required")
+	}
+	c.RcloneSecretFile, err = lockedUploadDirectory(c.RcloneSecretFile)
+	if err != nil {
+		return fmt.Errorf("uploads.rclone_password_file: %w", err)
+	}
+	c.StagingDir, err = lockedUploadDirectory(c.StagingDir)
+	if err != nil {
+		return fmt.Errorf("uploads.staging_dir: %w", err)
+	}
+	if len(c.Mappings) < 1 || len(c.Mappings) > 32 {
+		return fmt.Errorf("uploads requires between 1 and 32 source mappings")
+	}
+	seen := map[string]bool{}
+	for i := range c.Mappings {
+		m := &c.Mappings[i]
+		m.Source, err = lockedUploadDirectory(m.Source)
+		if err != nil || seen[m.Source] || m.Source == c.StagingDir || strings.HasPrefix(c.StagingDir, m.Source+"/") || strings.HasPrefix(m.Source, c.StagingDir+"/") {
+			return fmt.Errorf("uploads.mappings[%d]: source must be unique and separate from the staging directory", i)
+		}
+		seen[m.Source] = true
+		if !uploadRemoteName.MatchString(m.Remote) || len(m.Accounts) > 32 || len(m.Exclude) > 32 {
+			return fmt.Errorf("uploads.mappings[%d]: invalid remote, service accounts or exclusions", i)
+		}
+		for _, account := range m.Accounts {
+			if !uploadRemoteName.MatchString(account) {
+				return fmt.Errorf("uploads.mappings[%d]: invalid service account remote", i)
+			}
+		}
+		if m.Destination != "" {
+			if !filepath.IsLocal(m.Destination) || HasControlChars(m.Destination) || strings.ContainsAny(m.Destination, `:\`) {
+				return fmt.Errorf("uploads.mappings[%d]: destination must be a relative remote path", i)
+			}
+			m.Destination = path.Clean(m.Destination)
+		}
+		if m.VerifiedRemoteMount != "" {
+			m.VerifiedRemoteMount, err = lockedUploadDirectory(m.VerifiedRemoteMount)
+			if err != nil || m.VerifiedRemoteMount == m.Source || strings.HasPrefix(m.VerifiedRemoteMount, m.Source+"/") || strings.HasPrefix(m.Source, m.VerifiedRemoteMount+"/") {
+				return fmt.Errorf("uploads.mappings[%d]: verified remote mount must be separate from the local source", i)
+			}
+		}
+		for _, pattern := range m.Exclude {
+			if _, err := path.Match(pattern, ""); err != nil {
+				return fmt.Errorf("uploads.mappings[%d]: invalid exclusion pattern", i)
+			}
+		}
+	}
+	previous := -1
+	if len(c.StreamLimits) > 20 {
+		return fmt.Errorf("uploads.stream_limits supports up to 20 tiers")
+	}
+	for _, rate := range c.StreamLimits {
+		if rate.Streams <= previous || rate.UploadKiBps < 0 || rate.UploadKiBps > 1024*1024 || rate.DownloadKiBps < 0 || rate.DownloadKiBps > 1024*1024 || rate.TorrentUploadKiBps < 0 || rate.TorrentUploadKiBps > 1024*1024 || rate.RDTDownloadMiBps < 0 || rate.RDTDownloadMiBps > 1024 {
+			return fmt.Errorf("uploads.stream_limits requires ascending stream thresholds and valid speeds")
+		}
+		previous = rate.Streams
+	}
+	if len(c.DownloadClients) > 8 {
+		return fmt.Errorf("uploads.download_clients supports up to 8 clients")
+	}
+	clientNames := map[string]bool{}
+	clientURLs := map[string]bool{}
+	for i := range c.DownloadClients {
+		client := &c.DownloadClients[i]
+		if !uploadRemoteName.MatchString(client.Name) || clientNames[client.Name] {
+			return fmt.Errorf("uploads.download_clients: client names must be unique")
+		}
+		if client.Kind != "qbittorrent" && client.Kind != "sabnzbd" && client.Kind != "rdtclient" {
+			return fmt.Errorf("uploads.download_clients[%d]: unsupported client kind", i)
+		}
+		if client.Kind == "rdtclient" && (strings.TrimSpace(client.Username) == "" || HasControlChars(client.Username)) {
+			return fmt.Errorf("uploads.download_clients[%d]: RDTClient username is required", i)
+		}
+		client.URL, err = ValidateHTTPURL(client.URL, false)
+		if err != nil || clientURLs[client.URL] || client.URL == c.RcloneURL {
+			return fmt.Errorf("uploads.download_clients[%d]: invalid or duplicate URL", i)
+		}
+		client.SecretFile, err = lockedUploadDirectory(client.SecretFile)
+		if err != nil {
+			return fmt.Errorf("uploads.download_clients[%d]: %w", i, err)
+		}
+		clientNames[client.Name], clientURLs[client.URL] = true, true
+	}
+	if c.MinAgeSeconds < 0 || c.MinAgeSeconds > 86400 || c.MaxAttempts < 0 || c.MaxAttempts > 20 {
+		return fmt.Errorf("uploads minimum age or retry limit is out of range")
+	}
+	if c.MaxAttempts == 0 {
+		c.MaxAttempts = 6
+	}
+	return c.validateMaintenance()
+}

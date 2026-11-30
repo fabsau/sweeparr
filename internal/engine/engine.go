@@ -142,6 +142,7 @@ func (m *Manager) bootstrapServers() error {
 			s.SSLVerify = m.env.PlexSSLVerify
 		}
 		w := newServerWorker(m.db, s, m.factory(s, tok), false)
+		w.demoMode = m.env.DemoMode
 		m.workers[s.ID] = w
 		m.order = append(m.order, s.ID)
 	}

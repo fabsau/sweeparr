@@ -68,6 +68,7 @@ export function OverviewView({
   onConfirmInterrupt,
   onConfirmScanLib,
   onNavigateHistory,
+  onNavigateUploads,
   onRefreshStatus,
   toast,
 }: {
@@ -80,6 +81,7 @@ export function OverviewView({
   onConfirmInterrupt: () => void;
   onConfirmScanLib: (lib: string) => void;
   onNavigateHistory: (statusFilter: string) => void;
+  onNavigateUploads: (event: React.MouseEvent<HTMLAnchorElement>) => void;
   onRefreshStatus: () => void;
   toast: (msg: string) => void;
 }) {
@@ -281,6 +283,13 @@ export function OverviewView({
               </div>
             )}
           </div>
+
+          {status.uploads?.summary && <div className="priority-row table-selection-bar">
+            <a href="/uploads" onClick={onNavigateUploads} className="btn btn-xs">{t("nav.uploads")}</a>
+            <span className="badge st-pending">{t("upload.status.waiting_scan")} · {fmtNum(status.uploads.summary.waiting)}</span>
+            <span className="badge st-queued">{t("upload.status.queued")} · {fmtNum(status.uploads.summary.pending)}</span>
+            <span className="badge st-active">{t("upload.status.uploading")} · {fmtNum(status.uploads.summary.active)}</span>
+          </div>}
 
           <div className="engine-stat-pills" aria-label={t("overview.scan_stats")}>
             <button

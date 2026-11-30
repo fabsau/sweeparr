@@ -21,6 +21,14 @@ import (
 	"github.com/fabsau/sweeparr/internal/engine"
 )
 
+func statusForRequest(r *http.Request, wk *engine.ServerWorker) map[string]any {
+	status := wk.GetStatus()
+	if auth.LibraryRestricted(r.Context()) {
+		delete(status, "uploads")
+	}
+	return status
+}
+
 func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mgr *engine.Manager) {
 	// --- Multi-Server Scanner Read Routes ---
 	r.Group(func(r chi.Router) {
@@ -32,7 +40,7 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 
 		r.Get("/api/servers/{serverID}/status", func(w http.ResponseWriter, r *http.Request) {
 			if wk, ok := requireWorker(w, r, mgr); ok {
-				writeJSON(w, http.StatusOK, wk.GetStatus())
+				writeJSON(w, http.StatusOK, statusForRequest(r, wk))
 			}
 		})
 
@@ -53,7 +61,7 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 			defer unsub()
 
 			send := func() {
-				b, _ := json.Marshal(wk.GetStatus())
+				b, _ := json.Marshal(statusForRequest(r, wk))
 				_, _ = fmt.Fprintf(w, "event: status\ndata: %s\n\n", b)
 				flusher.Flush()
 			}
@@ -198,6 +206,42 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 				return 0
 			}
 		}
+
+		r.Get("/api/servers/{serverID}/uploads/maintenance", func(w http.ResponseWriter, r *http.Request) {
+			wk, ok := requireWorker(w, r, mgr)
+			if !ok {
+				return
+			}
+			if !auth.HasScope(r.Context(), "admin") || auth.LibraryRestricted(r.Context()) {
+				writeErr(w, http.StatusForbidden, "viewing maintenance tasks requires administrator access")
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"names": wk.UploadMaintenanceNames()})
+		})
+
+		r.Get("/api/servers/{serverID}/uploads", func(w http.ResponseWriter, r *http.Request) {
+			wk, ok := requireWorker(w, r, mgr)
+			if !ok {
+				return
+			}
+			q := r.URL.Query()
+			page, _ := strconv.Atoi(q.Get("page"))
+			pageSize, _ := strconv.Atoi(q.Get("page_size"))
+			items, total, err := database.UploadJobs(wk.Summary().ID, page, pageSize, db.UploadFilters{
+				Title:     config.SanitizeText(q.Get("column_title"), 128),
+				Path:      config.SanitizeText(q.Get("column_path"), 128),
+				Status:    config.SanitizeText(q.Get("status"), 80),
+				Kind:      config.SanitizeText(q.Get("kind"), 80),
+				Sort:      config.SanitizeText(q.Get("sort"), 48),
+				Finished:  q.Get("finished") == "true",
+				Libraries: auth.KeyAllowedLibrariesFromContext(r.Context()),
+			})
+			if err != nil {
+				writeErr(w, http.StatusInternalServerError, "could not read upload history")
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total})
+		})
 
 		r.Get("/api/servers/{serverID}/history", func(w http.ResponseWriter, r *http.Request) {
 			wk, ok := requireWorker(w, r, mgr)
@@ -478,34 +522,34 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 				req.DurationMinutes = 43200 // max 30 days
 			}
 			wk.Pause(req.DurationMinutes)
-			writeJSON(w, http.StatusOK, wk.GetStatus())
+			writeJSON(w, http.StatusOK, statusForRequest(r, wk))
 		})
 
 		r.Post("/api/servers/{serverID}/control/resume", func(w http.ResponseWriter, r *http.Request) {
 			if wk, ok := requireWorker(w, r, mgr); ok {
 				wk.Resume()
-				writeJSON(w, http.StatusOK, wk.GetStatus())
+				writeJSON(w, http.StatusOK, statusForRequest(r, wk))
 			}
 		})
 
 		r.Post("/api/servers/{serverID}/control/step", func(w http.ResponseWriter, r *http.Request) {
 			if wk, ok := requireWorker(w, r, mgr); ok {
 				wk.TriggerStep()
-				writeJSON(w, http.StatusOK, wk.GetStatus())
+				writeJSON(w, http.StatusOK, statusForRequest(r, wk))
 			}
 		})
 
 		r.Post("/api/servers/{serverID}/control/ignore-current", func(w http.ResponseWriter, r *http.Request) {
 			if wk, ok := requireWorker(w, r, mgr); ok {
 				n := wk.IgnoreCurrent()
-				writeJSON(w, http.StatusOK, map[string]any{"ignored": n, "status": wk.GetStatus()})
+				writeJSON(w, http.StatusOK, map[string]any{"ignored": n, "status": statusForRequest(r, wk)})
 			}
 		})
 
 		r.Post("/api/servers/{serverID}/control/refresh", func(w http.ResponseWriter, r *http.Request) {
 			if wk, ok := requireWorker(w, r, mgr); ok {
 				wk.TriggerRefresh(r.URL.Query().Get("full") == "true")
-				writeJSON(w, http.StatusOK, wk.GetStatus())
+				writeJSON(w, http.StatusOK, statusForRequest(r, wk))
 			}
 		})
 
@@ -518,6 +562,98 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 			n, _ := database.ClearPriority(sid)
 			notifyCatalog(mgr, sid, false)
 			writeJSON(w, http.StatusOK, map[string]any{"cleared": n})
+		})
+
+		r.Post("/api/servers/{serverID}/uploads/maintenance/{name}", func(w http.ResponseWriter, r *http.Request) {
+			wk, ok := requireWorker(w, r, mgr)
+			if !ok {
+				return
+			}
+			if !auth.HasScope(r.Context(), "admin") || auth.LibraryRestricted(r.Context()) || authSvc.Env().DemoMode {
+				writeErr(w, http.StatusForbidden, "queuing maintenance tasks requires administrator access")
+				return
+			}
+			queued, err := wk.QueueUploadMaintenance(chi.URLParam(r, "name"))
+			if err != nil {
+				writeErr(w, http.StatusInternalServerError, "could not queue maintenance task")
+				return
+			}
+			if !queued {
+				writeErr(w, http.StatusConflict, "maintenance task is unavailable or already queued")
+				return
+			}
+			writeJSON(w, http.StatusAccepted, map[string]bool{"queued": true})
+		})
+
+		r.Post("/api/servers/{serverID}/uploads/backlog", func(w http.ResponseWriter, r *http.Request) {
+			wk, ok := requireWorker(w, r, mgr)
+			if !ok {
+				return
+			}
+			if !auth.HasScope(r.Context(), "admin") || auth.LibraryRestricted(r.Context()) || authSvc.Env().DemoMode {
+				writeErr(w, http.StatusForbidden, "queuing the local backlog requires administrator access")
+				return
+			}
+			if !wk.QueueUploadBacklog() {
+				writeErr(w, http.StatusConflict, "uploads are disabled or the backlog is already being checked")
+				return
+			}
+			writeJSON(w, http.StatusAccepted, map[string]bool{"started": true})
+		})
+
+		r.Post("/api/servers/{serverID}/uploads/pause", func(w http.ResponseWriter, r *http.Request) {
+			wk, ok := requireWorker(w, r, mgr)
+			if !ok {
+				return
+			}
+			if auth.LibraryRestricted(r.Context()) {
+				writeErr(w, http.StatusForbidden, "pausing uploads requires access to all libraries")
+				return
+			}
+			if !wk.UploadEnabled() && !authSvc.Env().DemoMode {
+				writeErr(w, http.StatusConflict, "uploads are disabled")
+				return
+			}
+			var req struct {
+				Paused *bool `json:"paused"`
+			}
+			if json.NewDecoder(r.Body).Decode(&req) != nil || req.Paused == nil {
+				writeErr(w, http.StatusBadRequest, "paused must be a boolean")
+				return
+			}
+			if wk.PauseUploads(*req.Paused) != nil {
+				writeErr(w, http.StatusInternalServerError, "could not update upload pause state")
+				return
+			}
+			writeJSON(w, http.StatusOK, wk.UploadState())
+		})
+
+		r.Post("/api/servers/{serverID}/uploads/{jobID}/retry", func(w http.ResponseWriter, r *http.Request) {
+			wk, ok := requireWorker(w, r, mgr)
+			if !ok {
+				return
+			}
+			id, err := strconv.ParseInt(chi.URLParam(r, "jobID"), 10, 64)
+			if err != nil || id < 1 {
+				writeErr(w, http.StatusBadRequest, "invalid upload job")
+				return
+			}
+			if !wk.UploadEnabled() && !authSvc.Env().DemoMode {
+				writeErr(w, http.StatusConflict, "uploads are disabled")
+				return
+			}
+			retried, err := database.RetryUpload(wk.Summary().ID, id, auth.KeyAllowedLibrariesFromContext(r.Context()), auth.HasScope(r.Context(), "admin"))
+			if err != nil {
+				writeErr(w, http.StatusInternalServerError, "could not retry upload")
+				return
+			}
+			if !retried {
+				writeErr(w, http.StatusConflict, "upload is no longer eligible for retry")
+				return
+			}
+			wk.NotifyUploads()
+			wk.NotifyCatalogChanged()
+			writeJSON(w, http.StatusOK, map[string]bool{"queued": true})
 		})
 
 		r.Post("/api/servers/{serverID}/control/reset-retries", func(w http.ResponseWriter, r *http.Request) {
@@ -1240,7 +1376,7 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 
 		r.With(authSvc.RequireSessionOrAPIKey("read")).Get("/servers/{serverID}/status", func(w http.ResponseWriter, r *http.Request) {
 			if wk, ok := requireWorker(w, r, mgr); ok {
-				writeJSON(w, http.StatusOK, wk.GetStatus())
+				writeJSON(w, http.StatusOK, statusForRequest(r, wk))
 			}
 		})
 

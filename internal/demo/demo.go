@@ -119,6 +119,22 @@ func Seed(database *db.DB) (*Adapter, error) {
 	if err := database.UpsertItems(ServerID, adapter.items); err != nil {
 		return nil, err
 	}
+	for i, status := range []string{"uploaded", "failed", "waiting_scan", "queued"} {
+		item := adapter.items[i]
+		job := db.UploadJob{
+			ItemKey: item.Key, Title: item.Title, Library: item.Library, Status: status,
+			Path: "/local/media/" + item.Title + ".mkv", Identity: item.Key, Bytes: item.Bytes,
+		}
+		if status == "uploaded" || status == "failed" {
+			job.FinishedAt = now.Add(-time.Duration(i+1) * time.Hour).Unix()
+		}
+		if status == "failed" {
+			job.Error = "The demo remote reached its daily upload limit."
+		}
+		if _, err := database.AddUpload(ServerID, job); err != nil {
+			return nil, err
+		}
+	}
 	database.AddEvent(ServerID, "info", "scan", "Demo catalog loaded")
 	database.AddEvent(ServerID, "warning", "scan", "Sample scan scheduled for retry")
 	return adapter, nil
