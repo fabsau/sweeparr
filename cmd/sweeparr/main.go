@@ -31,7 +31,7 @@ func main() {
 	demoMode := flag.Bool("demo", false, "start an isolated demo with sample data")
 	flag.Parse()
 	if *showVersion {
-		fmt.Printf("sweeparr v%s (%s)\n", version.Clean(version.Version), version.Commit)
+		fmt.Printf("sweeparr %s (%s)\n", version.Clean(version.Version), version.Commit)
 		os.Exit(0)
 	}
 	if *healthcheck {

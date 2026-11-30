@@ -6,7 +6,8 @@ on:
       - main
       - "codex/*"
     tags:
-      - "v*.*.*"
+      - "[0-9]*.[0-9]*.[0-9]*"
+      - "!**-**"
   schedule:
     - cron: "23 */6 * * *"
   workflow_dispatch:
@@ -117,6 +118,7 @@ jobs:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           flavor: latest=false
           tags: type=raw,value=${{ needs.plan.outputs.version }}
+          labels: ${{ needs.plan.outputs.channel == 'nightly' && 'io.github.fabsau.sweeparr.nightly=true' || '' }}
 
       - name: Build local image for Trivy vulnerability scan
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -141,9 +143,20 @@ jobs:
           limit-severities-for-sarif: true
           exit-code: "1"
 
+      - name: Check that the release ref still exists
+        id: scan-ref
+        if: ${{ !cancelled() && hashFiles('trivy-image.sarif') != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/${GITHUB_REF#refs/}" --silent; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Upload Trivy SARIF
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
-        if: ${{ !cancelled() && hashFiles('trivy-image.sarif') != '' }}
+        if: ${{ !cancelled() && steps.scan-ref.outputs.found == 'true' }}
+        continue-on-error: ${{ needs.plan.outputs.channel == 'nightly' }}
         with:
           sarif_file: trivy-image.sarif
 
@@ -277,9 +290,14 @@ jobs:
           [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
           if [[ "$CHANNEL" == stable ]]; then
             latest=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
-            [[ "$latest" == "v$VERSION" ]] || exit 0
+            [[ "$latest" == "$VERSION" ]] || exit 0
             IFS=. read -r major minor _ <<< "$VERSION"
             docker buildx imagetools create -t "$IMAGE:latest" -t "$IMAGE:$major" -t "$IMAGE:$major.$minor" "$IMAGE@$DIGEST"
           else
+            newest=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '
+              .[] | select(.prerelease and (.draft | not)) | .tag_name |
+              capture("^[0-9]+\\.[0-9]+\\.[0-9]+-nightly\\.(?<number>[0-9]+)$").number
+            ' | sort -n | tail -1)
+            [[ "$newest" == "${VERSION##*.}" ]] || exit 0
             docker buildx imagetools create -t "$IMAGE:nightly" "$IMAGE@$DIGEST"
           fi

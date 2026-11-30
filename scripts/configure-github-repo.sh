@@ -90,7 +90,7 @@ else
   echo "Created ruleset 'Protect main'."
 fi
 
-echo "Applying tag ruleset to protect release tags (v*)..."
+echo "Applying tag ruleset to protect release tags..."
 TAG_RULESET_PAYLOAD=$(cat << 'JSON'
 {
   "name": "Protect release tags",
@@ -98,7 +98,7 @@ TAG_RULESET_PAYLOAD=$(cat << 'JSON'
   "enforcement": "active",
   "conditions": {
     "ref_name": {
-      "include": ["refs/tags/v*"],
+      "include": ["refs/tags/v*", "refs/tags/[0-9]*.[0-9]*.[0-9]*"],
       "exclude": []
     }
   },

@@ -111,7 +111,7 @@ export function MediaServersCard({
                             kind: "test",
                             ok: true,
                             title: t("settings.test_conn_title"),
-                            subtitle: `${r.friendly_name || displayName}${r.version ? ` (v${r.version})` : ""}`,
+                            subtitle: `${r.friendly_name || displayName}${r.version ? ` (${r.version})` : ""}`,
                             detail: `${(r.libraries || []).length} libraries reachable`,
                           });
                         } catch (err) {

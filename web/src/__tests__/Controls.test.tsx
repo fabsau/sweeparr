@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { Checkbox, ConfirmModal, NumberStepper, SelectMenu } from "../components/Controls";
+import { useTableSelection } from "../components/TableSelection";
 import { LocaleFormatProvider } from "../utils/format";
 
 vi.mock("react-i18next", () => ({
@@ -54,6 +55,30 @@ describe("Controls UI components", () => {
     render(<Checkbox checked={false} onChange={onChange} label="Enable feature" />);
     fireEvent.click(screen.getByLabelText("Enable feature"));
     expect(onChange).toHaveBeenCalledWith(true);
+  });
+
+  it("Shift-click uses the target checkbox to select and deselect a range", () => {
+    const rows = ["a", "b", "c", "d", "e"].map((id) => ({ id }));
+    function SelectableTable() {
+      const selection = useTableSelection({
+        rows, total: rows.length, scope: "test", enabled: true,
+        loadMatching: async () => rows, notify: () => {},
+      });
+      return <table><tbody>{rows.map((row) => (
+        <tr key={row.id} {...selection.rowProps(row)}>{selection.cell(row, row.id)}</tr>
+      ))}</tbody></table>;
+    }
+
+    render(<SelectableTable />);
+    const click = (id: string, shiftKey = false) => {
+      const box = screen.getByRole("checkbox", { name: id });
+      fireEvent.click(box.parentElement!.querySelector(".custom-check-box")!, { shiftKey });
+    };
+    click("e");
+    click("a", true);
+    expect(screen.getAllByRole("checkbox", { checked: true })).toHaveLength(5);
+    click("c", true);
+    expect(screen.getAllByRole("checkbox", { checked: true }).map((node) => node.getAttribute("aria-label"))).toEqual(["a", "b"]);
   });
 
   it("NumberStepper increments, decrements, and clamps bounds", () => {

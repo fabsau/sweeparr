@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -210,17 +211,22 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 			if ps > 500 {
 				ps = 500
 			}
-			res, err := database.QueryScanHistoryPage(
-				sid,
-				config.SanitizeText(q.Get("search"), 256),
-				config.SanitizeText(q.Get("library"), 256),
-				config.SanitizeText(q.Get("status"), 64),
-				config.SanitizeText(q.Get("info"), 64),
-				parseSince(q.Get("since")),
-				config.SanitizeText(q.Get("sort"), 64),
-				page, ps,
-				db.HistoryColumnFilters{Text: parseTableText(q), Added: config.SanitizeText(q.Get("added_cap"), 128), Missing: config.SanitizeText(q.Get("missing_cap"), 128)},
-			)
+			search := config.SanitizeText(q.Get("search"), 256)
+			library := config.SanitizeText(q.Get("library"), 256)
+			status := config.SanitizeText(q.Get("status"), 64)
+			info := config.SanitizeText(q.Get("info"), 64)
+			since := parseSince(q.Get("since"))
+			columns := db.HistoryColumnFilters{Text: parseTableText(q), Added: config.SanitizeText(q.Get("added_cap"), 128), Missing: config.SanitizeText(q.Get("missing_cap"), 128)}
+			if q.Get("selection") == "true" {
+				items, err := database.QueryHistorySelection(sid, search, library, status, info, since, columns)
+				if err != nil {
+					writeErr(w, http.StatusInternalServerError, err.Error())
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"items": items})
+				return
+			}
+			res, err := database.QueryScanHistoryPage(sid, search, library, status, info, since, config.SanitizeText(q.Get("sort"), 64), page, ps, columns)
 			if err != nil {
 				writeErr(w, http.StatusInternalServerError, err.Error())
 				return
@@ -285,15 +291,20 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 			if ps > 500 {
 				ps = 500
 			}
-			res, err := database.QueryBlocklistPage(
-				sid,
-				config.SanitizeText(q.Get("search"), 256),
-				config.SanitizeText(q.Get("library"), 256),
-				parseSince(q.Get("since")),
-				config.SanitizeText(q.Get("sort"), 64),
-				page, ps,
-				db.BlocklistColumnFilters{Text: parseTableText(q), Capability: config.SanitizeText(q.Get("capability"), 128)},
-			)
+			search := config.SanitizeText(q.Get("search"), 256)
+			library := config.SanitizeText(q.Get("library"), 256)
+			since := parseSince(q.Get("since"))
+			columns := db.BlocklistColumnFilters{Text: parseTableText(q), Capability: config.SanitizeText(q.Get("capability"), 128)}
+			if q.Get("selection") == "true" {
+				keys, err := database.QueryBlocklistSelection(sid, search, library, since, columns)
+				if err != nil {
+					writeErr(w, http.StatusInternalServerError, err.Error())
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"keys": keys})
+				return
+			}
+			res, err := database.QueryBlocklistPage(sid, search, library, since, config.SanitizeText(q.Get("sort"), 64), page, ps, columns)
 			if err != nil {
 				writeErr(w, http.StatusInternalServerError, err.Error())
 				return
@@ -518,8 +529,20 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 			var req struct {
 				Keys []string `json:"keys"`
 			}
-			_ = json.NewDecoder(r.Body).Decode(&req)
-			n, _ := database.ResetRetries(sid, config.SanitizeStringSlice(req.Keys, 10000, 512))
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+				writeErr(w, http.StatusBadRequest, "invalid retry request")
+				return
+			}
+			keys := config.SanitizeStringSlice(req.Keys, 10000, 512)
+			if req.Keys != nil && len(keys) == 0 {
+				writeJSON(w, http.StatusOK, map[string]any{"reset": 0})
+				return
+			}
+			n, err := database.ResetRetries(sid, keys)
+			if err != nil {
+				writeErr(w, http.StatusInternalServerError, "could not reset retries")
+				return
+			}
 			notifyCatalog(mgr, sid, false)
 			writeJSON(w, http.StatusOK, map[string]any{"reset": n})
 		})
@@ -593,8 +616,15 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 				Keys  []string `json:"keys"`
 				Front bool     `json:"front"`
 			}
-			_ = json.NewDecoder(r.Body).Decode(&req)
-			n, _ := database.EnqueueKeysBy(sid, config.SanitizeStringSlice(req.Keys, 10000, 512), req.Front, actor, "manual")
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				writeErr(w, http.StatusBadRequest, "invalid item selection")
+				return
+			}
+			n, err := database.EnqueueKeysBy(sid, config.SanitizeStringSlice(req.Keys, 10000, 512), req.Front, actor, "manual")
+			if err != nil {
+				writeErr(w, http.StatusInternalServerError, "could not queue selected items")
+				return
+			}
 			notifyCatalog(mgr, sid, true)
 			writeJSON(w, http.StatusOK, map[string]any{"queued": n})
 		})
@@ -656,8 +686,15 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 				Keys []string `json:"keys"`
 				Skip bool     `json:"skip"`
 			}
-			_ = json.NewDecoder(r.Body).Decode(&req)
-			n, _ := database.SetSkipBy(sid, config.SanitizeStringSlice(req.Keys, 10000, 512), req.Skip, actor)
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				writeErr(w, http.StatusBadRequest, "invalid item selection")
+				return
+			}
+			n, err := database.SetSkipBy(sid, config.SanitizeStringSlice(req.Keys, 10000, 512), req.Skip, actor)
+			if err != nil {
+				writeErr(w, http.StatusInternalServerError, "could not update the blocklist")
+				return
+			}
 			notifyCatalog(mgr, sid, false)
 			writeJSON(w, http.StatusOK, map[string]any{"updated": n})
 		})

@@ -63,7 +63,7 @@ For an installation without a reverse proxy, publish port 8080 on your LAN, set 
 
 ## Release channels
 
-Use `ghcr.io/fabsau/sweeparr:latest` for approved stable releases. Use `ghcr.io/fabsau/sweeparr:nightly` to try the latest test build, or pin the full prerelease tag from GitHub Releases. Nightlies from version branches and merged dependency updates receive their own version and never move the stable image tags.
+Use `ghcr.io/fabsau/sweeparr:latest` for approved stable releases. Use `ghcr.io/fabsau/sweeparr:nightly` to try the latest test build, or pin a numbered prerelease such as `0.9.4-nightly.42` from GitHub Releases. Nightly images carry the `io.github.fabsau.sweeparr.nightly=true` label. Nightlies from version branches and merged dependency updates receive their own version and never move the stable image tags.
 
 ## Demo
 

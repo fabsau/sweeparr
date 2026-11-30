@@ -125,12 +125,12 @@ export function VersionStatus({
           <div className="updates-summary">
             <div>
               <span className="small muted">{t("updates.installed")}</span>
-              <strong>v{info.current_version}</strong>
+              <strong>{info.current_version}</strong>
             </div>
             {verified && (
               <div>
                 <span className="small muted">{t("updates.latest")}</span>
-                <strong>v{info.latest_version}</strong>
+                <strong>{info.latest_version}</strong>
               </div>
             )}
           </div>
