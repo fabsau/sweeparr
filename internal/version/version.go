@@ -7,7 +7,7 @@ import (
 
 // Build-time metadata injected via -ldflags.
 var (
-	Version   = "0.9.3" // x-release-please-version
+	Version   = "0.9.4-dev"
 	Commit    = "dev"
 	BuildDate = ""
 )

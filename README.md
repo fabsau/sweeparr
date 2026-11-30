@@ -61,6 +61,10 @@ For an installation without a reverse proxy, publish port 8080 on your LAN, set 
 
 ---
 
+## Release channels
+
+Use `ghcr.io/fabsau/sweeparr:latest` for approved stable releases. Use `ghcr.io/fabsau/sweeparr:nightly` to try the latest test build, or pin the full prerelease tag from GitHub Releases. Nightlies from version branches and merged dependency updates receive their own version and never move the stable image tags.
+
 ## Demo
 
 Run `docker run --rm -p 127.0.0.1:8080:8080 -e SWEEPARR_DEMO_MODE=true ghcr.io/fabsau/sweeparr:latest` and open `http://localhost:8080`. The sign-in page shows the sample credentials. Demo mode ignores deployment configuration, keeps its data in memory, and uses a simulated server. Restart it to restore the sample data. No volumes or Plex credentials are needed.
