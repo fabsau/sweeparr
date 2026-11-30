@@ -219,6 +219,7 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 				parseSince(q.Get("since")),
 				config.SanitizeText(q.Get("sort"), 64),
 				page, ps,
+				db.HistoryColumnFilters{Text: parseTableText(q), Added: config.SanitizeText(q.Get("added_cap"), 128), Missing: config.SanitizeText(q.Get("missing_cap"), 128)},
 			)
 			if err != nil {
 				writeErr(w, http.StatusInternalServerError, err.Error())
@@ -242,6 +243,7 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 				parseSince(q.Get("since")),
 				config.SanitizeText(q.Get("sort"), 64),
 				1, 250,
+				db.HistoryColumnFilters{Text: parseTableText(q), Added: config.SanitizeText(q.Get("added_cap"), 128), Missing: config.SanitizeText(q.Get("missing_cap"), 128)},
 			)
 			if err != nil {
 				writeErr(w, http.StatusInternalServerError, err.Error())
@@ -255,7 +257,7 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 			w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 			w.Header().Set("Content-Disposition", `attachment; filename="sweeparr-history.csv"`)
 			cw := csv.NewWriter(w)
-			_ = cw.Write([]string{"Time", "Title", "Library", "Status", "Added", "Missing", "DurationMs", "Bytes", "Source", "Detail"})
+			_ = cw.Write([]string{"Time", "Title", "Library", "Status", "Added", "Missing", "DurationMs", "Bytes", "Actor", "Detail"})
 			for _, h := range res.Items {
 				_ = cw.Write([]string{
 					time.Unix(h.FinishedAt, 0).UTC().Format(time.RFC3339),
@@ -290,6 +292,7 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 				parseSince(q.Get("since")),
 				config.SanitizeText(q.Get("sort"), 64),
 				page, ps,
+				db.BlocklistColumnFilters{Text: parseTableText(q), Capability: config.SanitizeText(q.Get("capability"), 128)},
 			)
 			if err != nil {
 				writeErr(w, http.StatusInternalServerError, err.Error())
@@ -311,6 +314,7 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 				parseSince(q.Get("since")),
 				config.SanitizeText(q.Get("sort"), 64),
 				1, 250,
+				db.BlocklistColumnFilters{Text: parseTableText(q), Capability: config.SanitizeText(q.Get("capability"), 128)},
 			)
 			if err != nil {
 				writeErr(w, http.StatusInternalServerError, err.Error())
@@ -357,12 +361,13 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 			}
 			res, err := database.QueryEvents(
 				sid,
-				config.SanitizeText(q.Get("level"), 32),
-				config.SanitizeText(q.Get("category"), 64),
+				config.SanitizeText(q.Get("level"), 128),
+				config.SanitizeText(q.Get("category"), 128),
 				config.SanitizeText(q.Get("search"), 256),
 				parseSince(q.Get("since")),
 				config.SanitizeText(q.Get("sort"), 32),
 				page, ps,
+				parseTableText(q),
 			)
 			if err != nil {
 				writeErr(w, http.StatusInternalServerError, err.Error())
@@ -379,12 +384,13 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 			q := r.URL.Query()
 			res, err := database.QueryEvents(
 				wk.Summary().ID,
-				config.SanitizeText(q.Get("level"), 32),
-				config.SanitizeText(q.Get("category"), 64),
+				config.SanitizeText(q.Get("level"), 128),
+				config.SanitizeText(q.Get("category"), 128),
 				config.SanitizeText(q.Get("search"), 256),
 				parseSince(q.Get("since")),
 				config.SanitizeText(q.Get("sort"), 32),
 				1, 250,
+				parseTableText(q),
 			)
 			if err != nil {
 				writeErr(w, http.StatusInternalServerError, err.Error())
@@ -398,7 +404,7 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 			w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 			w.Header().Set("Content-Disposition", `attachment; filename="sweeparr-logs.csv"`)
 			cw := csv.NewWriter(w)
-			_ = cw.Write([]string{"Time", "Level", "Category", "User", "Message"})
+			_ = cw.Write([]string{"Time", "Level", "Category", "Actor", "Message"})
 			for _, ev := range res.Events {
 				_ = cw.Write([]string{
 					time.Unix(ev.TS, 0).UTC().Format(time.RFC3339),
@@ -1005,14 +1011,14 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 			}
 
 			var payload struct {
-				EventType   string   `json:"eventType"`
-				Source      string   `json:"source"`
-				Library     string   `json:"library"`
-				Path        string   `json:"path"`
-				Dir         string   `json:"dir"`
-				Paths       []string `json:"paths"`
-				Instance    string   `json:"instanceName"`
-				Series      *struct {
+				EventType string   `json:"eventType"`
+				Source    string   `json:"source"`
+				Library   string   `json:"library"`
+				Path      string   `json:"path"`
+				Dir       string   `json:"dir"`
+				Paths     []string `json:"paths"`
+				Instance  string   `json:"instanceName"`
+				Series    *struct {
 					Title string `json:"title"`
 					Path  string `json:"path"`
 				} `json:"series"`

@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { Check, ChevronDown, Globe, HelpCircle, Minus, Monitor, Moon, Plus, Server, Sun, X } from "lucide-react";
+import { Check, ChevronDown, Globe, HelpCircle, ListFilter, Minus, Monitor, Moon, Plus, Server, Sun, X } from "lucide-react";
 import { LANGUAGES, type Lang } from "../i18n";
 import { parseLocalizedInt, useLocaleFormat } from "../utils/format";
 import type { ThemeMode } from "../utils/theme";
@@ -280,6 +280,7 @@ export function MultiSelectFilter({
   onChange,
   compact = false,
   align = "left",
+  single = false,
 }: {
   label: string;
   options: { value: string; label: string }[];
@@ -287,6 +288,7 @@ export function MultiSelectFilter({
   onChange: (next: string[]) => void;
   compact?: boolean;
   align?: "left" | "right";
+  single?: boolean;
 }) {
   const { t } = useTranslation();
   const { fmtNum: fmtSel } = useLocaleFormat();
@@ -332,7 +334,11 @@ export function MultiSelectFilter({
   }, [open, align]);
 
   const toggle = (val: string) => {
-    onChange(selected.includes(val) ? selected.filter((v) => v !== val) : [...selected, val]);
+    onChange(selected.includes(val) ? selected.filter((v) => v !== val) : single ? [val] : [...selected, val]);
+    if (single) {
+      setOpen(false);
+      btnRef.current?.focus();
+    }
   };
 
   return (
@@ -377,7 +383,7 @@ export function MultiSelectFilter({
             <X size={11} aria-hidden="true" />
           </span>
         ) : (
-          <ChevronDown size={13} className="muted" aria-hidden="true" />
+          compact ? <ListFilter size={13} aria-hidden="true" /> : <ChevronDown size={13} className="muted" aria-hidden="true" />
         )}
       </button>
       {open &&
@@ -388,20 +394,18 @@ export function MultiSelectFilter({
             className="dropdown-menu multiselect-menu"
             style={pos}
             role="listbox"
-            aria-multiselectable="true"
+            aria-multiselectable={!single}
             aria-label={label}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="multiselect-head">
               <span className="dropdown-title">{label}</span>
               <div className="action-group">
-                <button
-                  type="button"
-                  className="btn-link-xs"
-                  onClick={() => onChange(options.map((o) => o.value))}
-                >
-                  {t("filter.all")}
-                </button>
+                {!single && (
+                  <button type="button" className="btn-link-xs" onClick={() => onChange(options.map((o) => o.value))}>
+                    {t("filter.all")}
+                  </button>
+                )}
                 <button
                   type="button"
                   className="btn-link-xs"

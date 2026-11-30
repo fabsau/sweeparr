@@ -163,16 +163,17 @@ func (d *DB) UpsertItems(serverID string, items []MediaItem) error {
 }
 
 type ItemQuery struct {
-	ServerID string
-	Search   string
-	Library  string
-	Status   string
-	Cap      string
-	Sort     string
-	Page     int
-	PageSize int
-	Enabled  []string
-	Priority []string
+	ColumnText TableTextFilters
+	ServerID   string
+	Search     string
+	Library    string
+	Status     string
+	Cap        string
+	Sort       string
+	Page       int
+	PageSize   int
+	Enabled    []string
+	Priority   []string
 }
 
 type ItemPage struct {
@@ -223,6 +224,8 @@ func buildItemWhere(q ItemQuery) (string, []any) {
 	if q.Search != "" {
 		appendTokenSearch(&clauses, &args, q.Search, "grandparent_title || ' ' || parent_title || ' ' || title || ' ' || collection || ' ' || library")
 	}
+	appendColumnText(&clauses, &args, "grandparent_title || ' ' || title", q.ColumnText.Title)
+	appendColumnText(&clauses, &args, "parent_title", q.ColumnText.Subtitle)
 	if q.Library != "" {
 		appendInClause(&clauses, &args, "library", strings.Split(q.Library, ","))
 	}
@@ -262,6 +265,10 @@ func buildItemOrder(sort string) string {
 		return "status ASC, LOWER(title) ASC"
 	case "status_desc":
 		return "status DESC, LOWER(title) ASC"
+	case "capability_asc":
+		return "json_array_length(missing_json) ASC, LOWER(title) ASC"
+	case "capability_desc":
+		return "json_array_length(missing_json) DESC, LOWER(title) ASC"
 	case "newest_first":
 		return "added_at DESC, LOWER(title) ASC"
 	case "oldest_first":
@@ -381,9 +388,15 @@ type GroupPage struct {
 
 func (d *DB) QueryGroups(q ItemQuery) (GroupPage, error) {
 	q.Page, q.PageSize = clampPagination(q.Page, q.PageSize)
+	textFilters := q.ColumnText
+	q.ColumnText = TableTextFilters{}
 	where, args := buildItemWhere(q)
 	groupExpr := `CASE WHEN grandparent_title != '' THEN grandparent_title WHEN kind='movie' AND collection != '' THEN collection ELSE title END`
 	subExpr := `CASE WHEN kind='movie' AND collection != '' THEN 'Collection' ELSE parent_title END`
+	clauses := []string{where}
+	appendColumnText(&clauses, &args, groupExpr, textFilters.Title)
+	appendColumnText(&clauses, &args, subExpr, textFilters.Subtitle)
+	where = strings.Join(clauses, " AND ")
 	countSQL := fmt.Sprintf(`SELECT COUNT(*) FROM (SELECT 1 FROM items WHERE %s GROUP BY library, %s, %s)`, where, groupExpr, subExpr)
 	var total int
 	if err := d.sql.QueryRow(countSQL, args...).Scan(&total); err != nil {
@@ -412,6 +425,10 @@ func (d *DB) QueryGroups(q ItemQuery) (GroupPage, error) {
 		groupOrder = "MAX(added_at) DESC, LOWER(gtitle) ASC"
 	case "oldest_first":
 		groupOrder = "MIN(added_at) ASC, LOWER(gtitle) ASC"
+	case "progress_asc":
+		groupOrder = "AVG(CASE WHEN status='complete' THEN 1.0 ELSE 0.0 END) ASC, LOWER(gtitle) ASC"
+	case "progress_desc":
+		groupOrder = "AVG(CASE WHEN status='complete' THEN 1.0 ELSE 0.0 END) DESC, LOWER(gtitle) ASC"
 	default:
 		groupOrder = "SUM(CASE WHEN status != 'complete' AND skipped=0 THEN 1 ELSE 0 END) DESC, LOWER(gtitle) ASC, MIN(parent_index) ASC"
 	}
@@ -667,7 +684,7 @@ type HistoryPage struct {
 	TotalPages int          `json:"total_pages"`
 }
 
-func (d *DB) QueryScanHistoryPage(serverID, search, library, status, infoFilter string, since int64, sort string, page, pageSize int) (HistoryPage, error) {
+func (d *DB) QueryScanHistoryPage(serverID, search, library, status, infoFilter string, since int64, sort string, page, pageSize int, columns ...HistoryColumnFilters) (HistoryPage, error) {
 	page, pageSize = clampPagination(page, pageSize)
 	clauses := []string{"server_id=?"}
 	args := []any{serverID}
@@ -700,6 +717,37 @@ func (d *DB) QueryScanHistoryPage(serverID, search, library, status, infoFilter 
 			clauses = append(clauses, "("+strings.Join(infoClauses, " OR ")+")")
 		}
 	}
+	if len(columns) != 0 {
+		selected := columns[0]
+		appendColumnText(&clauses, &args, "title", selected.Text.Title)
+		appendColumnText(&clauses, &args, actorColumn("queued_by"), selected.Text.Actor)
+
+		for _, field := range []struct{ jsonColumn, prefix, selected string }{
+			{"added_caps_json", "added:", selected.Added}, {"missing_caps_json", "missing:", selected.Missing},
+		} {
+			if field.selected == "" {
+				continue
+			}
+			var conditions []string
+			for _, capability := range strings.Split(field.selected, ",") {
+				if capability == "" {
+					continue
+				}
+				// The SQL identifiers and prefixes come from the fixed definitions above.
+				rest := "substr(detail,instr(detail,'" + field.prefix + "')+length('" + field.prefix + "'))"
+				legacy := "substr(" + rest + ",1,instr(" + rest + " || '|','|')-1)"
+				explicit := "EXISTS (SELECT 1 FROM json_each(" + field.jsonColumn + ") WHERE value=?)"
+				old := field.jsonColumn + "='[]' AND instr(detail,'" + field.prefix + "')>0 AND instr(',' || replace(" + legacy + ",' ','') || ',', ',' || ? || ',')>0"
+				conditions = append(conditions, "("+explicit+" OR ("+old+"))")
+				args = append(args, capability, capability)
+			}
+			if len(conditions) != 0 {
+				clauses = append(clauses, "("+strings.Join(conditions, " OR ")+")")
+			}
+		}
+
+	}
+
 	where := strings.Join(clauses, " AND ")
 	var total int
 	if err := d.sql.QueryRow(`SELECT COUNT(*) FROM scan_history WHERE `+where, args...).Scan(&total); err != nil {
@@ -723,6 +771,18 @@ func (d *DB) QueryScanHistoryPage(serverID, search, library, status, infoFilter 
 		order = "duration_ms ASC, id DESC"
 	case "duration_desc":
 		order = "duration_ms DESC, id DESC"
+	case "added_asc":
+		order = "json_array_length(added_caps_json) ASC, id DESC"
+	case "added_desc":
+		order = "json_array_length(added_caps_json) DESC, id DESC"
+	case "missing_asc":
+		order = "json_array_length(missing_caps_json) ASC, id DESC"
+	case "missing_desc":
+		order = "json_array_length(missing_caps_json) DESC, id DESC"
+	case "source_asc":
+		order = "LOWER(" + actorColumn("queued_by") + ") ASC, id DESC"
+	case "source_desc":
+		order = "LOWER(" + actorColumn("queued_by") + ") DESC, id DESC"
 	case "size_asc":
 		order = "bytes ASC, id DESC"
 	case "size_desc":
@@ -778,7 +838,7 @@ func (d *DB) QueryScanHistory(serverID string, limit int) ([]HistoryRow, error) 
 	return out, rows.Err()
 }
 
-func (d *DB) QueryBlocklistPage(serverID, search, library string, since int64, sort string, page, pageSize int) (ItemPage, error) {
+func (d *DB) QueryBlocklistPage(serverID, search, library string, since int64, sort string, page, pageSize int, columns ...BlocklistColumnFilters) (ItemPage, error) {
 	page, pageSize = clampPagination(page, pageSize)
 	clauses := []string{"server_id=?", "skipped=1"}
 	args := []any{serverID}
@@ -792,6 +852,22 @@ func (d *DB) QueryBlocklistPage(serverID, search, library string, since int64, s
 		clauses = append(clauses, "COALESCE(NULLIF(blocklisted_at,0), updated_at) >= ?")
 		args = append(args, since)
 	}
+	if len(columns) > 0 {
+		appendColumnText(&clauses, &args, "grandparent_title || ' ' || title", columns[0].Text.Title)
+		appendColumnText(&clauses, &args, actorColumn("blocklisted_by"), columns[0].Text.Actor)
+		var selected []string
+		for _, id := range strings.Split(columns[0].Capability, ",") {
+			if id != "" {
+				selected = append(selected, id)
+			}
+		}
+		if len(selected) != 0 {
+			var filter []string
+			appendInClause(&filter, &args, "value", selected)
+			clauses = append(clauses, "EXISTS (SELECT 1 FROM json_each(missing_json) WHERE "+filter[0]+")")
+		}
+	}
+
 	where := strings.Join(clauses, " AND ")
 	var total int
 	if err := d.sql.QueryRow(`SELECT COUNT(*) FROM items WHERE `+where, args...).Scan(&total); err != nil {

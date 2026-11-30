@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type MouseEvent, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowDown, ArrowUp, ArrowUpDown, Check, Play, RotateCcw, ShieldBan, ShieldCheck, X as XIcon } from "lucide-react";
+import { Check, Play, RotateCcw, ShieldBan, ShieldCheck, X as XIcon } from "lucide-react";
 import { formatItemTitle, serverApi, serverPath, useDebouncedValue } from "../api";
 import { useLocaleFormat } from "../utils/format";
 import { stripControlChars } from "../utils/sanitize";
-import { Checkbox, InfoPopover, MultiSelectFilter, PaginationBar } from "./Controls";
+import { Checkbox, InfoPopover, PaginationBar } from "./Controls";
+import { DataTableHead, TableColumnMenu, sortBy, useTableLayout, useTableText, type TableFilter } from "./DataTable";
 import type { GroupRow, LibrarySummary, MediaItem } from "../types";
 
 export const CAP_DEFS: { id: string; labelKey: string; tipKey: string; kinds: string[] }[] = [
@@ -109,6 +110,9 @@ export function MediaExplorer({
 
   const sortedCapDefs = [...CAP_DEFS].sort((a, b) => t(a.labelKey).localeCompare(t(b.labelKey)));
 
+  const columnText = useTableText(() => setPage(1));
+  const textParams = columnText.params(viewMode === "flat" ? ["subtitle"] : []);
+
   async function loadExplorer() {
     const p = new URLSearchParams({
       search: debouncedSearch,
@@ -116,6 +120,7 @@ export function MediaExplorer({
       library: libParam,
       capability: capParam,
       sort,
+      ...textParams,
       page: String(page),
       page_size: String(pageSize),
     });
@@ -134,7 +139,7 @@ export function MediaExplorer({
 
   useEffect(() => {
     void loadExplorer();
-  }, [serverId, viewMode, debouncedSearch, statusParam, libParam, capParam, sort, page, pageSize, catalogVersion]);
+  }, [serverId, viewMode, debouncedSearch, statusParam, libParam, capParam, sort, page, pageSize, catalogVersion, columnText.values]);
 
   function exportUrl(format: "csv" | "json") {
     const p = new URLSearchParams({
@@ -144,29 +149,10 @@ export function MediaExplorer({
       library: libParam,
       capability: capParam,
       sort,
+      ...textParams,
     });
     return serverPath(serverId, `/export?${p}`);
   }
-
-  const toggleColumnSort = (ascVal: string, descVal: string, defaultFirst: "asc" | "desc" = "asc") => {
-    setPage(1);
-    setSort((prev) => {
-      if (defaultFirst === "asc") {
-        if (prev === ascVal) return descVal;
-        if (prev === descVal) return "season_first";
-        return ascVal;
-      }
-      if (prev === descVal) return ascVal;
-      if (prev === ascVal) return "season_first";
-      return descVal;
-    });
-  };
-
-  const renderSortIcon = (ascVal: string, descVal: string) => {
-    if (sort === ascVal) return <ArrowUp size={12} className="col-sort-icon active" aria-hidden="true" />;
-    if (sort === descVal) return <ArrowDown size={12} className="col-sort-icon active" aria-hidden="true" />;
-    return <ArrowUpDown size={12} className="col-sort-icon" aria-hidden="true" />;
-  };
 
   const formatDate = (ts?: number) => {
     if (!ts || ts <= 0) return "—";
@@ -226,6 +212,7 @@ export function MediaExplorer({
         status: statusParam,
         library: libParam,
         capability: capParam,
+        ...textParams,
       });
       const res = await serverApi<{ keys: string[]; total: number }>(serverId, `/items/keys?${p}`);
       setSelectedKeys(res.keys || []);
@@ -236,6 +223,42 @@ export function MediaExplorer({
       setAllMatchingSelected(false);
     }
   }
+
+  const setColumnSort = (next: string) => { setSort(next); setPage(1); };
+  const filter = (options: TableFilter["options"], selected: string[], set: (v: string[]) => void): TableFilter => ({
+    options, selected, onChange: (next) => { set(next); setPage(1); },
+  });
+  const titleColumn = { id: "title", label: t("explorer.col.title"), width: 220, mobile: true,
+    sort: { asc: "alphabetical", desc: "alphabetical_desc" }, textFilter: columnText.filter("title") };
+  const libraryColumn = { id: "library", label: t("explorer.col.library"), width: 110, tablet: true, sort: sortBy("library"),
+    filter: filter(libraries.map((l) => ({ value: l.title, label: l.title })), libFilters, setLibFilters) };
+  const sizeColumn = { id: "size", label: t("explorer.col.size"), width: 84,
+    sort: { asc: "smallest_first", desc: "largest_first", first: "desc" as const } };
+  const actionColumn = { id: "actions", label: t("explorer.col.actions"), width: 140, tablet: true };
+  const statusFilter = filter(STATUS_DEFS.map((s) => ({ value: s.value, label: t(s.labelKey) })), statusFilters, setStatusFilters);
+  const capabilitiesFilter = filter(sortedCapDefs.map((cap) => ({ value: cap.id, label: t(cap.labelKey) })), capFilters, setCapFilters);
+  const groupLayout = useTableLayout("catalog-groups", [
+    titleColumn,
+    { id: "season", label: t("explorer.col.season_album"), width: 155, tablet: true, sort: sortBy("sub"), textFilter: columnText.filter("subtitle") },
+    libraryColumn,
+    { id: "progress", label: t("explorer.col.progress"), width: 140, mobile: true, sort: sortBy("progress", "desc"), filter: statusFilter },
+    sizeColumn,
+    ...(canScan ? [actionColumn] : []),
+  ]);
+  const itemLayout = useTableLayout("catalog-items", [
+    ...(canScan ? [{ id: "select", label: t("explorer.select_cycle_tip"), width: 48, mobile: true,
+      header: <Checkbox checked={allVisibleSelected || allMatchingSelected}
+        indeterminate={allVisibleSelected && !allMatchingSelected && total > items.length}
+        onChange={() => void cycleHeaderSelection()} ariaLabel={t("explorer.select_cycle_tip")} /> }] : []),
+    titleColumn,
+    libraryColumn,
+    { id: "status", label: t("explorer.col.status"), width: 110, mobile: true, sort: sortBy("status"), filter: statusFilter },
+    { id: "capability", label: t("explorer.col.capabilities"), width: 180, tablet: true, sort: sortBy("capability"), filter: capabilitiesFilter },
+    sizeColumn,
+    { id: "added", label: t("explorer.col.added"), width: 110,
+      sort: { asc: "oldest_first", desc: "newest_first", first: "desc" } },
+    ...(canScan ? [actionColumn] : []),
+  ]);
 
   return (
     <section className="card" ref={explorerRef} aria-label="Media Explorer">
@@ -253,12 +276,14 @@ export function MediaExplorer({
         />
 
         <div className="action-group">
-          {(libFilters.length > 0 || statusFilters.length > 0 || capFilters.length > 0 || search !== "" || sort !== "season_first") && (
+          <TableColumnMenu key={viewMode} layout={viewMode === "grouped" ? groupLayout : itemLayout} />
+          {(libFilters.length > 0 || statusFilters.length > 0 || capFilters.length > 0 || columnText.active || search !== "" || sort !== "season_first") && (
             <button
               type="button"
               className="btn btn-sm btn-ghost"
               onClick={() => {
                 setSearch("");
+                columnText.clear();
                 setLibFilters([]);
                 setStatusFilters([]);
                 setCapFilters([]);
@@ -357,106 +382,28 @@ export function MediaExplorer({
 
       <div className="table-wrap table-wrap-filters table-wrap-paged">
         {viewMode === "grouped" ? (
-          <table className="media-table media-table-fixed">
+          <table className="media-table data-table">
             <caption className="sr-only">{t("explorer.grouped")}</caption>
-            <thead>
-              <tr>
-                <th scope="col" style={{ width: "30%" }}>
-                  <div className="th-control-row">
-                    <button
-                      type="button"
-                      className={`th-sort-btn ${sort === "alphabetical" || sort === "alphabetical_desc" ? "active" : ""}`}
-                      onClick={() => toggleColumnSort("alphabetical", "alphabetical_desc", "asc")}
-                    >
-                      <span>{t("explorer.col.title")}</span>
-                      {renderSortIcon("alphabetical", "alphabetical_desc")}
-                    </button>
-                  </div>
-                </th>
-                <th scope="col" style={{ width: "20%" }}>
-                  <div className="th-control-row">
-                    <button
-                      type="button"
-                      className={`th-sort-btn ${sort === "sub_asc" || sort === "sub_desc" ? "active" : ""}`}
-                      onClick={() => toggleColumnSort("sub_asc", "sub_desc", "asc")}
-                    >
-                      <span>{t("explorer.col.season_album")}</span>
-                      {renderSortIcon("sub_asc", "sub_desc")}
-                    </button>
-                  </div>
-                </th>
-                <th scope="col" style={{ width: "14%" }}>
-                  <div className="th-control-row">
-                    <button
-                      type="button"
-                      className={`th-sort-btn ${sort === "library_asc" || sort === "library_desc" ? "active" : ""}`}
-                      onClick={() => toggleColumnSort("library_asc", "library_desc", "asc")}
-                    >
-                      <span>{t("explorer.col.library")}</span>
-                      {renderSortIcon("library_asc", "library_desc")}
-                    </button>
-                    <MultiSelectFilter
-                      compact
-                      label={t("explorer.libraries")}
-                      options={libraries.map((l) => ({ value: l.title, label: l.title }))}
-                      selected={libFilters}
-                      onChange={(next) => {
-                        setLibFilters(next);
-                        setPage(1);
-                      }}
-                    />
-                  </div>
-                </th>
-                <th scope="col" style={{ width: "16%" }}>
-                  <div className="th-control-row">
-                    <span>{t("explorer.col.progress")}</span>
-                    <MultiSelectFilter
-                      compact
-                      align="right"
-                      label={t("explorer.statuses")}
-                      options={STATUS_DEFS.map((s) => ({ value: s.value, label: t(s.labelKey) }))}
-                      selected={statusFilters}
-                      onChange={(next) => {
-                        setStatusFilters(next);
-                        setPage(1);
-                      }}
-                    />
-                  </div>
-                </th>
-                <th scope="col" style={{ width: "10%" }}>
-                  <div className="th-control-row">
-                    <button
-                      type="button"
-                      className={`th-sort-btn ${sort === "largest_first" || sort === "smallest_first" ? "active" : ""}`}
-                      onClick={() => toggleColumnSort("smallest_first", "largest_first", "desc")}
-                    >
-                      <span>{t("explorer.col.size")}</span>
-                      {renderSortIcon("smallest_first", "largest_first")}
-                    </button>
-                  </div>
-                </th>
-                {canScan && <th scope="col" style={{ width: "130px" }}>{t("explorer.col.actions")}</th>}
-              </tr>
-            </thead>
+            <DataTableHead layout={groupLayout} sort={sort} defaultSort="season_first" onSort={setColumnSort} />
             <tbody>
               {!groups.length ? (
                 <tr>
-                  <td colSpan={canScan ? 6 : 5} className="muted">
+                  <td colSpan={groupLayout.visible.length} className="muted">
                     {t("explorer.no_groups")}
                   </td>
                 </tr>
               ) : (
                 groups.map((g, idx) => (
                   <tr key={`${g.library}:${g.group_title}:${g.sub_title}:${idx}`}>
-                    <td className="strong cell-ellipsis">{g.group_title}</td>
-                    <td className="cell-ellipsis">{g.sub_title || "—"}</td>
-                    <td>{g.library}</td>
-                    <td className="tabular-nums">
-                      {fmtNum(g.complete)} / {fmtNum(g.total)} ({fmtNum(g.remaining)} {t("cap.left")})
-                    </td>
-                    <td className="tabular-nums">{fmtBytes(g.bytes)}</td>
-                    {canScan && (
-                      <td>
+                    {groupLayout.cells({
+                      title: <td key="title" className="strong cell-ellipsis">{g.group_title}</td>,
+                      season: <td key="season" className="cell-ellipsis">{g.sub_title || "—"}</td>,
+                      library: <td key="library">{g.library}</td>,
+                      progress: <td key="progress" className="tabular-nums">
+                        {fmtNum(g.complete)} / {fmtNum(g.total)} ({fmtNum(g.remaining)} {t("cap.left")})
+                      </td>,
+                      size: <td key="size" className="tabular-nums">{fmtBytes(g.bytes)}</td>,
+                      actions: <td key="actions">
                         <button
                           type="button"
                           className="btn btn-xs btn-primary"
@@ -473,132 +420,21 @@ export function MediaExplorer({
                         >
                           {g.kind === "track" ? t("explorer.add_album") : g.kind === "movie" ? t("explorer.scan") : t("explorer.add_season")}
                         </button>
-                      </td>
-                    )}
+                      </td>,
+                    })}
                   </tr>
                 ))
               )}
             </tbody>
           </table>
         ) : (
-          <table className="media-table media-table-fixed">
+          <table className="media-table data-table">
             <caption className="sr-only">{t("explorer.flat")}</caption>
-            <thead>
-              <tr>
-                {canScan && (
-                  <th scope="col" style={{ width: 40, textAlign: "center" }} title={t("explorer.select_cycle_tip")}>
-                    <Checkbox
-                      checked={allVisibleSelected || allMatchingSelected}
-                      indeterminate={allVisibleSelected && !allMatchingSelected && total > items.length}
-                      onChange={() => void cycleHeaderSelection()}
-                      ariaLabel={t("explorer.select_cycle_tip")}
-                    />
-                  </th>
-                )}
-                <th scope="col" style={{ width: canScan ? "25%" : "28%" }}>
-                  <div className="th-control-row">
-                    <button
-                      type="button"
-                      className={`th-sort-btn ${sort === "alphabetical" || sort === "alphabetical_desc" ? "active" : ""}`}
-                      onClick={() => toggleColumnSort("alphabetical", "alphabetical_desc", "asc")}
-                    >
-                      <span>{t("explorer.col.title")}</span>
-                      {renderSortIcon("alphabetical", "alphabetical_desc")}
-                    </button>
-                  </div>
-                </th>
-                <th scope="col" style={{ width: "10%" }}>
-                  <div className="th-control-row">
-                    <button
-                      type="button"
-                      className={`th-sort-btn ${sort === "library_asc" || sort === "library_desc" ? "active" : ""}`}
-                      onClick={() => toggleColumnSort("library_asc", "library_desc", "asc")}
-                    >
-                      <span>{t("explorer.col.library")}</span>
-                      {renderSortIcon("library_asc", "library_desc")}
-                    </button>
-                    <MultiSelectFilter
-                      compact
-                      label={t("explorer.libraries")}
-                      options={libraries.map((l) => ({ value: l.title, label: l.title }))}
-                      selected={libFilters}
-                      onChange={(next) => {
-                        setLibFilters(next);
-                        setPage(1);
-                      }}
-                    />
-                  </div>
-                </th>
-                <th scope="col" style={{ width: "13%" }}>
-                  <div className="th-control-row">
-                    <button
-                      type="button"
-                      className={`th-sort-btn ${sort === "status_asc" || sort === "status_desc" ? "active" : ""}`}
-                      onClick={() => toggleColumnSort("status_asc", "status_desc", "asc")}
-                    >
-                      <span>{t("explorer.col.status")}</span>
-                      {renderSortIcon("status_asc", "status_desc")}
-                    </button>
-                    <MultiSelectFilter
-                      compact
-                      align="right"
-                      label={t("explorer.statuses")}
-                      options={STATUS_DEFS.map((s) => ({ value: s.value, label: t(s.labelKey) }))}
-                      selected={statusFilters}
-                      onChange={(next) => {
-                        setStatusFilters(next);
-                        setPage(1);
-                      }}
-                    />
-                  </div>
-                </th>
-                <th scope="col" style={{ width: "24%" }}>
-                  <div className="th-control-row">
-                    <span>{t("explorer.col.capabilities")}</span>
-                    <MultiSelectFilter
-                      compact
-                      align="right"
-                      label={t("explorer.capabilities")}
-                      options={sortedCapDefs.map((c) => ({ value: c.id, label: t(c.labelKey) }))}
-                      selected={capFilters}
-                      onChange={(next) => {
-                        setCapFilters(next);
-                        setPage(1);
-                      }}
-                    />
-                  </div>
-                </th>
-                <th scope="col" style={{ width: "9%" }}>
-                  <div className="th-control-row">
-                    <button
-                      type="button"
-                      className={`th-sort-btn ${sort === "largest_first" || sort === "smallest_first" ? "active" : ""}`}
-                      onClick={() => toggleColumnSort("smallest_first", "largest_first", "desc")}
-                    >
-                      <span>{t("explorer.col.size")}</span>
-                      {renderSortIcon("smallest_first", "largest_first")}
-                    </button>
-                  </div>
-                </th>
-                <th scope="col" style={{ width: "9%" }}>
-                  <div className="th-control-row">
-                    <button
-                      type="button"
-                      className={`th-sort-btn ${sort === "newest_first" || sort === "oldest_first" ? "active" : ""}`}
-                      onClick={() => toggleColumnSort("oldest_first", "newest_first", "desc")}
-                    >
-                      <span>{t("explorer.col.added")}</span>
-                      {renderSortIcon("oldest_first", "newest_first")}
-                    </button>
-                  </div>
-                </th>
-                {canScan && <th scope="col" style={{ width: "130px" }}>{t("explorer.col.actions")}</th>}
-              </tr>
-            </thead>
+            <DataTableHead layout={itemLayout} sort={sort} defaultSort="season_first" onSort={setColumnSort} />
             <tbody>
               {!items.length ? (
                 <tr>
-                  <td colSpan={canScan ? 8 : 6} className="muted">
+                  <td colSpan={itemLayout.visible.length} className="muted">
                     {t("explorer.no_items")}
                   </td>
                 </tr>
@@ -649,8 +485,8 @@ export function MediaExplorer({
                         }
                       }}
                     >
-                      {canScan && (
-                        <td
+                      {itemLayout.cells({
+                        select: <td key="select"
                           style={{ textAlign: "center" }}
                           onClick={(e) => {
                             e.stopPropagation();
@@ -662,46 +498,44 @@ export function MediaExplorer({
                             onShiftChange={(_, shiftKey) => handleRowSelection(rowIndex, it.key, shiftKey)}
                             ariaLabel={formatItemTitle(it)}
                           />
-                        </td>
-                      )}
-                      <td className="row-title-cell cell-ellipsis">
-                        <div className="strong cell-ellipsis" title={formatItemTitle(it)}>
-                          {formatItemTitle(it)}
-                        </div>
-                      </td>
-                      <td className="cell-ellipsis">{it.library}</td>
-                      <td>
-                        <div className="action-group" style={{ gap: 5 }}>
-                          <span className={`badge st-${it.queued ? "queued" : it.status}`}>
-                            {t(statusKey)}
-                          </span>
-                          {it.attempts > 0 && (it.status === "retry" || it.status === "exhausted") && (
-                            <span className="tabular-nums small">×{fmtNum(it.attempts)}</span>
-                          )}
-                          {hasRetryInfo && <InfoPopover title={t(statusKey)} rows={retryRows} />}
-                        </div>
-                      </td>
-                      <td>
-                        <div className="cap-chip-list">
-                          {applicableCaps.map((c) => {
-                            const isMissing = missingSet.has(c.id);
-                            return (
-                              <span
-                                key={c.id}
-                                className={`cap-chip ${isMissing ? "cap-chip-miss" : "cap-chip-ok"}`}
-                                title={`${t(c.labelKey)}: ${isMissing ? t("cap.left") : t("cap.done")}`}
-                              >
-                                {isMissing ? <XIcon size={10} aria-hidden="true" /> : <Check size={10} aria-hidden="true" />}
-                                <span>{t(c.labelKey)}</span>
-                              </span>
-                            );
-                          })}
-                        </div>
-                      </td>
-                      <td className="tabular-nums">{fmtBytes(it.bytes)}</td>
-                      <td className="tabular-nums">{formatDate(it.added_at)}</td>
-                      {canScan && (
-                        <td onClick={(e) => e.stopPropagation()}>
+                        </td>,
+                        title: <td key="title" className="row-title-cell cell-ellipsis">
+                          <div className="strong cell-ellipsis" title={formatItemTitle(it)}>
+                            {formatItemTitle(it)}
+                          </div>
+                        </td>,
+                        library: <td key="library" className="cell-ellipsis">{it.library}</td>,
+                        status: <td key="status">
+                          <div className="action-group" style={{ gap: 5 }}>
+                            <span className={`badge st-${it.queued ? "queued" : it.status}`}>
+                              {t(statusKey)}
+                            </span>
+                            {it.attempts > 0 && (it.status === "retry" || it.status === "exhausted") && (
+                              <span className="tabular-nums small">×{fmtNum(it.attempts)}</span>
+                            )}
+                            {hasRetryInfo && <InfoPopover title={t(statusKey)} rows={retryRows} />}
+                          </div>
+                        </td>,
+                        capability: <td key="capability">
+                          <div className="cap-chip-list">
+                            {applicableCaps.map((c) => {
+                              const isMissing = missingSet.has(c.id);
+                              return (
+                                <span
+                                  key={c.id}
+                                  className={`cap-chip ${isMissing ? "cap-chip-miss" : "cap-chip-ok"}`}
+                                  title={`${t(c.labelKey)}: ${isMissing ? t("cap.left") : t("cap.done")}`}
+                                >
+                                  {isMissing ? <XIcon size={10} aria-hidden="true" /> : <Check size={10} aria-hidden="true" />}
+                                  <span>{t(c.labelKey)}</span>
+                                </span>
+                              );
+                            })}
+                          </div>
+                        </td>,
+                        size: <td key="size" className="tabular-nums">{fmtBytes(it.bytes)}</td>,
+                        added: <td key="added" className="tabular-nums">{formatDate(it.added_at)}</td>,
+                        actions: <td key="actions" onClick={(e) => e.stopPropagation()}>
                           {it.status === "complete" ? (
                             <span className="small muted">—</span>
                           ) : it.status === "exhausted" ? (
@@ -764,8 +598,8 @@ export function MediaExplorer({
                               </button>
                             </div>
                           )}
-                        </td>
-                      )}
+                        </td>,
+                      })}
                     </tr>
                   );
                 })

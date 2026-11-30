@@ -348,5 +348,8 @@ export interface VersionInfo {
   update_available: boolean;
   update_check_verified?: boolean;
   update_check_enabled?: boolean;
-  release_url: string;
+  release_url?: string;
+  changelog?: string;
+  published_at?: string;
+  checked_at?: string;
 }

@@ -55,7 +55,7 @@ function useModalA11y(open: boolean, onClose: () => void) {
   return modalRef;
 }
 
-function ModalShell({
+export function ModalShell({
   open,
   wide,
   ariaLabel,

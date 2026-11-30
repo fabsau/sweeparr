@@ -897,9 +897,7 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 				writeErr(w, http.StatusInternalServerError, err.Error())
 				return
 			}
-			versionCache.mu.Lock()
-			versionCache.checkedAt = time.Time{}
-			versionCache.mu.Unlock()
+			clearUpdateCache()
 			database.AddEventUser("", "info", "config", me.Username, "Updated security settings")
 			writeJSON(w, http.StatusOK, map[string]any{
 				"ok":                   true,

@@ -470,7 +470,7 @@ func (d *DB) ListEvents(serverID, level, category, search string, limit int) ([]
 	return page.Events, err
 }
 
-func (d *DB) QueryEvents(serverID, level, category, search string, since int64, sort string, page, pageSize int) (EventPage, error) {
+func (d *DB) QueryEvents(serverID, level, category, search string, since int64, sort string, page, pageSize int, columns ...TableTextFilters) (EventPage, error) {
 	page, pageSize = clampPagination(page, pageSize)
 	clauses := []string{"1=1"}
 	args := []any{}
@@ -493,14 +493,35 @@ func (d *DB) QueryEvents(serverID, level, category, search string, since int64, 
 		pat := "%" + strings.ToLower(search) + "%"
 		args = append(args, pat, pat)
 	}
+	if len(columns) != 0 {
+		appendColumnText(&clauses, &args, actorColumn("username"), columns[0].Actor)
+		appendColumnText(&clauses, &args, "message", columns[0].Message)
+	}
 	where := strings.Join(clauses, " AND ")
 	var total int
 	if err := d.sql.QueryRow(`SELECT COUNT(*) FROM events WHERE `+where, args...).Scan(&total); err != nil {
 		return EventPage{}, err
 	}
 	order := "ts DESC, id DESC"
-	if sort == "ts_asc" {
+	switch sort {
+	case "ts_asc":
 		order = "ts ASC, id ASC"
+	case "level_asc":
+		order = "level ASC, id DESC"
+	case "level_desc":
+		order = "level DESC, id DESC"
+	case "category_asc":
+		order = "category ASC, id DESC"
+	case "category_desc":
+		order = "category DESC, id DESC"
+	case "actor_asc":
+		order = "LOWER(" + actorColumn("username") + ") ASC, id DESC"
+	case "actor_desc":
+		order = "LOWER(" + actorColumn("username") + ") DESC, id DESC"
+	case "message_asc":
+		order = "LOWER(message) ASC, id DESC"
+	case "message_desc":
+		order = "LOWER(message) DESC, id DESC"
 	}
 	offset := (page - 1) * pageSize
 	rows, err := d.sql.Query(`SELECT id, server_id, ts, level, category, username, message FROM events WHERE `+where+` ORDER BY `+order+` LIMIT ? OFFSET ?`, append(args, pageSize, offset)...)
