@@ -4,6 +4,14 @@ All notable changes to **Sweeparr** are documented in this file.
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and uses [Conventional Commits](https://www.conventionalcommits.org/) with automated releases via Release Please.
 
+## [0.9.4](https://github.com/fabsau/sweeparr/compare/v0.9.3...v0.9.4) (2026-11-30)
+
+
+### Dependencies
+
+* **deps:** bump the npm-minor-patch group in /web with 5 updates ([#12](https://github.com/fabsau/sweeparr/issues/12)) ([2f44af1](https://github.com/fabsau/sweeparr/commit/2f44af131e3b9405a31248f29211af8b192fe030))
+* update frontend dependencies and migrate build toolchain ([#8](https://github.com/fabsau/sweeparr/issues/8)) ([f5a877a](https://github.com/fabsau/sweeparr/commit/f5a877ae79335b55a460517bea0f666c2855cf28))
+
 ## [0.9.3](https://github.com/fabsau/sweeparr/compare/v0.9.2...v0.9.3) (2026-11-30)
 
 - Customize history columns and their order. Smaller screens show fewer columns and provide touch controls for reordering. History errors appear alongside scan status.
