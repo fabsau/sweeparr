@@ -22,6 +22,7 @@ import (
 var versionCache struct {
 	mu        sync.Mutex
 	checkedAt time.Time
+	failed    bool
 	latest    string
 	url       string
 }
@@ -58,7 +59,12 @@ func getVersionInfo(database *db.DB) map[string]any {
 	}
 
 	versionCache.mu.Lock()
-	if time.Since(versionCache.checkedAt) > 6*time.Hour {
+	interval := 6 * time.Hour
+	if versionCache.failed {
+		interval = 5 * time.Minute
+	}
+	if time.Since(versionCache.checkedAt) > interval {
+		versionCache.failed = true
 		client := &http.Client{Timeout: 3 * time.Second}
 		req, _ := http.NewRequest(http.MethodGet, "https://api.github.com/repos/"+repo+"/releases/latest", nil)
 		req.Header.Set("Accept", "application/vnd.github+json")
@@ -72,6 +78,7 @@ func getVersionInfo(database *db.DB) map[string]any {
 				}
 				if json.NewDecoder(resp.Body).Decode(&rel) == nil && rel.TagName != "" {
 					versionCache.latest = version.Clean(rel.TagName)
+					versionCache.failed = false
 					if rel.HTMLURL != "" {
 						versionCache.url = rel.HTMLURL
 					}
@@ -82,6 +89,7 @@ func getVersionInfo(database *db.DB) map[string]any {
 	}
 	latest := versionCache.latest
 	urlOut := versionCache.url
+	verified := latest != "" && !versionCache.failed
 	versionCache.mu.Unlock()
 
 	if urlOut == "" {
@@ -91,12 +99,13 @@ func getVersionInfo(database *db.DB) map[string]any {
 		latest = cur
 	}
 	return map[string]any{
-		"current_version":      cur,
-		"commit":               version.Commit,
-		"latest_version":       latest,
-		"update_available":     version.IsNewer(latest, cur),
-		"update_check_enabled": true,
-		"release_url":          urlOut,
+		"current_version":       cur,
+		"commit":                version.Commit,
+		"latest_version":        latest,
+		"update_available":      verified && version.IsNewer(latest, cur),
+		"update_check_verified": verified,
+		"update_check_enabled":  true,
+		"release_url":           urlOut,
 	}
 }
 
@@ -107,11 +116,24 @@ var (
 
 func NewRouter(database *db.DB, authSvc *auth.Service, mgr *engine.Manager, webFS fs.FS) http.Handler {
 	r := chi.NewRouter()
+	if authSvc.Env().DirectHTTP {
+		r.Use(func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				for _, header := range []string{"Forwarded", "X-Forwarded-Proto", "X-Forwarded-For", "X-Real-IP"} {
+					r.Header.Del(header)
+				}
+				next.ServeHTTP(w, r)
+			})
+		})
+	}
 	r.Use(middleware.Recoverer)
 	r.Use(middleware.Compress(5))
 	r.Use(bodyLimitMiddleware(1 << 20)) // 1 MiB max request body
 	r.Use(requestLoggerMiddleware)
 	r.Use(securityHeadersMiddleware)
+	if authSvc.Env().DemoMode {
+		r.Use(demoRestrictions)
+	}
 	authLimiter := newRateLimiter(12, time.Minute)
 
 	r.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {

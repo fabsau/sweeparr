@@ -24,6 +24,7 @@ var AllTriggers = []string{
 
 // EnvConfig holds process-level environment and security settings.
 type EnvConfig struct {
+	DemoMode           bool
 	ConfigFile         string
 	ConfigManaged      bool
 	Servers            []ServerSpec
@@ -51,6 +52,7 @@ type EnvConfig struct {
 	RPDisplayName      string
 	RPOrigins          []string
 	PublicURL          string
+	DirectHTTP         bool
 	SessionTTL         time.Duration
 	MasterKey          [32]byte
 }
@@ -234,6 +236,7 @@ func LoadEnv() (EnvConfig, error) {
 		RPDisplayName:      SanitizeText(firstEnv("SWEEPARR_RP_NAME", "", "Sweeparr"), 64),
 		RPOrigins:          rpOrigins,
 		PublicURL:          publicURL,
+		DirectHTTP:         strings.EqualFold(os.Getenv("SWEEPARR_DIRECT_HTTP"), "true") || os.Getenv("SWEEPARR_DIRECT_HTTP") == "1",
 		SessionTTL:         time.Duration(ttlHours) * time.Hour,
 		MasterKey:          masterKey,
 	}

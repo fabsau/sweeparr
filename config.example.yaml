@@ -28,6 +28,9 @@ server:
   # WebAuthn Passkey rp_id (hostname) and rp_origins are derived automatically
   # from public_url — no need to duplicate them unless you use multiple origins!
   public_url: "https://sweeparr.example.com"
+  # For a trusted LAN without a proxy, use an http:// public URL and enable direct_http.
+  # Proxy headers are ignored in this mode.
+  direct_http: false
 
   # Optional hostnames/IPs allowed for media server SSRF validation.
   # Leave empty to allow any private/configured media server host.

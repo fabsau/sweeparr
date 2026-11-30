@@ -14,13 +14,18 @@ type DB struct {
 }
 
 func Open(path string) (*DB, error) {
-	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(10000)&_pragma=cache_size(-32000)&_pragma=temp_store(MEMORY)&_pragma=mmap_size(134217728)&_pragma=foreign_keys(ON)&_pragma=secure_delete(ON)", path)
+	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(10000)&_pragma=cache_size(-4096)&_pragma=temp_store(MEMORY)&_pragma=mmap_size(33554432)&_pragma=journal_size_limit(4194304)&_pragma=foreign_keys(ON)&_pragma=secure_delete(ON)", path)
 	conn, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
 	}
-	conn.SetMaxOpenConns(4) // SQLite WAL concurrent reads + busy_timeout write serialization
-	conn.SetMaxIdleConns(4)
+	if path == ":memory:" {
+		// Each connection would otherwise get its own empty in-memory database.
+		conn.SetMaxOpenConns(1)
+	} else {
+		conn.SetMaxOpenConns(4) // Allow concurrent reads during writes in WAL mode.
+	}
+	conn.SetMaxIdleConns(1)
 	d := &DB{sql: conn}
 	if err := d.migrate(); err != nil {
 		_ = conn.Close()

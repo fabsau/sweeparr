@@ -245,14 +245,6 @@ export function AccessView({
                   onChange={setAkExpiry}
                 />
               </div>
-              {["read", "scan", "webhook", ...(user.role === "admin" ? ["admin"] : [])].map((sc) => (
-                <Checkbox
-                  key={sc}
-                  checked={akScopes.includes(sc)}
-                  onChange={(checked) => setAkScopes(checked ? [...akScopes, sc] : akScopes.filter((s) => s !== sc))}
-                  label={sc}
-                />
-              ))}
               <button
                 type="button"
                 className="btn btn-sm btn-primary"
@@ -282,6 +274,19 @@ export function AccessView({
                 <KeyRound size={13} aria-hidden="true" />
                 <span>{t("security.apikey_generate")}</span>
               </button>
+            </div>
+            <div className="action-group" style={{ flexWrap: "wrap", gap: 12 }}>
+              <h4 style={{ margin: 0 }}>{t("access.permissions_label")}</h4>
+              {["read", "scan", "webhook", ...(user.role === "admin" ? ["admin"] : [])].map((sc) => (
+                <span className="field-label-row" key={sc}>
+                  <Checkbox
+                    checked={akScopes.includes(sc)}
+                    onChange={(checked) => setAkScopes(checked ? [...akScopes, sc] : akScopes.filter((s) => s !== sc))}
+                    label={sc}
+                  />
+                  <InfoPopover title={sc} text={t(`access.scope.${sc}.tip`)} />
+                </span>
+              ))}
             </div>
             {servers.length > 0 && (
               <div className="action-group" style={{ gap: 10, flexWrap: "wrap" }}>
@@ -529,17 +534,21 @@ export function AccessView({
                 label={t("access.require_passkey")}
               />
             </div>
-            {newUser.role !== "admin" && servers.length > 1 && (
+            {servers.length > 0 && (
               <div className="action-group" style={{ gap: 10, flexWrap: "wrap", paddingTop: 4, borderTop: "1px solid var(--border)" }}>
-                <span className="small muted strong">{t("security.server_access")}:</span>
+                <span className="small muted strong field-label-row">
+                  {t("security.server_access")}
+                  <InfoPopover title={t("security.server_access")} text={t("access.user_server_scope.tip")} />
+                </span>
                 <Checkbox
-                  checked={newUser.allowed_servers.length === 0}
+                  checked={newUser.role === "admin" || newUser.allowed_servers.length === 0}
+                  disabled={newUser.role === "admin"}
                   onChange={(checked) => {
                     if (checked) setNewUser({ ...newUser, allowed_servers: [] });
                   }}
                   label={t("security.all_servers")}
                 />
-                {servers.map((s) => {
+                {newUser.role !== "admin" && servers.map((s) => {
                   const checked = newUser.allowed_servers.includes(s.id);
                   return (
                     <Checkbox

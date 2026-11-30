@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -17,7 +18,9 @@ import (
 	"github.com/fabsau/sweeparr/internal/auth"
 	"github.com/fabsau/sweeparr/internal/config"
 	"github.com/fabsau/sweeparr/internal/db"
+	"github.com/fabsau/sweeparr/internal/demo"
 	"github.com/fabsau/sweeparr/internal/engine"
+	"github.com/fabsau/sweeparr/internal/media"
 	"github.com/fabsau/sweeparr/internal/version"
 )
 
@@ -25,6 +28,7 @@ func main() {
 	healthcheck := flag.Bool("healthcheck", false, "run HTTP healthcheck against local server and exit")
 	validateConfig := flag.Bool("validate-config", false, "validate YAML/environment configuration and exit")
 	showVersion := flag.Bool("version", false, "print Sweeparr version and exit")
+	demoMode := flag.Bool("demo", false, "start an isolated demo with sample data")
 	flag.Parse()
 	if *showVersion {
 		fmt.Printf("sweeparr v%s (%s)\n", version.Clean(version.Version), version.Commit)
@@ -43,7 +47,13 @@ func main() {
 		os.Exit(0)
 	}
 
-	env, err := config.LoadEnv()
+	var env config.EnvConfig
+	var err error
+	if *demoMode || strings.EqualFold(os.Getenv("SWEEPARR_DEMO_MODE"), "true") || os.Getenv("SWEEPARR_DEMO_MODE") == "1" {
+		env, err = demo.Config()
+	} else {
+		env, err = config.LoadEnv()
+	}
 	if err != nil {
 		slog.Error("failed to load configuration", "error", err)
 		os.Exit(1)
@@ -80,7 +90,11 @@ func main() {
 		"rp_id", env.RPID,
 	)
 
-	database, err := db.Open(filepath.Join(env.StateDir, "sweeparr.db"))
+	databasePath := filepath.Join(env.StateDir, "sweeparr.db")
+	if env.DemoMode {
+		databasePath = ":memory:"
+	}
+	database, err := db.Open(databasePath)
 	if err != nil {
 		slog.Error("failed to open sqlite database", "error", err)
 		os.Exit(1)
@@ -102,7 +116,16 @@ func main() {
 		}
 	}
 
-	mgr, err := engine.NewManager(database, env, nil)
+	var adapterFactory engine.AdapterFactory
+	if env.DemoMode {
+		adapter, err := demo.Seed(database)
+		if err != nil {
+			slog.Error("failed to initialize demo catalog", "error", err)
+			os.Exit(1)
+		}
+		adapterFactory = func(db.ServerRecord, string) media.Adapter { return adapter }
+	}
+	mgr, err := engine.NewManager(database, env, adapterFactory)
 	if err != nil {
 		slog.Error("failed to initialize engine manager", "error", err)
 		os.Exit(1)

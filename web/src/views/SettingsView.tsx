@@ -3,7 +3,6 @@ import { useTranslation } from "react-i18next";
 import { FolderSearch, Plus, Save, Trash2 } from "lucide-react";
 import { api, serverApi } from "../api";
 import { useLocaleFormat } from "../utils/format";
-import { sanitizeDecimalInput } from "../utils/sanitize";
 import { ACCENT_OPTIONS, type AccentColor, type ThemeMode } from "../utils/theme";
 import { LANGUAGES, type Lang } from "../i18n";
 import { Checkbox, ConfirmModal, InfoPopover, NumberStepper, SelectMenu } from "../components/Controls";
@@ -55,13 +54,11 @@ export function SettingsView({
 
   const [savedCfg, setSavedCfg] = useState<ScannerConfig>(status.config);
   const [cfg, setCfg] = useState<ScannerConfig>(status.config);
-  const [budgetInput, setBudgetInput] = useState<string>(String(status.config.drive_budget_gib ?? 450));
-  const [budgetFocused, setBudgetFocused] = useState(false);
   const [discoveredLibs, setDiscoveredLibs] = useState<typeof status.libraries>([]);
 
   // Admin security settings (Session IP Binding & Offline-by-default Update Check)
-  const [secSaved, setSecSaved] = useState<SecuritySettings>({ session_ip_binding: true, update_check_enabled: false });
-  const [secDraft, setSecDraft] = useState<SecuritySettings>({ session_ip_binding: true, update_check_enabled: false });
+  const [secSaved, setSecSaved] = useState<SecuritySettings>({ session_ip_binding: true, session_ttl_hours: 168, update_check_enabled: false });
+  const [secDraft, setSecDraft] = useState<SecuritySettings>({ session_ip_binding: true, session_ttl_hours: 168, update_check_enabled: false });
 
   // Path access check state
   const [testPath, setTestPath] = useState("");
@@ -75,7 +72,6 @@ export function SettingsView({
   useEffect(() => {
     setSavedCfg(status.config);
     setCfg(status.config);
-    setBudgetInput(String(status.config.drive_budget_gib ?? 450));
     setDiscoveredLibs([]);
     setPathCheckRes(null);
   }, [serverId]);
@@ -90,17 +86,11 @@ export function SettingsView({
       .catch(() => {});
   }, [isAdmin]);
 
-  const parsedBudgetNow = Number(budgetInput.replace(",", "."));
-  const effectiveCfg: ScannerConfig = {
-    ...cfg,
-    drive_budget_gib:
-      Number.isFinite(parsedBudgetNow) && parsedBudgetNow >= 1 ? parsedBudgetNow : cfg.drive_budget_gib,
-  };
-
-  const cfgDirty = JSON.stringify(stripInstantFields(effectiveCfg)) !== JSON.stringify(stripInstantFields(savedCfg));
+  const cfgDirty = JSON.stringify(stripInstantFields(cfg)) !== JSON.stringify(stripInstantFields(savedCfg));
   const secDirty =
     isAdmin &&
     (secDraft.session_ip_binding !== secSaved.session_ip_binding ||
+      secDraft.session_ttl_hours !== secSaved.session_ttl_hours ||
       secDraft.update_check_enabled !== secSaved.update_check_enabled);
   const dirty = cfgDirty || secDirty;
 
@@ -114,11 +104,8 @@ export function SettingsView({
   };
 
   async function save() {
-    const parsedBudget = Number(budgetInput.replace(",", "."));
-    const safeBudget = Number.isFinite(parsedBudget) && parsedBudget >= 1 ? parsedBudget : cfg.drive_budget_gib || 450;
     const payload: ScannerConfig = {
       ...cfg,
-      drive_budget_gib: safeBudget,
       path_mappings: (cfg.path_mappings || []).filter((m) => m.remote.trim() && m.local.trim()),
       arr_path_mappings: (cfg.arr_path_mappings || []).filter((m) => m.remote.trim() && m.local.trim()),
     };
@@ -128,8 +115,9 @@ export function SettingsView({
       setCfg(payload);
     }
     if (secDirty && isAdmin) {
-      await api("/api/admin/security-settings", "PUT", secDraft);
-      setSecSaved(secDraft);
+      const saved = await api<SecuritySettings>("/api/admin/security-settings", "PUT", secDraft);
+      setSecSaved(saved);
+      setSecDraft(saved);
       window.dispatchEvent(new CustomEvent("sweeparr:version-refresh"));
     }
     onDirtyChange(false);
@@ -374,26 +362,15 @@ export function SettingsView({
           </div>
           <div className="field">
             {labelWithTip(t("settings.drive_budget_gib"), t("settings.drive_budget_gib.tip"))}
-            <input
-              type="text"
-              aria-label={t("settings.drive_budget_gib")}
-              inputMode="decimal"
-              maxLength={12}
+            <NumberStepper
+              ariaLabel={t("settings.drive_budget_gib")}
+              min={1}
+              max={100000}
+              step={5}
+              precision={1}
               disabled={!canEditScanner}
-              value={budgetFocused ? budgetInput : fmtNum(cfg.drive_budget_gib ?? 450, 1)}
-              onFocus={() => {
-                setBudgetInput(String(cfg.drive_budget_gib ?? 450));
-                setBudgetFocused(true);
-              }}
-              onChange={(e) => setBudgetInput(sanitizeDecimalInput(e.target.value, 12))}
-              onBlur={() => {
-                setBudgetFocused(false);
-                const n = Number(budgetInput.replace(",", "."));
-                if (Number.isFinite(n) && n >= 1) {
-                  setCfg((p) => ({ ...p, drive_budget_gib: n }));
-                  setBudgetInput(String(n));
-                }
-              }}
+              value={cfg.drive_budget_gib}
+              onChange={(drive_budget_gib) => updateCfg((p) => ({ ...p, drive_budget_gib }))}
             />
           </div>
           <div className="field">
@@ -487,6 +464,16 @@ export function SettingsView({
         </div>
         {isAdmin && (
           <>
+            <div className="field" style={{ maxWidth: 340 }}>
+              {labelWithTip(t("settings.session_duration"), t("settings.session_duration.tip"))}
+              <NumberStepper
+                ariaLabel={t("settings.session_duration")}
+                min={1}
+                max={8760}
+                value={secDraft.session_ttl_hours}
+                onChange={(session_ttl_hours) => setSecDraft((prev) => ({ ...prev, session_ttl_hours }))}
+              />
+            </div>
             <div className="switch-row">
               <Checkbox
                 checked={secDraft.session_ip_binding}

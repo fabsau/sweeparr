@@ -333,6 +333,7 @@ function AppInner() {
         authenticated: false,
         mfa_pending: false,
         oidc_enabled: prev?.oidc_enabled ?? false,
+        demo_credentials: prev?.demo_credentials,
         user: null,
       }));
       setVersionInfo(null);
@@ -351,7 +352,7 @@ function AppInner() {
 
   useEffect(() => {
     const loadVersion = () => {
-      if (authStatus?.authenticated && authStatus.user?.role === "admin") {
+      if (authStatus?.authenticated && authStatus.user?.role === "admin" && !authStatus.demo_credentials) {
         void api<VersionInfo>("/api/version").then(setVersionInfo).catch(() => {});
       } else {
         setVersionInfo(null);
@@ -805,13 +806,15 @@ function AppInner() {
               title={
                 !versionInfo.update_check_enabled
                   ? `v${versionInfo.current_version} — ${t("settings.update_check_offline_badge")}`
-                  : versionInfo.update_available
-                    ? `Update available: v${versionInfo.latest_version}`
-                    : `Up to date (v${versionInfo.current_version})`
+                  : !versionInfo.update_check_verified
+                    ? t("sidebar.update_check_unavailable")
+                    : versionInfo.update_available
+                      ? t("sidebar.update_available", { version: versionInfo.latest_version })
+                      : t("sidebar.version_current", { version: versionInfo.current_version })
               }
             >
               <span
-                className={`dot ${!versionInfo.update_check_enabled ? "" : versionInfo.update_available ? "warn" : "live"}`}
+                className={`dot ${!versionInfo.update_check_verified ? "" : versionInfo.update_available ? "warn" : "live"}`}
                 aria-hidden="true"
               />
               {(!sidebarCollapsed || mobileMenuOpen) && <span className="tabular-nums small">v{versionInfo.current_version}</span>}

@@ -11,7 +11,7 @@ RUN npm run build
 FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS go-build
 ARG TARGETOS=linux
 ARG TARGETARCH=amd64
-ARG VERSION=0.9.2
+ARG VERSION=0.9.3
 ARG COMMIT=""
 ARG BUILD_DATE=""
 WORKDIR /src
@@ -25,12 +25,12 @@ COPY --link --from=web-build /src/web/dist ./web/dist
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
-    go build -trimpath -buildvcs=false \
+    go build -trimpath -buildvcs=false -tags timetzdata \
     -ldflags="-s -w -X github.com/fabsau/sweeparr/internal/version.Version=${VERSION} -X github.com/fabsau/sweeparr/internal/version.Commit=${COMMIT} -X github.com/fabsau/sweeparr/internal/version.BuildDate=${BUILD_DATE}" \
     -o /out/sweeparr ./cmd/sweeparr
 
 FROM alpine:3.24
-ARG VERSION=0.9.2
+ARG VERSION=0.9.3
 ARG COMMIT=""
 ARG BUILD_DATE=""
 
@@ -44,7 +44,7 @@ LABEL org.opencontainers.image.title="Sweeparr" \
       org.opencontainers.image.created="${BUILD_DATE}" \
       org.opencontainers.image.licenses="MIT"
 
-RUN apk add --no-cache ca-certificates tzdata su-exec \
+RUN apk add --no-cache ca-certificates su-exec \
     && addgroup -S -g 1000 sweeparr \
     && adduser -S -u 1000 -G sweeparr sweeparr \
     && mkdir -p /state \
