@@ -16,7 +16,7 @@ It inspects your Plex libraries for missing media capabilities — **loudness, v
 - **Security Hardened**:
   - WebAuthn **Passkeys**, multi-authenticator **TOTP MFA**, and **OIDC / SSO** with group-to-role mapping and account linking.
   - **AES-256-GCM** encryption at rest for tokens and secrets, `SameSite=Strict` + IP-bound sessions, progressive login rate limiting, non-root / read-only container support, and strict CSP (`default-src 'self'`).
-  - **Zero external resources**: All UI code, icons, styles, and translations are bundled into the Go binary (no CDNs, fonts, or telemetry). Update checks are **disabled by default** — outbound traffic is strictly limited to your configured media server(s) (and OIDC provider if enabled), while inbound traffic is only the Web UI and webhooks (`*arr`, Plex, scripts).
+  - **Zero external resources**: All UI code, icons, styles, and translations are bundled into the Go binary (no CDNs, fonts, or telemetry). Update checks are **disabled by default** — outbound traffic goes to configured media servers and any integrations you enable (OIDC, uploads, download clients, and GitHub update checks). Inbound traffic serves the Web UI and webhooks (`*arr`, Plex, scripts).
 - **Modern UI & Exports**: Light and dark themes with selectable accent colors, responsive desktop/tablet/mobile layouts, drag-and-drop queue ordering, CSV/JSON exports, interactive OpenAPI docs, and 5 languages (`en`, `de`, `es`, `fr`, `it`).
 
 ---
@@ -119,7 +119,7 @@ In **Plex Settings → Webhooks → Add Webhook**:
 
 Sweeparr can queue exact local files from Sonarr, Radarr, and other supported import webhooks after Plex verifies them. Uploads are opt-in per media server. The Uploads page shows the queue, progress, ETA, and finished transfers. It also lets operators pause the queue and retry eligible jobs.
 
-Configure the upload worker under `servers[].scanner.uploads` in YAML. Run an authenticated, dedicated rclone RC service on a private network. Give rclone and Sweeparr access to the same staging directory at the same path and with the same UID. Keep staging private and on the source filesystem. Sweeparr stages uploads with hard links, so the file is stored only once locally.
+Configure the upload worker under `servers[].scanner.uploads` in YAML. Run an authenticated, dedicated rclone RC service on a private network. Give rclone and Sweeparr access to the same staging directory at the same path and with the same UID. Keep staging private and on the source filesystem. A staging directory inside a source mount is excluded from uploads. Sweeparr stages uploads with hard links, so the file is stored only once locally.
 
 ```yaml
 scanner:

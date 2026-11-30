@@ -21,7 +21,7 @@ import (
 func TestVerifiedImportUploadsExactFile(t *testing.T) {
 	root := t.TempDir()
 	source := filepath.Join(root, "local")
-	stage := filepath.Join(root, "stage")
+	stage := filepath.Join(source, ".staging")
 	remote := filepath.Join(root, "remote")
 	for _, parent := range []string{source, remote} {
 		if err := os.MkdirAll(filepath.Join(parent, "Movies"), 0o700); err != nil {
@@ -93,6 +93,9 @@ func TestVerifiedImportUploadsExactFile(t *testing.T) {
 	}
 	if err := cfg.Uploads.Validate(); err != nil {
 		t.Fatal(err)
+	}
+	if mapping, _ := uploadMapping(cfg.Uploads, filepath.Join(stage, "staged.mkv")); mapping != nil {
+		t.Fatal("staging directory is eligible for upload")
 	}
 	worker, database := newTestWorker(t, &mockMediaAdapter{}, cfg)
 	defer database.Close()

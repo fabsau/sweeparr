@@ -87,8 +87,8 @@ func (c *UploadConfig) Validate() error {
 	for i := range c.Mappings {
 		m := &c.Mappings[i]
 		m.Source, err = lockedUploadDirectory(m.Source)
-		if err != nil || seen[m.Source] || m.Source == c.StagingDir || strings.HasPrefix(c.StagingDir, m.Source+"/") || strings.HasPrefix(m.Source, c.StagingDir+"/") {
-			return fmt.Errorf("uploads.mappings[%d]: source must be unique and separate from the staging directory", i)
+		if err != nil || seen[m.Source] || m.Source == c.StagingDir || strings.HasPrefix(m.Source, c.StagingDir+"/") {
+			return fmt.Errorf("uploads.mappings[%d]: source must be unique and outside the staging directory", i)
 		}
 		seen[m.Source] = true
 		if !uploadRemoteName.MatchString(m.Remote) || len(m.Accounts) > 32 || len(m.Exclude) > 32 {

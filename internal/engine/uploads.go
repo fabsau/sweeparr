@@ -79,6 +79,9 @@ func uploadMapping(cfg *config.UploadConfig, filename string) (*config.UploadMap
 	if cfg == nil || !cfg.Enabled || !filepath.IsAbs(filename) || config.HasControlChars(filename) {
 		return nil, ""
 	}
+	if filename == cfg.StagingDir || strings.HasPrefix(filename, cfg.StagingDir+string(filepath.Separator)) {
+		return nil, ""
+	}
 	var selected *config.UploadMapping
 	var relative string
 	for i := range cfg.Mappings {
