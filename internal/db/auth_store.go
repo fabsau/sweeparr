@@ -484,3 +484,17 @@ func (d *DB) SetAppSetting(key, val string) error {
 	_, err := d.sql.Exec(`INSERT INTO app_settings(key, value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, val)
 	return err
 }
+
+func (d *DB) SetAppSettings(settings map[string]string) error {
+	tx, err := d.sql.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for key, value := range settings {
+		if _, err := tx.Exec("INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", key, value); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}

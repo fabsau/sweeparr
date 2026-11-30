@@ -190,6 +190,7 @@ export function NumberStepper({
   min = 0,
   max = 999999,
   step = 1,
+  precision = step < 1 ? 1 : 0,
   ariaLabel,
   disabled,
 }: {
@@ -198,6 +199,7 @@ export function NumberStepper({
   min?: number;
   max?: number;
   step?: number;
+  precision?: number;
   ariaLabel?: string;
   disabled?: boolean;
 }) {
@@ -207,7 +209,8 @@ export function NumberStepper({
 
   const clamp = (n: number) => {
     if (Number.isNaN(n)) return min;
-    const rounded = step < 1 ? Math.round(n * 10) / 10 : Math.round(n);
+    const factor = 10 ** precision;
+    const rounded = Math.round(n * factor) / factor;
     return Math.min(max, Math.max(min, rounded));
   };
 
@@ -216,12 +219,12 @@ export function NumberStepper({
       .replace(/[\u0660-\u0669]/g, (ch) => String(ch.charCodeAt(0) - 0x0660))
       .replace(/[\u06F0-\u06F9]/g, (ch) => String(ch.charCodeAt(0) - 0x06f0))
       .replace(/,/g, ".");
-    const parsed = step < 1 ? Number.parseFloat(normalized) : parseLocalizedInt(raw);
-    onChange(clamp(parsed));
+    const parsed = precision > 0 ? (normalized.trim() ? Number(normalized) : NaN) : parseLocalizedInt(raw);
+    if (Number.isFinite(parsed) && parsed !== value) onChange(clamp(parsed));
     setEditing(false);
   };
 
-  const displayVal = editing ? draft : fmtNum(value, step < 1 ? 1 : 0);
+  const displayVal = editing ? draft : fmtNum(value, precision);
 
   return (
     <div className="number-stepper" role="group" aria-label={ariaLabel} style={disabled ? { opacity: 0.6 } : undefined}>
@@ -236,7 +239,7 @@ export function NumberStepper({
       </button>
       <input
         type="text"
-        inputMode={step < 1 ? "decimal" : "numeric"}
+        inputMode={precision > 0 ? "decimal" : "numeric"}
         className="stepper-input"
         aria-label={ariaLabel}
         disabled={disabled}
@@ -246,7 +249,7 @@ export function NumberStepper({
           setEditing(true);
         }}
         onChange={(e) => setDraft(e.target.value)}
-        onBlur={() => commit(draft)}
+        onBlur={() => { if (editing) commit(draft); }}
         onKeyDown={(e) => {
           if (e.key === "Enter") {
             e.preventDefault();

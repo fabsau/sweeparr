@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   ArrowDown,
@@ -15,16 +15,42 @@ import {
   ShieldBan,
   ShieldCheck,
   SkipForward,
+  SlidersHorizontal,
   Trash2,
   X as XIcon,
 } from "lucide-react";
 import { formatItemTitle, serverApi, serverPath, useDebouncedValue } from "../api";
-import { ConfirmModal, InfoPopover, MultiSelectFilter, PaginationBar, SelectMenu } from "../components/Controls";
+import { Checkbox, ConfirmModal, InfoPopover, MultiSelectFilter, PaginationBar, SelectMenu, useClickOutside } from "../components/Controls";
 import { CAP_DEFS } from "../components/MediaExplorer";
 import { useLocaleFormat } from "../utils/format";
 import type { EventRow, HistoryRow, LibrarySummary, MediaItem, PendingArrTrigger } from "../types";
 
 export type ActivityTab = "queue" | "history" | "blocklist" | "logs";
+
+const HISTORY_COLUMNS = ["time", "title", "library", "status", "added", "missing", "duration", "size", "source", "actions"] as const;
+type HistoryColumn = (typeof HISTORY_COLUMNS)[number];
+const MEDIUM_HISTORY_COLUMNS: HistoryColumn[] = ["time", "title", "library", "status", "missing", "actions"];
+const COMPACT_HISTORY_COLUMNS: HistoryColumn[] = ["title", "status", "missing"];
+const HISTORY_COLUMN_WIDTH: Record<HistoryColumn, number> = {
+  time: 122, title: 154, library: 92, status: 112, added: 112, missing: 126, duration: 82, size: 68, source: 90, actions: 128,
+};
+
+function useMediaMatch(query: string) {
+  const [matches, setMatches] = useState(() => window.matchMedia?.(query).matches ?? false);
+  useEffect(() => {
+    const media = window.matchMedia?.(query);
+    if (!media) return;
+    const update = () => setMatches(media.matches);
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, [query]);
+  return matches;
+}
+
+function historyColumnList(value: unknown): HistoryColumn[] {
+  return Array.isArray(value) ? [...new Set<HistoryColumn>(value.filter((id) => HISTORY_COLUMNS.includes(id)))] : [];
+}
 
 function sinceRangeToUnix(range: string): string {
   if (!range) return "";
@@ -127,6 +153,28 @@ export function QueueView({
   const [histSort, setHistSort] = useState(String(stored.histSort || "finished_desc"));
   const [histPage, setHistPage] = useState(1);
   const [histPageSize, setHistPageSize] = useState(Number(stored.histPageSize) || 50);
+  const narrowHistory = useMediaMatch("(max-width: 640px)");
+  const tabletHistory = useMediaMatch("(max-width: 1050px)");
+  const canDragHistory = useMediaMatch("(min-width: 1051px) and (pointer: fine)");
+  const [historyColumnOrder, setHistoryColumnOrder] = useState<HistoryColumn[]>(() => {
+    const saved = historyColumnList(stored.historyColumnOrder);
+    return [...saved, ...HISTORY_COLUMNS.filter((id) => !saved.includes(id))];
+  });
+  const [historyVisibleColumns, setHistoryVisibleColumns] = useState<HistoryColumn[] | null>(() => {
+    const saved = historyColumnList(stored.historyVisibleColumns);
+    return saved.length ? saved : null;
+  });
+  const [historyMenuStyle, setHistoryMenuStyle] = useState<CSSProperties | null>(null);
+  const historyColumnsOpen = historyMenuStyle !== null;
+  const [historyDraggingColumn, setHistoryDraggingColumn] = useState<HistoryColumn | null>(null);
+  const historyMenuRef = useRef<HTMLDivElement>(null);
+  const historyMenuButton = useRef<HTMLButtonElement>(null);
+  useClickOutside(historyMenuRef, historyColumnsOpen, () => setHistoryMenuStyle(null));
+  const columnChoices = historyColumnOrder.filter((id) => id !== "actions" || canScan);
+  const defaultColumns = narrowHistory ? COMPACT_HISTORY_COLUMNS : tabletHistory ? MEDIUM_HISTORY_COLUMNS : HISTORY_COLUMNS;
+  const chosenColumns = historyVisibleColumns ?? defaultColumns;
+  const renderedColumns = columnChoices.filter((id) => chosenColumns.includes(id));
+  if (!renderedColumns.length) renderedColumns.push("title");
   const [histTotal, setHistTotal] = useState(0);
   const [histTotalPages, setHistTotalPages] = useState(1);
 
@@ -194,6 +242,8 @@ export function QueueView({
           histSince,
           histSort,
           histPageSize,
+          historyColumnOrder,
+          historyVisibleColumns,
           blockSearch,
           blockLibs,
           blockSince,
@@ -222,6 +272,8 @@ export function QueueView({
     histSince,
     histSort,
     histPageSize,
+    historyColumnOrder,
+    historyVisibleColumns,
     blockSearch,
     blockLibs,
     blockSince,
@@ -238,6 +290,18 @@ export function QueueView({
   const { fmtNum, fmtBytes, fmtDateTime } = useLocaleFormat();
   const fmtTime = (ts?: number) => (ts && ts > 0 ? fmtDateTime(ts) : "—");
   const sortedCapDefs = [...CAP_DEFS].sort((a, b) => t(a.labelKey).localeCompare(t(b.labelKey)));
+  const historyColumnLabels: Record<HistoryColumn, string> = {
+    time: t("logs.col_time"),
+    title: t("explorer.col.title"),
+    library: t("explorer.col.library"),
+    status: t("explorer.col.status"),
+    added: t("queue.col_added_caps"),
+    missing: t("queue.col_missing_caps"),
+    duration: t("queue.col_duration"),
+    size: t("explorer.col.size"),
+    source: t("queue.col_source"),
+    actions: t("explorer.col.actions"),
+  };
 
   const timeRangeOptions = [
     { value: "", label: t("filter.time_all") },
@@ -320,19 +384,19 @@ export function QueueView({
   }
 
   useEffect(() => {
-    void loadQueue();
+    if (tab === "queue") void loadQueue();
   }, [serverId, catalogVersion, tab]);
 
   useEffect(() => {
-    void loadLogs();
+    if (tab === "logs") void loadLogs();
   }, [serverId, catalogVersion, tab, debouncedLogSearch, logLevels, logCategories, logSince, logSort, logPage, logPageSize]);
 
   useEffect(() => {
-    void loadHistory();
+    if (tab === "history") void loadHistory();
   }, [serverId, catalogVersion, tab, debouncedHistSearch, histLibs, histStatuses, histInfo, histSince, histSort, histPage, histPageSize]);
 
   useEffect(() => {
-    void loadBlocklist();
+    if (tab === "blocklist") void loadBlocklist();
   }, [serverId, catalogVersion, tab, debouncedBlockSearch, blockLibs, blockSince, blockSort, blockPage, blockPageSize]);
 
   async function saveOrder(next: MediaItem[]) {
@@ -484,11 +548,11 @@ export function QueueView({
     if (raw) {
       const segments = raw.split("|").map((s) => s.trim()).filter(Boolean);
       for (const seg of segments) {
-        if (seg.startsWith("added:")) {
+        if (seg.toLowerCase().startsWith("added:")) {
           if (added.length === 0) {
             added.push(...seg.slice(6).split(",").map((c) => c.trim()).filter(Boolean));
           }
-        } else if (seg.startsWith("missing:")) {
+        } else if (seg.toLowerCase().startsWith("missing:")) {
           if (missing.length === 0) {
             missing.push(...seg.slice(8).split(",").map((c) => c.trim()).filter(Boolean));
           }
@@ -496,14 +560,14 @@ export function QueueView({
           if (missing.length === 0) {
             missing.push(...seg.slice(seg.indexOf(":") + 1).split(",").map((c) => c.trim()).filter(Boolean));
           }
-        } else if (seg.startsWith("error:")) {
+        } else if (seg.toLowerCase().startsWith("error:")) {
           errors.push(seg.slice(6).trim());
         } else {
           errors.push(seg);
         }
       }
     }
-    return { added, missing, errors };
+    return { added: [...new Set(added)], missing: [...new Set(missing)], errors: [...new Set(errors.filter(Boolean))] };
   };
 
   const canDragQueue = canScan && qTokens.length === 0 && queueLibs.length === 0 && autoSort === "";
@@ -519,6 +583,18 @@ export function QueueView({
       sort: histSort,
     });
     return serverPath(serverId, `/history/export?${p}`);
+  };
+
+  const moveHistoryColumn = (from: HistoryColumn, to: HistoryColumn) => {
+    if (from === to) return;
+    setHistoryColumnOrder((prev) => {
+      const next = [...prev];
+      const fromIndex = next.indexOf(from);
+      const toIndex = next.indexOf(to);
+      if (fromIndex < 0 || toIndex < 0) return prev;
+      next.splice(toIndex, 0, next.splice(fromIndex, 1)[0]);
+      return next;
+    });
   };
 
   const blocklistExportUrl = (format: "csv" | "json") => {
@@ -581,6 +657,29 @@ export function QueueView({
         return { title: "", message: "", label: "", danger: true };
     }
   })();
+
+  const historySortFields: Partial<Record<HistoryColumn, string>> = {
+    time: "finished", title: "title", library: "library", status: "status", duration: "duration", size: "size",
+  };
+  function renderHistoryHeader(id: HistoryColumn) {
+    const field = historySortFields[id];
+    if (!field) return historyColumnLabels[id];
+    const asc = `${field}_asc`;
+    const desc = `${field}_desc`;
+    return (
+      <button
+        type="button"
+        className={`th-sort-btn ${histSort === asc || histSort === desc ? "active" : ""}`}
+        onClick={() => {
+          toggleSort(histSort, setHistSort, asc, desc, id === "time" || id === "duration" || id === "size" ? "desc" : "asc");
+          setHistPage(1);
+        }}
+      >
+        <span>{historyColumnLabels[id]}</span>
+        {renderSortIcon(histSort, asc, desc)}
+      </button>
+    );
+  }
 
   return (
     <div className="page-view unified-page">
@@ -998,148 +1097,147 @@ export function QueueView({
                 <Download size={13} aria-hidden="true" />
                 <span>JSON</span>
               </a>
+              <div
+                className="history-columns-wrap"
+                ref={historyMenuRef}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape" && historyColumnsOpen) {
+                    setHistoryMenuStyle(null);
+                    historyMenuButton.current?.focus();
+                  }
+                }}
+              >
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost"
+                  aria-expanded={historyColumnsOpen}
+                  aria-controls={historyColumnsOpen ? "history-columns-menu" : undefined}
+                  ref={historyMenuButton}
+                  onClick={(event) => {
+                    if (historyColumnsOpen) {
+                      setHistoryMenuStyle(null);
+                      return;
+                    }
+                    const rect = event.currentTarget.getBoundingClientRect();
+                    const width = Math.min(285, window.innerWidth - 24);
+                    const left = Math.max(12, Math.min(rect.right - width, window.innerWidth - width - 12));
+                    const below = window.innerHeight - rect.bottom - 16;
+                    const opensUp = below < 280 && rect.top > below;
+                    setHistoryMenuStyle({
+                      width,
+                      left: left - rect.left,
+                      maxHeight: Math.min(480, opensUp ? rect.top - 16 : below),
+                      ...(opensUp ? { top: "auto", bottom: "calc(100% + 6px)" } : {}),
+                    });
+                  }}
+                >
+                  <SlidersHorizontal size={13} aria-hidden="true" />
+                  <span>{t("queue.history_columns")}</span>
+                </button>
+                {historyColumnsOpen && (
+                  <div className="dropdown-menu history-columns-menu" id="history-columns-menu" style={historyMenuStyle} role="group" aria-label={t("queue.history_columns")}>
+                    <div className="dropdown-title">{t("queue.history_columns_hint")}</div>
+                    <div className="history-column-list">
+                      {columnChoices.map((id, index) => (
+                        <div key={id} className="history-column-option">
+                          <Checkbox
+                            checked={renderedColumns.includes(id)}
+                            disabled={renderedColumns.length === 1 && renderedColumns[0] === id}
+                            label={historyColumnLabels[id]}
+                            onChange={(checked) => setHistoryVisibleColumns(checked ? [...renderedColumns, id] : renderedColumns.filter((col) => col !== id))}
+                          />
+                          <div className="history-column-move">
+                            <button type="button" aria-label={t("queue.history_column_up", { column: historyColumnLabels[id] })} disabled={index === 0} onClick={() => moveHistoryColumn(id, columnChoices[index - 1])}>
+                              <ArrowUp size={14} aria-hidden="true" />
+                            </button>
+                            <button type="button" aria-label={t("queue.history_column_down", { column: historyColumnLabels[id] })} disabled={index === columnChoices.length - 1} onClick={() => moveHistoryColumn(id, columnChoices[index + 1])}>
+                              <ArrowDown size={14} aria-hidden="true" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                    <button type="button" className="dropdown-item" onClick={() => {
+                      setHistoryColumnOrder([...HISTORY_COLUMNS]);
+                      setHistoryVisibleColumns(null);
+                    }}>{t("queue.history_columns_reset")}</button>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
-          <div className="table-wrap table-wrap-filters table-wrap-paged">
-            <table className="media-table media-table-fixed">
+          <div className="history-filters">
+            <MultiSelectFilter
+              label={t("explorer.libraries")}
+              options={libOptions}
+              selected={histLibs}
+              onChange={(next) => { setHistLibs(next); setHistPage(1); }}
+            />
+            <MultiSelectFilter
+              label={t("explorer.statuses")}
+              options={["complete", "retry", "exhausted"].map((value) => ({ value, label: t(`status.${value}`) }))}
+              selected={histStatuses}
+              onChange={(next) => { setHistStatuses(next); setHistPage(1); }}
+            />
+            <MultiSelectFilter
+              label={t("queue.col_info")}
+              options={["added", "missing", "error"].map((value) => ({ value, label: t(`queue.info_${value}`) }))}
+              selected={histInfo}
+              onChange={(next) => { setHistInfo(next); setHistPage(1); }}
+            />
+          </div>
+          <div className="table-wrap table-wrap-filters table-wrap-paged history-table-wrap">
+            <table
+              className="media-table history-column-table"
+              style={{ minWidth: renderedColumns.reduce((width, id) => width + HISTORY_COLUMN_WIDTH[id], 0) - (narrowHistory ? 74 : 0) }}
+            >
+              <colgroup>
+                {renderedColumns.map((id) => <col key={id} style={{ width: HISTORY_COLUMN_WIDTH[id] }} />)}
+              </colgroup>
               <thead>
                 <tr>
-                  <th scope="col" style={{ width: "12%" }}>
-                    <button
-                      type="button"
-                      className={`th-sort-btn ${histSort === "finished_asc" || histSort === "finished_desc" ? "active" : ""}`}
-                      onClick={() => {
-                        toggleSort(histSort, setHistSort, "finished_asc", "finished_desc", "desc");
-                        setHistPage(1);
-                      }}
+                  {renderedColumns.map((id) => (
+                    <th
+                      scope="col"
+                      key={id}
+                      className={`history-col-${id}`}
+                      aria-sort={historySortFields[id] && histSort.startsWith(historySortFields[id] + "_")
+                        ? histSort.endsWith("_asc") ? "ascending" : "descending"
+                        : undefined}
+                      onDragOver={canDragHistory ? (event) => {
+                        if (historyDraggingColumn) event.preventDefault();
+                      } : undefined}
+                      onDrop={canDragHistory ? (event) => {
+                        if (!historyDraggingColumn) return;
+                        event.preventDefault();
+                        moveHistoryColumn(historyDraggingColumn, id);
+                        setHistoryDraggingColumn(null);
+                      } : undefined}
                     >
-                      <span>{t("logs.col_time")}</span>
-                      {renderSortIcon(histSort, "finished_asc", "finished_desc")}
-                    </button>
-                  </th>
-                  <th scope="col" style={{ width: "18%" }}>
-                    <button
-                      type="button"
-                      className={`th-sort-btn ${histSort === "title_asc" || histSort === "title_desc" ? "active" : ""}`}
-                      onClick={() => {
-                        toggleSort(histSort, setHistSort, "title_asc", "title_desc");
-                        setHistPage(1);
-                      }}
-                    >
-                      <span>{t("explorer.col.title")}</span>
-                      {renderSortIcon(histSort, "title_asc", "title_desc")}
-                    </button>
-                  </th>
-                  <th scope="col" style={{ width: "9%" }}>
-                    <div className="th-control-row">
-                      <button
-                        type="button"
-                        className={`th-sort-btn ${histSort === "library_asc" || histSort === "library_desc" ? "active" : ""}`}
-                        onClick={() => {
-                          toggleSort(histSort, setHistSort, "library_asc", "library_desc");
-                          setHistPage(1);
-                        }}
-                      >
-                        <span>{t("explorer.col.library")}</span>
-                        {renderSortIcon(histSort, "library_asc", "library_desc")}
-                      </button>
-                      <MultiSelectFilter
-                        compact
-                        label={t("explorer.libraries")}
-                        options={libOptions}
-                        selected={histLibs}
-                        onChange={(next) => {
-                          setHistLibs(next);
-                          setHistPage(1);
-                        }}
-                      />
-                    </div>
-                  </th>
-                  <th scope="col" style={{ width: "9%" }}>
-                    <div className="th-control-row">
-                      <button
-                        type="button"
-                        className={`th-sort-btn ${histSort === "status_asc" || histSort === "status_desc" ? "active" : ""}`}
-                        onClick={() => {
-                          toggleSort(histSort, setHistSort, "status_asc", "status_desc");
-                          setHistPage(1);
-                        }}
-                      >
-                        <span>{t("explorer.col.status")}</span>
-                        {renderSortIcon(histSort, "status_asc", "status_desc")}
-                      </button>
-                      <MultiSelectFilter
-                        compact
-                        align="right"
-                        label={t("explorer.statuses")}
-                        options={[
-                          { value: "complete", label: t("status.complete") },
-                          { value: "retry", label: t("status.retry") },
-                          { value: "exhausted", label: t("status.exhausted") },
-                        ]}
-                        selected={histStatuses}
-                        onChange={(next) => {
-                          setHistStatuses(next);
-                          setHistPage(1);
-                        }}
-                      />
-                    </div>
-                  </th>
-                  <th scope="col" style={{ width: "13%" }}>{t("queue.col_added_caps")}</th>
-                  <th scope="col" style={{ width: "14%" }}>
-                    <div className="th-control-row">
-                      <span>{t("queue.col_missing_error")}</span>
-                      <MultiSelectFilter
-                        compact
-                        align="right"
-                        label={t("queue.col_info")}
-                        options={[
-                          { value: "added", label: t("queue.info_added") },
-                          { value: "missing", label: t("queue.info_missing") },
-                          { value: "error", label: t("queue.info_error") },
-                        ]}
-                        selected={histInfo}
-                        onChange={(next) => {
-                          setHistInfo(next);
-                          setHistPage(1);
-                        }}
-                      />
-                    </div>
-                  </th>
-                  <th scope="col" style={{ width: "7%" }}>
-                    <button
-                      type="button"
-                      className={`th-sort-btn ${histSort === "duration_asc" || histSort === "duration_desc" ? "active" : ""}`}
-                      onClick={() => {
-                        toggleSort(histSort, setHistSort, "duration_asc", "duration_desc", "desc");
-                        setHistPage(1);
-                      }}
-                    >
-                      <span>{t("queue.col_duration")}</span>
-                      {renderSortIcon(histSort, "duration_asc", "duration_desc")}
-                    </button>
-                  </th>
-                  <th scope="col" style={{ width: "7%" }}>
-                    <button
-                      type="button"
-                      className={`th-sort-btn ${histSort === "size_asc" || histSort === "size_desc" ? "active" : ""}`}
-                      onClick={() => {
-                        toggleSort(histSort, setHistSort, "size_asc", "size_desc", "desc");
-                        setHistPage(1);
-                      }}
-                    >
-                      <span>{t("explorer.col.size")}</span>
-                      {renderSortIcon(histSort, "size_asc", "size_desc")}
-                    </button>
-                  </th>
-                  <th scope="col" style={{ width: "10%" }}>{t("queue.col_source")}</th>
-                  {canScan && <th scope="col" style={{ width: "152px" }}>{t("explorer.col.actions")}</th>}
+                      <div className="history-header">
+                        {canDragHistory && (
+                          <span
+                            className="history-drag-handle"
+                            draggable
+                            title={t("queue.history_columns_hint")}
+                            onDragStart={(event) => {
+                              event.dataTransfer.setData("text/plain", id);
+                              event.dataTransfer.effectAllowed = "move";
+                              setHistoryDraggingColumn(id);
+                            }}
+                            onDragEnd={() => setHistoryDraggingColumn(null)}
+                          ><GripVertical size={13} aria-hidden="true" /></span>
+                        )}
+                        {renderHistoryHeader(id)}
+                      </div>
+                    </th>
+                  ))}
                 </tr>
               </thead>
               <tbody>
                 {!history.length ? (
                   <tr>
-                    <td colSpan={canScan ? 10 : 9} className="muted">
+                    <td colSpan={renderedColumns.length} className="muted">
                       {t("queue.history_empty")}
                     </td>
                   </tr>
@@ -1147,19 +1245,17 @@ export function QueueView({
                   history.map((h) => {
                     const canRetry = h.status === "exhausted" || h.status === "retry" || h.status === "incomplete";
                     const { added, missing, errors } = parseHistoryParts(h);
-                    return (
-                      <tr key={h.id}>
-                        <td className="tabular-nums">{fmtTime(h.finished_at)}</td>
-                        <td className="strong cell-ellipsis" title={h.title}>
-                          {h.title}
-                        </td>
-                        <td className="cell-ellipsis">{h.library}</td>
-                        <td>
+                    const cells: Record<HistoryColumn, ReactNode> = {
+                      time: <td className="tabular-nums" key="time">{fmtTime(h.finished_at)}</td>,
+                      title: <td className="strong history-title-cell" title={h.title} key="title">{h.title}</td>,
+                      library: <td className="cell-ellipsis" key="library">{h.library}</td>,
+                      status: <td className="history-status-cell" key="status">
                           <span className={`badge st-${h.status === "complete" ? "complete" : h.status === "retry" ? "retry" : "exhausted"}`}>
                             {t(`status.${h.status}`, { defaultValue: h.status })}
                           </span>
-                        </td>
-                        <td>
+                          {errors.length > 0 && <InfoPopover title={t("queue.info_error")} text={errors.join("\n\n")} />}
+                        </td>,
+                      added: <td key="added">
                           {added.length > 0 ? (
                             <div className="cap-chip-list">
                               {added.map((c) => (
@@ -1174,9 +1270,9 @@ export function QueueView({
                           ) : (
                             <span className="muted">—</span>
                           )}
-                        </td>
-                        <td>
-                          {missing.length > 0 || errors.length > 0 ? (
+                        </td>,
+                      missing: <td key="missing">
+                          {missing.length > 0 ? (
                             <div className="cap-chip-list">
                               {missing.map((c) => (
                                 <span key={`m-${c}`} className="cap-chip cap-chip-miss">
@@ -1184,58 +1280,48 @@ export function QueueView({
                                   <span>{capLabel(c)}</span>
                                 </span>
                               ))}
-                              {errors.map((err, i) => (
-                                <span key={`e-${i}`} className="action-group" style={{ gap: 4 }}>
-                                  <span className="badge st-exhausted">{t("queue.info_error")}</span>
-                                  <InfoPopover title={t("queue.info_error")} text={err} />
-                                </span>
-                              ))}
                             </div>
                           ) : (
                             <span className="muted">—</span>
                           )}
-                        </td>
-                        <td className="tabular-nums">{formatDurationMs(h.duration_ms)}</td>
-                        <td className="tabular-nums">{h.bytes ? fmtBytes(h.bytes) : "—"}</td>
-                        <td className="cell-ellipsis" title={formatSource(h.queued_by, h.queued_reason)}>
-                          {formatSource(h.queued_by, h.queued_reason)}
-                        </td>
-                        {canScan && (
-                          <td>
-                            <div className="action-group" style={{ gap: 6 }}>
-                              {canRetry && (
-                                <button
-                                  type="button"
-                                  className="btn btn-xs btn-primary"
-                                  onClick={async () => {
-                                    await serverApi(serverId, "/control/reset-retries", "POST", { keys: [h.item_key] });
-                                    await serverApi(serverId, "/items/enqueue", "POST", { keys: [h.item_key], front: true });
-                                    toast(`Retrying ${h.title}`);
-                                    void loadQueue();
-                                  }}
-                                >
-                                  <RotateCcw size={12} aria-hidden="true" />
-                                  <span>{t("explorer.retry")}</span>
-                                </button>
-                              )}
+                        </td>,
+                      duration: <td className="tabular-nums" key="duration">{formatDurationMs(h.duration_ms)}</td>,
+                      size: <td className="tabular-nums" key="size">{h.bytes ? fmtBytes(h.bytes) : "—"}</td>,
+                      source: <td className="cell-ellipsis" title={formatSource(h.queued_by, h.queued_reason)} key="source">{formatSource(h.queued_by, h.queued_reason)}</td>,
+                      actions: <td key="actions">
+                          <div className="action-group" style={{ gap: 6 }}>
+                            {canRetry && (
                               <button
                                 type="button"
                                 className="btn btn-xs btn-primary"
                                 onClick={async () => {
-                                  await serverApi(serverId, "/items/skip", "POST", { key: h.item_key, skip: true });
-                                  toast(`Blocklisted ${h.title}`);
-                                  void loadBlocklist();
+                                  await serverApi(serverId, "/control/reset-retries", "POST", { keys: [h.item_key] });
+                                  await serverApi(serverId, "/items/enqueue", "POST", { keys: [h.item_key], front: true });
+                                  toast(`Retrying ${h.title}`);
                                   void loadQueue();
                                 }}
                               >
-                                <ShieldBan size={12} aria-hidden="true" />
-                                <span>{t("explorer.skip")}</span>
+                                <RotateCcw size={12} aria-hidden="true" />
+                                <span>{t("explorer.retry")}</span>
                               </button>
-                            </div>
-                          </td>
-                        )}
-                      </tr>
-                    );
+                            )}
+                            <button
+                              type="button"
+                              className="btn btn-xs btn-primary"
+                              onClick={async () => {
+                                await serverApi(serverId, "/items/skip", "POST", { key: h.item_key, skip: true });
+                                toast(`Blocklisted ${h.title}`);
+                                void loadBlocklist();
+                                void loadQueue();
+                              }}
+                            >
+                              <ShieldBan size={12} aria-hidden="true" />
+                              <span>{t("explorer.skip")}</span>
+                            </button>
+                          </div>
+                        </td>,
+                    };
+                    return <tr key={h.id}>{renderedColumns.map((id) => cells[id])}</tr>;
                   })
                 )}
               </tbody>

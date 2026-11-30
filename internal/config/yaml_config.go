@@ -52,6 +52,7 @@ type YAMLFile struct {
 
 type YAMLServerSection struct {
 	PublicURL       string   `yaml:"public_url"`
+	DirectHTTP      *bool    `yaml:"direct_http"`
 	AllowedHosts    []string `yaml:"allowed_hosts"`
 	LogLevel        string   `yaml:"log_level"`
 	LogFormat       string   `yaml:"log_format"`
@@ -94,24 +95,24 @@ type YAMLQuietHours struct {
 }
 
 type YAMLScannerSection struct {
-	OrderStrategy           string         `yaml:"order_strategy"`
-	DriveBudgetGiB          *float64       `yaml:"drive_budget_gib"`
-	DriveWindowHours        *float64       `yaml:"drive_window_hours"`
-	InterItemDelaySeconds   *int           `yaml:"inter_item_delay_seconds"`
-	MaxItemScanMinutes      *int           `yaml:"max_item_scan_minutes"`
-	MaxAttempts             *int           `yaml:"max_attempts"`
-	CircuitBreakerThreshold *int           `yaml:"circuit_breaker_threshold"`
-	RetryInitialSeconds     *int           `yaml:"retry_initial_seconds"`
-	RetryMaxSeconds         *int           `yaml:"retry_max_seconds"`
-	CatalogRefreshMinutes   *int           `yaml:"catalog_refresh_minutes"`
-	FullSyncIntervalHours   *int           `yaml:"full_sync_interval_hours"`
-	BulkPageSize            *int           `yaml:"bulk_page_size"`
-	PauseOnActiveStreams    *bool          `yaml:"pause_on_active_streams"`
-	PauseOnTranscodesOnly   *bool          `yaml:"pause_on_transcodes_only"`
-	MaxActiveStreams        *int           `yaml:"max_active_streams"`
-	RespectLibrarySettings  *bool          `yaml:"respect_library_settings"`
-	DryRun                  *bool          `yaml:"dry_run"`
-	QuietHours              YAMLQuietHours `yaml:"quiet_hours"`
+	OrderStrategy            string         `yaml:"order_strategy"`
+	DriveBudgetGiB           *float64       `yaml:"drive_budget_gib"`
+	DriveWindowHours         *float64       `yaml:"drive_window_hours"`
+	InterItemDelaySeconds    *int           `yaml:"inter_item_delay_seconds"`
+	MaxItemScanMinutes       *int           `yaml:"max_item_scan_minutes"`
+	MaxAttempts              *int           `yaml:"max_attempts"`
+	CircuitBreakerThreshold  *int           `yaml:"circuit_breaker_threshold"`
+	RetryInitialSeconds      *int           `yaml:"retry_initial_seconds"`
+	RetryMaxSeconds          *int           `yaml:"retry_max_seconds"`
+	CatalogRefreshMinutes    *int           `yaml:"catalog_refresh_minutes"`
+	FullSyncIntervalHours    *int           `yaml:"full_sync_interval_hours"`
+	BulkPageSize             *int           `yaml:"bulk_page_size"`
+	PauseOnActiveStreams     *bool          `yaml:"pause_on_active_streams"`
+	PauseOnTranscodesOnly    *bool          `yaml:"pause_on_transcodes_only"`
+	MaxActiveStreams         *int           `yaml:"max_active_streams"`
+	RespectLibrarySettings   *bool          `yaml:"respect_library_settings"`
+	DryRun                   *bool          `yaml:"dry_run"`
+	QuietHours               YAMLQuietHours `yaml:"quiet_hours"`
 	WebhookPrioritizeTop     *bool          `yaml:"webhook_prioritize_top"`
 	WebhookHoldSeconds       *int           `yaml:"webhook_hold_seconds"`
 	ArrAutoscanEnabled       *bool          `yaml:"arr_autoscan_enabled"`
@@ -120,11 +121,11 @@ type YAMLScannerSection struct {
 	WebhookPickupWaitSeconds *int           `yaml:"webhook_pickup_wait_seconds"`
 	ArrPathMappings          []PathMapping  `yaml:"arr_path_mappings"`
 	HoldPlayingItems         *bool          `yaml:"hold_playing_items"`
-	HoldModifiedFiles       *bool          `yaml:"hold_modified_files"`
-	PathMappings            []PathMapping  `yaml:"path_mappings"`
-	LogRetentionDays        *int           `yaml:"log_retention_days"`
-	HistoryRetentionDays    *int           `yaml:"history_retention_days"`
-	MaxLogRows              *int           `yaml:"max_log_rows"`
+	HoldModifiedFiles        *bool          `yaml:"hold_modified_files"`
+	PathMappings             []PathMapping  `yaml:"path_mappings"`
+	LogRetentionDays         *int           `yaml:"log_retention_days"`
+	HistoryRetentionDays     *int           `yaml:"history_retention_days"`
+	MaxLogRows               *int           `yaml:"max_log_rows"`
 }
 
 type YAMLMediaServer struct {
@@ -274,6 +275,9 @@ func ApplyYAMLConfig(env *EnvConfig, path string) error {
 	env.ConfigFile = path
 	env.ConfigManaged = true
 
+	if yf.Server.DirectHTTP != nil {
+		env.DirectHTTP = *yf.Server.DirectHTTP
+	}
 	if yf.Server.PublicURL != "" {
 		cleanPub, err := ValidateHTTPURL(yf.Server.PublicURL, false)
 		if err != nil {

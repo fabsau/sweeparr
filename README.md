@@ -55,6 +55,16 @@ It inspects your Plex libraries for missing media capabilities — **loudness, v
 
 4. **Put Sweeparr behind an HTTPS reverse proxy** (Traefik, Caddy, Nginx) matching `server.public_url` (or `SWEEPARR_PUBLIC_URL`) — Secure cookies and WebAuthn Passkeys (`rp_id` & `rp_origins`) are configured automatically from it.
 
+### Direct HTTP on a trusted network
+
+For an installation without a reverse proxy, publish port 8080 on your LAN, set `server.public_url` to your HTTP address (for example, `http://192.168.1.10:8080`), and set `server.direct_http: true`. The equivalent environment variables are `SWEEPARR_PUBLIC_URL` and `SWEEPARR_DIRECT_HTTP=true`. Password sign-in and TOTP work over HTTP. Browsers require HTTPS or localhost for passkeys. Direct HTTP exposes credentials and session cookies to anyone who can observe that connection.
+
+---
+
+## Demo
+
+Run `docker run --rm -p 127.0.0.1:8080:8080 -e SWEEPARR_DEMO_MODE=true ghcr.io/fabsau/sweeparr:latest` and open `http://localhost:8080`. The sign-in page shows the sample credentials. Demo mode ignores deployment configuration, keeps its data in memory, and uses a simulated server. Restart it to restore the sample data. No volumes or Plex credentials are needed.
+
 ---
 
 ## Recommended Plex Server Settings

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -47,6 +48,7 @@ type WebAuthnChallenge struct {
 }
 
 type OIDCState struct {
+	RememberMe bool
 	Nonce      string
 	LinkUserID string
 	ExpiresAt  time.Time
@@ -310,13 +312,23 @@ func (s *Service) issueSession(userID string, mfaPending bool, ip ...string) (st
 		TokenHash:  hash,
 		IPAddress:  clientIP,
 		MFAPending: mfaPending,
-		ExpiresAt:  time.Now().Add(s.cfg.SessionTTL).Unix(),
+		ExpiresAt:  time.Now().Add(s.SessionTTL()).Unix(),
 		CreatedAt:  time.Now().Unix(),
 	}
 	if err := s.db.CreateSession(sess); err != nil {
 		return "", nil, err
 	}
 	return raw, &sess, nil
+}
+
+func (s *Service) SessionTTL() time.Duration {
+	if hours, err := strconv.Atoi(s.db.GetAppSetting("session_ttl_hours")); err == nil && hours >= 1 && hours <= 8760 {
+		return time.Duration(hours) * time.Hour
+	}
+	if s.cfg.SessionTTL > 0 {
+		return s.cfg.SessionTTL
+	}
+	return 168 * time.Hour
 }
 
 func (s *Service) IsSessionIPBindingEnabled() bool {
@@ -353,7 +365,13 @@ func secureSessionCookie(r *http.Request) bool {
 	return r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 }
 
-func (s *Service) SetSessionCookie(w http.ResponseWriter, r *http.Request, rawToken string) {
+func (s *Service) SetSessionCookie(w http.ResponseWriter, r *http.Request, rawToken string, remember bool) {
+	maxAge := 0
+	if remember {
+		if session, err := s.db.GetSessionByTokenHash(crypto.HashToken(rawToken)); err == nil && session != nil {
+			maxAge = max(1, int(session.ExpiresAt-time.Now().Unix()))
+		}
+	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     SessionCookieName,
 		Value:    rawToken,
@@ -361,7 +379,7 @@ func (s *Service) SetSessionCookie(w http.ResponseWriter, r *http.Request, rawTo
 		HttpOnly: true,
 		Secure:   secureSessionCookie(r),
 		SameSite: http.SameSiteStrictMode,
-		MaxAge:   int(s.cfg.SessionTTL.Seconds()),
+		MaxAge:   maxAge,
 	})
 }
 

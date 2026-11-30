@@ -200,18 +200,18 @@ func (s *Service) TestOIDCDiscovery(ctx context.Context, issuer string) (map[str
 	}, nil
 }
 
-func (s *Service) BeginOIDCLogin() (string, error) {
-	return s.beginOIDCFlow("")
+func (s *Service) BeginOIDCLogin(remember bool) (string, error) {
+	return s.beginOIDCFlow("", remember)
 }
 
 func (s *Service) BeginOIDCLink(userID string) (string, error) {
 	if strings.TrimSpace(userID) == "" {
 		return "", errors.New("user ID is required")
 	}
-	return s.beginOIDCFlow(userID)
+	return s.beginOIDCFlow(userID, false)
 }
 
-func (s *Service) beginOIDCFlow(linkUserID string) (string, error) {
+func (s *Service) beginOIDCFlow(linkUserID string, remember bool) (string, error) {
 	if !s.OIDCConfigured() {
 		return "", errors.New("OIDC is not configured")
 	}
@@ -225,15 +225,15 @@ func (s *Service) beginOIDCFlow(linkUserID string) (string, error) {
 	}
 	s.mu.Lock()
 	s.pruneChallengesLocked()
-	s.oidcStates[state] = OIDCState{Nonce: nonce, LinkUserID: linkUserID, ExpiresAt: time.Now().Add(10 * time.Minute)}
+	s.oidcStates[state] = OIDCState{RememberMe: remember, Nonce: nonce, LinkUserID: linkUserID, ExpiresAt: time.Now().Add(10 * time.Minute)}
 	oauthCfg := s.oauthCfg
 	s.mu.Unlock()
 	return oauthCfg.AuthCodeURL(state, oidc.Nonce(nonce)), nil
 }
 
-func (s *Service) HandleOIDCCallback(ctx context.Context, state, code string, ip ...string) (*db.User, string, bool, error) {
+func (s *Service) HandleOIDCCallback(ctx context.Context, state, code string, ip ...string) (user *db.User, token string, linked bool, remember bool, err error) {
 	if !s.OIDCConfigured() {
-		return nil, "", false, errors.New("OIDC is not configured")
+		return nil, "", false, false, errors.New("OIDC is not configured")
 	}
 	s.mu.Lock()
 	st, ok := s.oidcStates[state]
@@ -243,22 +243,22 @@ func (s *Service) HandleOIDCCallback(ctx context.Context, state, code string, ip
 	cfg := s.cfg
 	s.mu.Unlock()
 	if !ok || time.Now().After(st.ExpiresAt) {
-		return nil, "", false, errors.New("invalid or expired OIDC state")
+		return nil, "", false, false, errors.New("invalid or expired OIDC state")
 	}
 	tok, err := oauthCfg.Exchange(ctx, code)
 	if err != nil {
-		return nil, "", false, fmt.Errorf("oidc exchange: %w", err)
+		return nil, "", false, false, fmt.Errorf("oidc exchange: %w", err)
 	}
 	rawID, ok := tok.Extra("id_token").(string)
 	if !ok {
-		return nil, "", false, errors.New("missing id_token")
+		return nil, "", false, false, errors.New("missing id_token")
 	}
 	idToken, err := ver.Verify(ctx, rawID)
 	if err != nil {
-		return nil, "", false, fmt.Errorf("verify id_token: %w", err)
+		return nil, "", false, false, fmt.Errorf("verify id_token: %w", err)
 	}
 	if idToken.Nonce != st.Nonce {
-		return nil, "", false, errors.New("invalid OIDC nonce")
+		return nil, "", false, false, errors.New("invalid OIDC nonce")
 	}
 	var claims struct {
 		Sub               string `json:"sub"`
@@ -267,23 +267,23 @@ func (s *Service) HandleOIDCCallback(ctx context.Context, state, code string, ip
 		Name              string `json:"name"`
 	}
 	if err := idToken.Claims(&claims); err != nil {
-		return nil, "", false, err
+		return nil, "", false, false, err
 	}
 
 	// Account-linking flow for an already signed-in Sweeparr user
 	if st.LinkUserID != "" {
 		existing, err := s.db.GetUserByOIDC(cfg.OIDCIssuer, claims.Sub)
 		if err != nil {
-			return nil, "", true, err
+			return nil, "", true, false, err
 		}
 		if existing != nil && existing.ID != st.LinkUserID {
-			return nil, "", true, errors.New("this OIDC identity is already linked to another user")
+			return nil, "", true, false, errors.New("this OIDC identity is already linked to another user")
 		}
 		if err := s.db.LinkUserOIDC(st.LinkUserID, cfg.OIDCIssuer, claims.Sub); err != nil {
-			return nil, "", true, err
+			return nil, "", true, false, err
 		}
 		u, err := s.db.GetUserByID(st.LinkUserID)
-		return u, "", true, err
+		return u, "", true, false, err
 	}
 
 	var rawClaims map[string]any
@@ -292,16 +292,16 @@ func (s *Service) HandleOIDCCallback(ctx context.Context, state, code string, ip
 	mappedRole, allowed := cfg.EvaluateOIDCRole(groups)
 	if !allowed {
 		slog.Warn("oidc login denied by group policy", "username", claims.PreferredUsername, "groups", groups)
-		return nil, "", false, errors.New("user is not a member of any authorized OIDC group")
+		return nil, "", false, false, errors.New("user is not a member of any authorized OIDC group")
 	}
 
 	u, err := s.db.GetUserByOIDC(cfg.OIDCIssuer, claims.Sub)
 	if err != nil {
-		return nil, "", false, err
+		return nil, "", false, false, err
 	}
 	if u == nil {
 		if !cfg.OIDCAutoCreate {
-			return nil, "", false, errors.New("OIDC user not provisioned")
+			return nil, "", false, false, errors.New("OIDC user not provisioned")
 		}
 		uname := claims.PreferredUsername
 		if uname == "" {
@@ -322,7 +322,7 @@ func (s *Service) HandleOIDCCallback(ctx context.Context, state, code string, ip
 			CreatedAt:        time.Now().Unix(),
 		}
 		if err := s.db.CreateUser(newUser); err != nil {
-			return nil, "", false, err
+			return nil, "", false, false, err
 		}
 		u = &newUser
 	} else if u.Role != mappedRole {
@@ -330,7 +330,7 @@ func (s *Service) HandleOIDCCallback(ctx context.Context, state, code string, ip
 		u.Role = mappedRole
 	}
 	rawTok, _, err := s.issueSession(u.ID, false, ip...)
-	return u, rawTok, false, err
+	return u, rawTok, false, st.RememberMe, err
 }
 
 // ExtractClaimsGroups extracts a string slice of group names from an arbitrary OIDC claims map.

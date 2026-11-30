@@ -16,6 +16,8 @@ export function AuthGate({ status, onSuccess }: Props) {
   const { t } = useTranslation();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [rememberMe, setRememberMe] = useState(false);
+  const canUsePasskeys = window.isSecureContext && Boolean(window.PublicKeyCredential);
   const [displayName, setDisplayName] = useState("");
   const [mfaCode, setMfaCode] = useState("");
   const [error, setError] = useState("");
@@ -40,7 +42,8 @@ export function AuthGate({ status, onSuccess }: Props) {
         datetime_locale: navLang,
         time_format: timeFmt,
       });
-      setSetupStep(2);
+      if (canUsePasskeys) setSetupStep(2);
+      else await onSuccess();
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -86,7 +89,7 @@ export function AuthGate({ status, onSuccess }: Props) {
     setError("");
     setBusy(true);
     try {
-      await api("/api/auth/login", "POST", { username, password });
+      await api("/api/auth/login", "POST", { username, password, remember_me: rememberMe });
       await onSuccess();
     } catch (err) {
       setError((err as Error).message);
@@ -118,7 +121,7 @@ export function AuthGate({ status, onSuccess }: Props) {
         challenge_id: string;
       }>("/api/auth/passkey/login/begin", "POST", { username: username.trim() });
       const assertion = await startAuthentication({ optionsJSON: begin.options.publicKey });
-      await api(`/api/auth/passkey/login/finish?challenge_id=${encodeURIComponent(begin.challenge_id)}`, "POST", assertion);
+      await api(`/api/auth/passkey/login/finish?challenge_id=${encodeURIComponent(begin.challenge_id)}&remember_me=${rememberMe}`, "POST", assertion);
       await onSuccess();
     } catch (err) {
       setError((err as Error).message);
@@ -249,6 +252,20 @@ export function AuthGate({ status, onSuccess }: Props) {
             {error}
           </div>
         )}
+        {status.demo_credentials && (
+          <div className="ro-info-card">
+            <strong>{t("auth.demo")}</strong>
+            <div className="small">
+              {t("auth.username")}: <code>{status.demo_credentials.username}</code>
+              {" · "}{t("auth.password")}: <code>{status.demo_credentials.password}</code>
+            </div>
+            <button type="button" className="btn btn-sm btn-ghost" onClick={() => {
+              if (!status.demo_credentials) return;
+              setUsername(status.demo_credentials.username);
+              setPassword(status.demo_credentials.password);
+            }}>{t("auth.demo_fill")}</button>
+          </div>
+        )}
         <label className="field">
           <span>{t("auth.username")}</span>
           <input value={username} onChange={(e) => setUsername(stripControlChars(e.target.value, 64))} maxLength={64} required autoFocus />
@@ -257,16 +274,19 @@ export function AuthGate({ status, onSuccess }: Props) {
           <span>{t("auth.password")}</span>
           <input type="password" value={password} onChange={(e) => setPassword(e.target.value.slice(0, 256))} maxLength={256} required />
         </label>
+        <Checkbox checked={rememberMe} onChange={setRememberMe} label={t("auth.remember_me")} />
         <button type="submit" className="btn btn-primary" disabled={busy}>
           {t("auth.signin")}
         </button>
 
-        <div className="auth-divider">{t("auth.or")}</div>
-        <button type="button" className="btn" onClick={handlePasskey} disabled={busy}>
-          <Fingerprint size={16} aria-hidden="true" /> {t("auth.signin_passkey")}
-        </button>
+        {(!status.demo_credentials && (canUsePasskeys || status.oidc_enabled)) && <div className="auth-divider">{t("auth.or")}</div>}
+        {canUsePasskeys && !status.demo_credentials && (
+          <button type="button" className="btn" onClick={handlePasskey} disabled={busy}>
+            <Fingerprint size={16} aria-hidden="true" /> {t("auth.signin_passkey")}
+          </button>
+        )}
         {status.oidc_enabled && (
-          <a className="btn btn-blue" href="/api/auth/oidc/login" style={{ textDecoration: "none" }}>
+          <a className="btn btn-blue" href={`/api/auth/oidc/login?remember_me=${rememberMe}`} style={{ textDecoration: "none" }}>
             {t("auth.signin_oidc")}
           </a>
         )}

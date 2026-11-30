@@ -20,6 +20,7 @@ export interface User {
 }
 
 export interface AuthStatus {
+  demo_credentials?: { username: string; password: string } | null;
   needs_setup: boolean;
   authenticated: boolean;
   mfa_pending: boolean;
@@ -325,6 +326,7 @@ export interface OIDCSettings {
 
 export interface SecuritySettings {
   session_ip_binding: boolean;
+  session_ttl_hours: number;
   update_check_enabled: boolean;
 }
 
@@ -344,6 +346,7 @@ export interface VersionInfo {
   commit?: string;
   latest_version: string;
   update_available: boolean;
+  update_check_verified?: boolean;
   update_check_enabled?: boolean;
   release_url: string;
 }

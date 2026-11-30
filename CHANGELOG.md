@@ -4,6 +4,14 @@ All notable changes to **Sweeparr** are documented in this file.
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and uses [Conventional Commits](https://www.conventionalcommits.org/) with automated releases via Release Please.
 
+## [0.9.3](https://github.com/fabsau/sweeparr/compare/v0.9.2...v0.9.3) (2026-11-30)
+
+- Customize history columns and their order. Smaller screens show fewer columns and provide touch controls for reordering. History errors appear alongside scan status.
+- Set the session lifetime and choose whether to stay signed in on this device. Use direct HTTP for trusted networks without a proxy.
+- Try the isolated demo with a sample catalog and credentials shown on the sign-in page.
+- Set drive budgets in 5 GiB steps, choose server access during user creation, and see what each API key permission grants.
+- Reduce SQLite's page cache and cap retained WAL space. Report whether the latest release check succeeded in the sidebar.
+
 ## [0.9.2](https://github.com/fabsau/sweeparr/compare/v0.9.1...v0.9.2) (2026-11-25)
 
 ### Bug Fixes

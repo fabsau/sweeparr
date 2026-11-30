@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -11,6 +12,7 @@ import (
 	"github.com/fabsau/sweeparr/internal/auth"
 	"github.com/fabsau/sweeparr/internal/config"
 	"github.com/fabsau/sweeparr/internal/db"
+	"github.com/fabsau/sweeparr/internal/demo"
 	"github.com/fabsau/sweeparr/internal/engine"
 )
 
@@ -19,12 +21,17 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 	r.Get("/api/auth/status", func(w http.ResponseWriter, r *http.Request) {
 		needsSetup, _ := authSvc.NeedsSetup()
 		u, _, _, _, mfaPending, _ := authSvc.Authenticate(r)
+		var credentials map[string]string
+		if authSvc.Env().DemoMode {
+			credentials = map[string]string{"username": demo.Username, "password": demo.Password}
+		}
 		writeJSON(w, http.StatusOK, map[string]any{
-			"needs_setup":   needsSetup,
-			"authenticated": u != nil && !mfaPending,
-			"mfa_pending":   mfaPending,
-			"oidc_enabled":  authSvc.OIDCConfigured(),
-			"user":          u,
+			"demo_credentials": credentials,
+			"needs_setup":      needsSetup,
+			"authenticated":    u != nil && !mfaPending,
+			"mfa_pending":      mfaPending,
+			"oidc_enabled":     authSvc.OIDCConfigured(),
+			"user":             u,
 		})
 	})
 
@@ -72,14 +79,15 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 				}
 			}
 		}
-		authSvc.SetSessionCookie(w, r, tok)
+		authSvc.SetSessionCookie(w, r, tok, false)
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "user": u})
 	})
 
 	r.With(authLimiter.Middleware).Post("/api/auth/login", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			Username string `json:"username"`
-			Password string `json:"password"`
+			Username   string `json:"username"`
+			Password   string `json:"password"`
+			RememberMe bool   `json:"remember_me"`
 		}
 		if !decodeJSON(w, r, &req) {
 			return
@@ -94,7 +102,7 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 			writeErr(w, http.StatusUnauthorized, "Authentication failed")
 			return
 		}
-		authSvc.SetSessionCookie(w, r, tok)
+		authSvc.SetSessionCookie(w, r, tok, req.RememberMe)
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "mfa_pending": mfaPending, "user": u})
 	})
 
@@ -133,12 +141,12 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 			writeErr(w, http.StatusUnauthorized, "Authentication failed")
 			return
 		}
-		authSvc.SetSessionCookie(w, r, tok)
+		authSvc.SetSessionCookie(w, r, tok, r.URL.Query().Get("remember_me") == "true")
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "user": u})
 	})
 
 	r.With(authLimiter.Middleware).Get("/api/auth/oidc/login", func(w http.ResponseWriter, r *http.Request) {
-		u, err := authSvc.BeginOIDCLogin()
+		u, err := authSvc.BeginOIDCLogin(r.URL.Query().Get("remember_me") == "true")
 		if err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
@@ -147,7 +155,7 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 	})
 
 	r.With(authLimiter.Middleware).Get("/api/auth/oidc/callback", func(w http.ResponseWriter, r *http.Request) {
-		_, tok, linked, err := authSvc.HandleOIDCCallback(r.Context(), r.URL.Query().Get("state"), r.URL.Query().Get("code"), clientIP(r))
+		_, tok, linked, remember, err := authSvc.HandleOIDCCallback(r.Context(), r.URL.Query().Get("state"), r.URL.Query().Get("code"), clientIP(r))
 		if err != nil {
 			slog.Warn("oidc callback authentication failed", "error", err, "remote_ip", clientIP(r))
 			if linked {
@@ -161,7 +169,7 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 			http.Redirect(w, r, "/account?oidc_linked=1", http.StatusFound)
 			return
 		}
-		authSvc.SetSessionCookie(w, r, tok)
+		authSvc.SetSessionCookie(w, r, tok, remember)
 		http.Redirect(w, r, "/", http.StatusFound)
 	})
 
@@ -859,6 +867,7 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 		r.Get("/api/admin/security-settings", func(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, map[string]any{
 				"session_ip_binding":   authSvc.IsSessionIPBindingEnabled(),
+				"session_ttl_hours":    int(authSvc.SessionTTL().Hours()),
 				"update_check_enabled": isUpdateCheckEnabled(database),
 			})
 		})
@@ -867,35 +876,36 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 			me := auth.UserFromContext(r.Context())
 			var req struct {
 				SessionIPBinding   bool `json:"session_ip_binding"`
+				SessionTTLHours    *int `json:"session_ttl_hours"`
 				UpdateCheckEnabled bool `json:"update_check_enabled"`
 			}
 			if !decodeJSON(w, r, &req) {
 				return
 			}
-			val := "false"
-			if req.SessionIPBinding {
-				val = "true"
+			settings := map[string]string{
+				"session_ip_binding":   strconv.FormatBool(req.SessionIPBinding),
+				"update_check_enabled": strconv.FormatBool(req.UpdateCheckEnabled && !authSvc.Env().DemoMode),
 			}
-			if err := database.SetAppSetting("session_ip_binding", val); err != nil {
-				writeErr(w, http.StatusInternalServerError, err.Error())
-				return
+			if req.SessionTTLHours != nil {
+				if *req.SessionTTLHours < 1 || *req.SessionTTLHours > 8760 {
+					writeErr(w, http.StatusBadRequest, "Session duration must be between 1 and 8760 hours")
+					return
+				}
+				settings["session_ttl_hours"] = strconv.Itoa(*req.SessionTTLHours)
 			}
-			updVal := "false"
-			if req.UpdateCheckEnabled {
-				updVal = "true"
-			}
-			if err := database.SetAppSetting("update_check_enabled", updVal); err != nil {
+			if err := database.SetAppSettings(settings); err != nil {
 				writeErr(w, http.StatusInternalServerError, err.Error())
 				return
 			}
 			versionCache.mu.Lock()
 			versionCache.checkedAt = time.Time{}
 			versionCache.mu.Unlock()
-			database.AddEventUser("", "info", "config", me.Username, "Updated security settings (session_ip_binding="+val+", update_check_enabled="+updVal+")")
+			database.AddEventUser("", "info", "config", me.Username, "Updated security settings")
 			writeJSON(w, http.StatusOK, map[string]any{
 				"ok":                   true,
 				"session_ip_binding":   req.SessionIPBinding,
-				"update_check_enabled": req.UpdateCheckEnabled,
+				"session_ttl_hours":    int(authSvc.SessionTTL().Hours()),
+				"update_check_enabled": isUpdateCheckEnabled(database),
 			})
 		})
 
