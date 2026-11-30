@@ -18,7 +18,7 @@ func demoRestrictions(next http.Handler) http.Handler {
 				return
 			}
 		}
-		if path == "/api/version" || strings.HasPrefix(path, "/api/admin/oidc/") ||
+		if strings.HasPrefix(path, "/api/admin/oidc/") ||
 			(path == "/api/admin/oidc" && r.Method != http.MethodGet) ||
 			strings.HasPrefix(path, "/api/users/"+demo.UserID) {
 			writeErr(w, http.StatusForbidden, "This action is disabled in demo mode")

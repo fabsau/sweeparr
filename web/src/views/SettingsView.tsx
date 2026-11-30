@@ -86,6 +86,16 @@ export function SettingsView({
       .catch(() => {});
   }, [isAdmin]);
 
+  useEffect(() => {
+    const handleUpdate = (event: Event) => {
+      const update_check_enabled = (event as CustomEvent<boolean>).detail;
+      setSecSaved((prev) => ({ ...prev, update_check_enabled }));
+      setSecDraft((prev) => ({ ...prev, update_check_enabled }));
+    };
+    window.addEventListener("sweeparr:update-preference", handleUpdate);
+    return () => window.removeEventListener("sweeparr:update-preference", handleUpdate);
+  }, []);
+
   const cfgDirty = JSON.stringify(stripInstantFields(cfg)) !== JSON.stringify(stripInstantFields(savedCfg));
   const secDirty =
     isAdmin &&

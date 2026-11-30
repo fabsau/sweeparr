@@ -2,31 +2,74 @@ name: Release & Docker Publish
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
+      - "codex/*"
     tags:
       - "v*.*.*"
+  schedule:
+    - cron: "23 */6 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ startsWith(github.ref, 'refs/tags/') && github.ref || 'nightly' }}
+  cancel-in-progress: false
+
 jobs:
-  release-please:
-    name: Release Please (SemVer & Changelog)
-    permissions:
-      contents: write
-      pull-requests: write
-    if: github.ref == 'refs/heads/main'
+  plan:
+    name: Select exact release source
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
-      release_created: ${{ steps.release.outputs.release_created }}
-      tag_name: ${{ steps.release.outputs.tag_name }}
-      version: ${{ steps.release.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
+      version: ${{ steps.plan.outputs.version }}
+      source: ${{ steps.plan.outputs.source }}
+      channel: ${{ steps.plan.outputs.channel }}
+      published: ${{ steps.plan.outputs.published }}
     steps:
-      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
-        id: release
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          config-file: release-please-config.json
-          manifest-file: .release-please-manifest.json
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Plan release
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/plan-release.sh
+
+  test:
+    name: Test release source
+    needs: plan
+    if: needs.plan.outputs.tag != '' && needs.plan.outputs.published != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.plan.outputs.source }}
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27"
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build and verify frontend
+        working-directory: web
+        run: npm ci && npm run build && npm test
+
+      - name: Verify Go code
+        run: go vet ./... && go test -race ./...
 
   docker:
     name: Build, Scan & Publish Docker Image (GHCR)
@@ -37,39 +80,23 @@ jobs:
       attestations: write
       artifact-metadata: write
       security-events: write
-    needs: [release-please]
-    if: >-
-      always() &&
-      (startsWith(github.ref, 'refs/tags/v') || needs.release-please.outputs.release_created == 'true')
+    needs: [plan, test]
     runs-on: ubuntu-latest
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
     env:
       REGISTRY: ghcr.io
       IMAGE_NAME: fabsau/sweeparr
     steps:
-      - name: Determine release tag
-        id: rel
-        env:
-          RELEASE_TAG: ${{ needs.release-please.outputs.tag_name }}
-        run: |
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            TAG="${GITHUB_REF#refs/tags/}"
-          else
-            TAG="$RELEASE_TAG"
-          fi
-          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.+-]+)?$ ]] || exit 1
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: refs/tags/${{ steps.rel.outputs.tag }}
+          ref: ${{ needs.plan.outputs.source }}
           fetch-depth: 0
 
       - name: Read release revision
         id: revision
         run: |
-          git merge-base --is-ancestor HEAD refs/remotes/origin/main
           echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "date=$(git show -s --format=%cI HEAD)" >> "$GITHUB_OUTPUT"
 
@@ -83,17 +110,13 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Extract Docker metadata (latest, major, minor, full SemVer)
+      - name: Extract metadata for the exact version
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
-          flavor: |
-            latest=auto
-          tags: |
-            type=semver,pattern={{version}},value=${{ steps.rel.outputs.tag }}
-            type=semver,pattern={{major}}.{{minor}},value=${{ steps.rel.outputs.tag }}
-            type=semver,pattern={{major}},value=${{ steps.rel.outputs.tag }}
+          flavor: latest=false
+          tags: type=raw,value=${{ needs.plan.outputs.version }}
 
       - name: Build local image for Trivy vulnerability scan
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -102,7 +125,7 @@ jobs:
           load: true
           tags: sweeparr:scan
           build-args: |
-            VERSION=${{ steps.rel.outputs.version }}
+            VERSION=${{ needs.plan.outputs.version }}
             COMMIT=${{ steps.revision.outputs.commit }}
             BUILD_DATE=${{ steps.revision.outputs.date }}
 
@@ -138,7 +161,7 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
           build-args: |
-            VERSION=${{ steps.rel.outputs.version }}
+            VERSION=${{ needs.plan.outputs.version }}
             COMMIT=${{ steps.revision.outputs.commit }}
             BUILD_DATE=${{ steps.revision.outputs.date }}
 
@@ -153,30 +176,13 @@ jobs:
     name: Build & Attach Release Binaries
     permissions:
       contents: write
-    needs: [release-please, docker]
-    if: >-
-      !cancelled() && needs.docker.result == 'success' &&
-      (startsWith(github.ref, 'refs/tags/v') || needs.release-please.outputs.release_created == 'true')
+    needs: [plan, docker]
     runs-on: ubuntu-latest
     steps:
-      - name: Determine release tag
-        id: rel
-        env:
-          RELEASE_TAG: ${{ needs.release-please.outputs.tag_name }}
-        run: |
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            TAG="${GITHUB_REF#refs/tags/}"
-          else
-            TAG="$RELEASE_TAG"
-          fi
-          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.+-]+)?$ ]] || exit 1
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: refs/tags/${{ steps.rel.outputs.tag }}
+          ref: ${{ needs.plan.outputs.source }}
 
       - name: Read release revision
         id: revision
@@ -202,7 +208,7 @@ jobs:
       - name: Build static Linux binaries (amd64 & arm64)
         run: |
           mkdir -p dist
-          LDFLAGS="-s -w -X github.com/fabsau/sweeparr/internal/version.Version=${{ steps.rel.outputs.version }} -X github.com/fabsau/sweeparr/internal/version.Commit=${{ steps.revision.outputs.commit }}"
+          LDFLAGS="-s -w -X github.com/fabsau/sweeparr/internal/version.Version=${{ needs.plan.outputs.version }} -X github.com/fabsau/sweeparr/internal/version.Commit=${{ steps.revision.outputs.commit }}"
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false -ldflags="${LDFLAGS}" -o dist/sweeparr-linux-amd64 ./cmd/sweeparr
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -buildvcs=false -ldflags="${LDFLAGS}" -o dist/sweeparr-linux-arm64 ./cmd/sweeparr
           (cd dist && sha256sum sweeparr-linux-* > checksums.txt)
@@ -210,7 +216,9 @@ jobs:
       - name: Attach binaries and publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ steps.rel.outputs.tag }}
+          RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+          CHANNEL: ${{ needs.plan.outputs.channel }}
+          SOURCE: ${{ needs.plan.outputs.source }}
         run: |
           assets=(dist/sweeparr-linux-amd64 dist/sweeparr-linux-arm64 dist/checksums.txt)
           if release=$(gh release view "$RELEASE_TAG" --json isDraft,assets 2>/dev/null); then
@@ -222,7 +230,56 @@ jobs:
               exit 0
             fi
           else
-            gh release create "$RELEASE_TAG" --draft --verify-tag --generate-notes
+            if [[ "$CHANNEL" == stable ]]; then
+              gh release create "$RELEASE_TAG" --draft --verify-tag --generate-notes
+            else
+              gh release create "$RELEASE_TAG" --target "$SOURCE" --draft --prerelease --generate-notes
+            fi
           fi
           gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
-          gh release edit "$RELEASE_TAG" --draft=false
+          if [[ "$CHANNEL" == stable ]]; then
+            gh release edit "$RELEASE_TAG" --draft=false --latest
+          else
+            gh release edit "$RELEASE_TAG" --draft=false --latest=false
+          fi
+
+
+  promote:
+    name: Move the published image channel
+    needs: [plan, docker, binaries]
+    if: >-
+      always() && !cancelled() && needs.plan.result == 'success' &&
+      needs.plan.outputs.tag != '' &&
+      (needs.plan.outputs.published == 'true' || needs.binaries.result == 'success')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.0
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Promote the verified image digest
+        env:
+          IMAGE: ghcr.io/${{ github.repository }}
+          CHANNEL: ${{ needs.plan.outputs.channel }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          DIGEST: ${{ needs.docker.outputs.digest }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ -z "$DIGEST" ]]; then
+            DIGEST=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{json .Manifest}}' | jq -er .digest)
+          fi
+          [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          if [[ "$CHANNEL" == stable ]]; then
+            latest=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+            [[ "$latest" == "v$VERSION" ]] || exit 0
+            IFS=. read -r major minor _ <<< "$VERSION"
+            docker buildx imagetools create -t "$IMAGE:latest" -t "$IMAGE:$major" -t "$IMAGE:$major.$minor" "$IMAGE@$DIGEST"
+          else
+            docker buildx imagetools create -t "$IMAGE:nightly" "$IMAGE@$DIGEST"
+          fi

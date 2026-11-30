@@ -20,7 +20,6 @@ import {
 } from "lucide-react";
 import { api, serverApi, serverPath } from "./api";
 import { createLocaleFormatter, LocaleFormatProvider } from "./utils/format";
-import { safeExternalURL } from "./utils/sanitize";
 import {
   applyTheme,
   getStoredAccentColor,
@@ -32,6 +31,7 @@ import {
   type AccentColor,
   type ThemeMode,
 } from "./utils/theme";
+import { VersionStatus } from "./components/VersionStatus";
 import { AuthGate } from "./components/AuthGate";
 import { LanguageMenu, ServerMenu, ThemeMenu } from "./components/Controls";
 import { ConfirmModal, StreamsModal, SyncModal } from "./components/Modals";
@@ -352,7 +352,7 @@ function AppInner() {
 
   useEffect(() => {
     const loadVersion = () => {
-      if (authStatus?.authenticated && authStatus.user?.role === "admin" && !authStatus.demo_credentials) {
+      if (authStatus?.authenticated) {
         void api<VersionInfo>("/api/version").then(setVersionInfo).catch(() => {});
       } else {
         setVersionInfo(null);
@@ -797,28 +797,14 @@ function AppInner() {
             <BookOpen size={17} strokeWidth={1.5} aria-hidden="true" />
             {(!sidebarCollapsed || mobileMenuOpen) && <span>{t("nav.docs")}</span>}
           </a>
-          {isAdmin && versionInfo && safeExternalURL(versionInfo.release_url) && (
-            <a
-              href={safeExternalURL(versionInfo.release_url)!}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="version-pill"
-              title={
-                !versionInfo.update_check_enabled
-                  ? `v${versionInfo.current_version} — ${t("settings.update_check_offline_badge")}`
-                  : !versionInfo.update_check_verified
-                    ? t("sidebar.update_check_unavailable")
-                    : versionInfo.update_available
-                      ? t("sidebar.update_available", { version: versionInfo.latest_version })
-                      : t("sidebar.version_current", { version: versionInfo.current_version })
-              }
-            >
-              <span
-                className={`dot ${!versionInfo.update_check_verified ? "" : versionInfo.update_available ? "warn" : "live"}`}
-                aria-hidden="true"
-              />
-              {(!sidebarCollapsed || mobileMenuOpen) && <span className="tabular-nums small">v{versionInfo.current_version}</span>}
-            </a>
+          {versionInfo && (
+            <VersionStatus
+              info={versionInfo}
+              showText={!sidebarCollapsed || mobileMenuOpen}
+              canManage={isAdmin && !authStatus.demo_credentials}
+              demo={Boolean(authStatus.demo_credentials)}
+              onUpdate={setVersionInfo}
+            />
           )}
           <button
             type="button"

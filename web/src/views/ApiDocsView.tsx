@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, ChevronDown, ChevronRight, Copy, ExternalLink, KeyRound, RefreshCw, ShieldAlert, Webhook } from "lucide-react";
+import { DataTableHead, TableColumnMenu, sortBy, useTableLayout } from "../components/DataTable";
 import { InfoPopover } from "../components/Controls";
 import { useLocaleFormat } from "../utils/format";
 
@@ -52,6 +53,26 @@ export function ApiDocsView({ serverId = "" }: { serverId?: string }) {
   }
 
   const activeServer = serverId || "{serverID}";
+  const [roleSort, setRoleSort] = useState("");
+  const [mechanisms, setMechanisms] = useState<string[]>([]);
+  const scopeRows = [
+    { role: "viewer", scope: "read", tone: "pending", mechanism: "session-api", methods: "Session Cookie / X-Api-Key", detail: "Read server, library, queue, history, blocklist and log data within the assigned scope." },
+    { role: "operator", scope: "scan", tone: "queued", mechanism: "session-api", methods: "Session Cookie / X-Api-Key", detail: "Read data, queue scans, control the scanner and manage scan results within the assigned scope." },
+    { role: "webhook", scope: "", tone: "complete", mechanism: "api", methods: "X-Api-Key / ?api_key=", detail: <>Receive native Plex <code>library.new</code> events on <code>/api/v1/servers/{activeServer}/webhooks/plex</code> within the key's allowed scope.</> },
+    { role: "admin", scope: "", tone: "paused", mechanism: "session", methods: "Session Cookie", detail: "Manage users, roles, identity providers, security settings and servers." },
+  ];
+  const roleLayout = useTableLayout("api-scope", [
+    { id: "role", label: t("table.role_scope"), width: 140, mobile: true, sort: sortBy("role") },
+    { id: "mechanism", label: t("table.mechanism"), width: 180, tablet: true, sort: sortBy("mechanism"),
+      filter: { selected: mechanisms, onChange: setMechanisms,
+        options: [...new Map(scopeRows.map((row) => [row.mechanism, { value: row.mechanism, label: row.methods }])).values()] } },
+    { id: "details", label: t("table.operations"), width: 320, mobile: true },
+  ]);
+  const sortedScopes = scopeRows.filter((row) => !mechanisms.length || mechanisms.includes(row.mechanism)).sort((a, b) => {
+    const field = roleSort.startsWith("mechanism") ? "methods" : roleSort.startsWith("role") ? "role" : null;
+    return field ? a[field].localeCompare(b[field]) * (roleSort.endsWith("_desc") ? -1 : 1) : 0;
+  });
+
   const resolvePath = (p: string) => p.replace(/\{serverID\}/g, activeServer);
 
   const plexWebhookUrl = `${baseUrl}/api/v1/servers/${activeServer}/webhooks/plex?api_key=$SWEEPARR_API_KEY`;
@@ -121,37 +142,24 @@ export function ApiDocsView({ serverId = "" }: { serverId?: string }) {
           <KeyRound size={16} color="var(--accent)" aria-hidden="true" />
           <h3 style={{ margin: 0 }}>Authentication, Roles &amp; Rate Limiting</h3>
           <InfoPopover title="Authentication, Roles & Rate Limiting" text={t("docs.auth.tip")} />
+          <TableColumnMenu layout={roleLayout} />
         </div>
         <div className="table-wrap">
-          <table className="media-table">
-            <thead>
-              <tr>
-                <th scope="col" style={{ width: "22%" }}>Role / Scope</th>
-                <th scope="col" style={{ width: "26%" }}>Mechanism</th>
-                <th scope="col">Permitted Operations</th>
-              </tr>
-            </thead>
+          <table className="media-table data-table">
+            <DataTableHead layout={roleLayout} sort={roleSort} defaultSort="" onSort={setRoleSort} />
             <tbody>
-              <tr>
-                <td><span className="badge st-pending">viewer</span> / <span className="badge st-pending">read</span></td>
-                <td>Session Cookie / X-Api-Key</td>
-                <td>Read status, libraries, media items, groups, queue, history, blocklist, logs, exports, and OpenAPI docs (scoped to allowed servers).</td>
-              </tr>
-              <tr>
-                <td><span className="badge st-queued">operator</span> / <span className="badge st-queued">scan</span></td>
-                <td>Session Cookie / X-Api-Key</td>
-                <td>All read endpoints plus library/item scans, delta &amp; full catalog sync, pause/resume, queue reorder, blocklist/history management, and scanner settings (scoped to allowed servers).</td>
-              </tr>
-              <tr>
-                <td><span className="badge st-complete">webhook</span></td>
-                <td>X-Api-Key / ?api_key=</td>
-                <td>Receive native Plex <code className="mono">library.new</code> webhooks on <code className="mono">/api/v1/servers/{activeServer}/webhooks/plex</code> (or multi-server <code className="mono">/api/v1/webhooks/plex</code>), scoped to the key&apos;s allowed servers.</td>
-              </tr>
-              <tr>
-                <td><span className="badge st-paused">admin</span></td>
-                <td>Session Cookie</td>
-                <td>Full administrative control across all servers, including managing users, roles, OIDC/SSO, security policies, and per-user server access.</td>
-              </tr>
+              {sortedScopes.map((row) => (
+                <tr key={row.role}>
+                  {roleLayout.cells({
+                    role: <td key="role">
+                      <span className={`badge st-${row.tone}`}>{row.role}</span>
+                      {row.scope && <> / <span className={`badge st-${row.tone}`}>{row.scope}</span></>}
+                    </td>,
+                    mechanism: <td key="mechanism">{row.methods}</td>,
+                    details: <td key="details">{row.detail}</td>,
+                  })}
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>

@@ -1,13 +1,10 @@
 package api
 
 import (
-	"encoding/json"
 	"io/fs"
 	"net/http"
-	"os"
 	"regexp"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -16,98 +13,7 @@ import (
 	"github.com/fabsau/sweeparr/internal/auth"
 	"github.com/fabsau/sweeparr/internal/db"
 	"github.com/fabsau/sweeparr/internal/engine"
-	"github.com/fabsau/sweeparr/internal/version"
 )
-
-var versionCache struct {
-	mu        sync.Mutex
-	checkedAt time.Time
-	failed    bool
-	latest    string
-	url       string
-}
-
-func isUpdateCheckEnabled(database *db.DB) bool {
-	if database == nil {
-		return false
-	}
-	v := strings.TrimSpace(database.GetAppSetting("update_check_enabled"))
-	if v == "" {
-		return false // Off by default so Sweeparr stays completely sealed off from the internet
-	}
-	return strings.EqualFold(v, "true") || v == "1"
-}
-
-func getVersionInfo(database *db.DB) map[string]any {
-	cur := version.Clean(version.Version)
-	repo := strings.TrimSpace(os.Getenv("SWEEPARR_GITHUB_REPO"))
-	if repo == "" {
-		repo = version.DefaultRepo
-	}
-	releaseURL := "https://github.com/" + repo + "/releases/tag/v" + cur
-	checkEnabled := isUpdateCheckEnabled(database)
-
-	if !checkEnabled {
-		return map[string]any{
-			"current_version":      cur,
-			"commit":               version.Commit,
-			"latest_version":       cur,
-			"update_available":     false,
-			"update_check_enabled": false,
-			"release_url":          releaseURL,
-		}
-	}
-
-	versionCache.mu.Lock()
-	interval := 6 * time.Hour
-	if versionCache.failed {
-		interval = 5 * time.Minute
-	}
-	if time.Since(versionCache.checkedAt) > interval {
-		versionCache.failed = true
-		client := &http.Client{Timeout: 3 * time.Second}
-		req, _ := http.NewRequest(http.MethodGet, "https://api.github.com/repos/"+repo+"/releases/latest", nil)
-		req.Header.Set("Accept", "application/vnd.github+json")
-		req.Header.Set("User-Agent", "Sweeparr/"+cur)
-		if resp, err := client.Do(req); err == nil {
-			defer resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
-				var rel struct {
-					TagName string `json:"tag_name"`
-					HTMLURL string `json:"html_url"`
-				}
-				if json.NewDecoder(resp.Body).Decode(&rel) == nil && rel.TagName != "" {
-					versionCache.latest = version.Clean(rel.TagName)
-					versionCache.failed = false
-					if rel.HTMLURL != "" {
-						versionCache.url = rel.HTMLURL
-					}
-				}
-			}
-		}
-		versionCache.checkedAt = time.Now()
-	}
-	latest := versionCache.latest
-	urlOut := versionCache.url
-	verified := latest != "" && !versionCache.failed
-	versionCache.mu.Unlock()
-
-	if urlOut == "" {
-		urlOut = "https://github.com/" + repo + "/releases/latest"
-	}
-	if latest == "" {
-		latest = cur
-	}
-	return map[string]any{
-		"current_version":       cur,
-		"commit":                version.Commit,
-		"latest_version":        latest,
-		"update_available":      verified && version.IsNewer(latest, cur),
-		"update_check_verified": verified,
-		"update_check_enabled":  true,
-		"release_url":           urlOut,
-	}
-}
 
 var (
 	rePlexThumbPath    = regexp.MustCompile(`^/library/metadata/[0-9]+/(thumb|art|banner|poster|clearLogo)(/[0-9]+)?$`)
@@ -140,9 +46,7 @@ func NewRouter(database *db.DB, authSvc *auth.Service, mgr *engine.Manager, webF
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 	})
 
-	r.With(authSvc.RequireSessionOrAPIKey("admin")).Get("/api/version", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, getVersionInfo(database))
-	})
+	registerVersionRoutes(r, database, authSvc)
 
 	r.Get("/robots.txt", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")

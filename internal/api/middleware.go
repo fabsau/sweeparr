@@ -56,6 +56,15 @@ func notifyCatalog(mgr *engine.Manager, serverID string, resume bool) {
 	}
 }
 
+func parseTableText(q url.Values) db.TableTextFilters {
+	return db.TableTextFilters{
+		Title:    config.SanitizeText(q.Get("column_title"), 128),
+		Subtitle: config.SanitizeText(q.Get("column_subtitle"), 128),
+		Actor:    config.SanitizeText(q.Get("column_actor"), 128),
+		Message:  config.SanitizeText(q.Get("column_message"), 128),
+	}
+}
+
 func parseItemQuery(r *http.Request) db.ItemQuery {
 	q := r.URL.Query()
 	page, _ := strconv.Atoi(q.Get("page"))
@@ -71,14 +80,15 @@ func parseItemQuery(r *http.Request) db.ItemQuery {
 		ps = 500
 	}
 	return db.ItemQuery{
-		ServerID: config.SanitizeText(chi.URLParam(r, "serverID"), 64),
-		Search:   config.SanitizeText(q.Get("search"), 256),
-		Library:  config.SanitizeText(q.Get("library"), 256),
-		Status:   config.SanitizeText(q.Get("status"), 64),
-		Cap:      config.SanitizeText(q.Get("capability"), 64),
-		Sort:     config.SanitizeText(q.Get("sort"), 64),
-		Page:     page,
-		PageSize: ps,
+		ColumnText: parseTableText(q),
+		ServerID:   config.SanitizeText(chi.URLParam(r, "serverID"), 64),
+		Search:     config.SanitizeText(q.Get("search"), 256),
+		Library:    config.SanitizeText(q.Get("library"), 256),
+		Status:     config.SanitizeText(q.Get("status"), 64),
+		Cap:        config.SanitizeText(q.Get("capability"), 64),
+		Sort:       config.SanitizeText(q.Get("sort"), 64),
+		Page:       page,
+		PageSize:   ps,
 	}
 }
 

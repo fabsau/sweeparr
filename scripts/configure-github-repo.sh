@@ -140,7 +140,6 @@ gh api -X PUT "repos/${REPO}/actions/permissions/selected-actions" \
     "docker/metadata-action@*",
     "docker/setup-buildx-action@*",
     "docker/setup-qemu-action@*",
-    "googleapis/release-please-action@*"
   ]
 }
 JSON
