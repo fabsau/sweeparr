@@ -684,8 +684,7 @@ type HistoryPage struct {
 	TotalPages int          `json:"total_pages"`
 }
 
-func (d *DB) QueryScanHistoryPage(serverID, search, library, status, infoFilter string, since int64, sort string, page, pageSize int, columns ...HistoryColumnFilters) (HistoryPage, error) {
-	page, pageSize = clampPagination(page, pageSize)
+func historyFilters(serverID, search, library, status, infoFilter string, since int64, columns []HistoryColumnFilters) (string, []any) {
 	clauses := []string{"server_id=?"}
 	args := []any{serverID}
 	if s := strings.TrimSpace(search); s != "" {
@@ -748,7 +747,38 @@ func (d *DB) QueryScanHistoryPage(serverID, search, library, status, infoFilter 
 
 	}
 
-	where := strings.Join(clauses, " AND ")
+	return strings.Join(clauses, " AND "), args
+}
+
+type HistorySelectionRow struct {
+	ID      int64  `json:"id"`
+	ItemKey string `json:"item_key"`
+	Status  string `json:"status"`
+}
+
+const activitySelectionLimit = 25000
+
+func (d *DB) QueryHistorySelection(serverID, search, library, status, infoFilter string, since int64, columns HistoryColumnFilters) ([]HistorySelectionRow, error) {
+	where, args := historyFilters(serverID, search, library, status, infoFilter, since, []HistoryColumnFilters{columns})
+	rows, err := d.sql.Query(`SELECT id, item_key, status FROM scan_history WHERE `+where+` ORDER BY id DESC LIMIT ?`, append(args, activitySelectionLimit)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := []HistorySelectionRow{}
+	for rows.Next() {
+		var row HistorySelectionRow
+		if err := rows.Scan(&row.ID, &row.ItemKey, &row.Status); err != nil {
+			return nil, err
+		}
+		result = append(result, row)
+	}
+	return result, rows.Err()
+}
+
+func (d *DB) QueryScanHistoryPage(serverID, search, library, status, infoFilter string, since int64, sort string, page, pageSize int, columns ...HistoryColumnFilters) (HistoryPage, error) {
+	page, pageSize = clampPagination(page, pageSize)
+	where, args := historyFilters(serverID, search, library, status, infoFilter, since, columns)
 	var total int
 	if err := d.sql.QueryRow(`SELECT COUNT(*) FROM scan_history WHERE `+where, args...).Scan(&total); err != nil {
 		return HistoryPage{}, err
@@ -838,8 +868,7 @@ func (d *DB) QueryScanHistory(serverID string, limit int) ([]HistoryRow, error) 
 	return out, rows.Err()
 }
 
-func (d *DB) QueryBlocklistPage(serverID, search, library string, since int64, sort string, page, pageSize int, columns ...BlocklistColumnFilters) (ItemPage, error) {
-	page, pageSize = clampPagination(page, pageSize)
+func blocklistFilters(serverID, search, library string, since int64, columns []BlocklistColumnFilters) (string, []any) {
 	clauses := []string{"server_id=?", "skipped=1"}
 	args := []any{serverID}
 	if s := strings.TrimSpace(search); s != "" {
@@ -868,7 +897,30 @@ func (d *DB) QueryBlocklistPage(serverID, search, library string, since int64, s
 		}
 	}
 
-	where := strings.Join(clauses, " AND ")
+	return strings.Join(clauses, " AND "), args
+}
+
+func (d *DB) QueryBlocklistSelection(serverID, search, library string, since int64, columns BlocklistColumnFilters) ([]string, error) {
+	where, args := blocklistFilters(serverID, search, library, since, []BlocklistColumnFilters{columns})
+	rows, err := d.sql.Query(`SELECT item_key FROM items WHERE `+where+` ORDER BY blocklisted_at DESC, item_key LIMIT ?`, append(args, activitySelectionLimit)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	keys := []string{}
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, err
+		}
+		keys = append(keys, key)
+	}
+	return keys, rows.Err()
+}
+
+func (d *DB) QueryBlocklistPage(serverID, search, library string, since int64, sort string, page, pageSize int, columns ...BlocklistColumnFilters) (ItemPage, error) {
+	page, pageSize = clampPagination(page, pageSize)
+	where, args := blocklistFilters(serverID, search, library, since, columns)
 	var total int
 	if err := d.sql.QueryRow(`SELECT COUNT(*) FROM items WHERE `+where, args...).Scan(&total); err != nil {
 		return ItemPage{}, err

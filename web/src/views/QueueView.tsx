@@ -18,11 +18,16 @@ import {
 import { formatItemTitle, serverApi, serverPath, useDebouncedValue } from "../api";
 import { ConfirmModal, InfoPopover, PaginationBar, SelectMenu } from "../components/Controls";
 import { DataTableHead, TableColumnMenu, moveEntry, sortBy, useTableLayout, useTableText, type TableFilter } from "../components/DataTable";
+import { runItemSelectionAction, TableSelectionBar, useTableSelection } from "../components/TableSelection";
 import { CAP_DEFS } from "../components/MediaExplorer";
 import { useLocaleFormat } from "../utils/format";
 import type { EventRow, HistoryRow, LibrarySummary, MediaItem, PendingArrTrigger } from "../types";
 
 export type ActivityTab = "queue" | "history" | "blocklist" | "logs";
+
+const canRetryHistory = (status: string) => ["exhausted", "retry", "incomplete"].includes(status);
+const historySelectionRow = (row: Pick<HistoryRow, "id" | "item_key" | "status">) =>
+  ({ id: String(row.id), key: row.item_key, retry: canRetryHistory(row.status) });
 
 function sinceRangeToUnix(range: string): string {
   if (!range) return "";
@@ -274,20 +279,77 @@ export function QueueView({
     setCurrentItem(r.current_item || null);
   }
 
+  const historyParams = () => new URLSearchParams({
+    search: debouncedHistSearch,
+    library: histLibs.join(","),
+    status: histStatuses.filter((status) => status !== "error").join(","),
+    info: histStatuses.includes("error") ? "error" : "",
+    added_cap: histAdded.join(","),
+    missing_cap: histMissing.join(","),
+    since: sinceRangeToUnix(histSince),
+    ...historyText.params(),
+  });
+  const blocklistParams = () => new URLSearchParams({
+    search: debouncedBlockSearch,
+    library: blockLibs.join(","),
+    capability: blockCaps.join(","),
+    since: sinceRangeToUnix(blockSince),
+    ...blockText.params(),
+  });
+
+  const historySelection = useTableSelection({
+    rows: history.map(historySelectionRow), total: histTotal,
+    scope: JSON.stringify([serverId, histSearch, debouncedHistSearch, histSince, histLibs, histStatuses, histAdded, histMissing, historyText.values]),
+    enabled: canScan && tab === "history",
+    loadMatching: async () => {
+      const p = historyParams();
+      p.set("selection", "true");
+      const result = await serverApi<{ items: Pick<HistoryRow, "id" | "item_key" | "status">[] }>(serverId, `/history?${p}`);
+      return (result.items || []).map(historySelectionRow);
+    },
+    notify: toast,
+  });
+  const blockSelection = useTableSelection({
+    rows: blocklist.map((item) => ({ id: item.key })), total: blockTotal,
+    scope: JSON.stringify([serverId, blockSearch, debouncedBlockSearch, blockSince, blockLibs, blockCaps, blockText.values]),
+    enabled: canScan && tab === "blocklist",
+    loadMatching: async () => {
+      const p = blocklistParams();
+      p.set("selection", "true");
+      const result = await serverApi<{ keys: string[] }>(serverId, `/blocklist?${p}`);
+      return (result.keys || []).map((id) => ({ id }));
+    },
+    notify: toast,
+  });
+  const [selectionBusy, setSelectionBusy] = useState(false);
+  const retryKeys = [...new Set([...historySelection.selected.values()].filter((row) => row.retry && row.key).map((row) => row.key))];
+
+  async function runActivitySelection(action: "retry" | "skip" | "unskip") {
+    const keys = action === "retry" ? retryKeys : action === "skip"
+      ? [...new Set([...historySelection.selected.values()].map((row) => row.key).filter(Boolean))]
+      : [...blockSelection.selected.keys()];
+    if (!keys.length || selectionBusy) return;
+    setSelectionBusy(true);
+    try {
+      await runItemSelectionAction(serverId, keys, action);
+      if (action === "unskip") blockSelection.clear();
+      else historySelection.clear();
+    } catch (error) {
+      if (error instanceof Error) toast(error.message);
+    } finally {
+      try {
+        await Promise.all([loadQueue(), action === "unskip" ? loadBlocklist() : loadHistory()]);
+      } finally {
+        setSelectionBusy(false);
+      }
+    }
+  }
+
   async function loadHistory() {
-    const p = new URLSearchParams({
-      page: String(histPage),
-      page_size: String(histPageSize),
-      search: debouncedHistSearch,
-      library: histLibs.join(","),
-      status: histStatuses.filter((status) => status !== "error").join(","),
-      info: histStatuses.includes("error") ? "error" : "",
-      added_cap: histAdded.join(","),
-      missing_cap: histMissing.join(","),
-      since: sinceRangeToUnix(histSince),
-      sort: histSort,
-      ...historyText.params(),
-    });
+    const p = historyParams();
+    p.set("page", String(histPage));
+    p.set("page_size", String(histPageSize));
+    p.set("sort", histSort);
     const r = await serverApi<{
       items: HistoryRow[];
       total: number;
@@ -299,16 +361,10 @@ export function QueueView({
   }
 
   async function loadBlocklist() {
-    const p = new URLSearchParams({
-      page: String(blockPage),
-      page_size: String(blockPageSize),
-      search: debouncedBlockSearch,
-      library: blockLibs.join(","),
-      capability: blockCaps.join(","),
-      since: sinceRangeToUnix(blockSince),
-      sort: blockSort,
-      ...blockText.params(),
-    });
+    const p = blocklistParams();
+    p.set("page", String(blockPage));
+    p.set("page_size", String(blockPageSize));
+    p.set("sort", blockSort);
     const r = await serverApi<{
       items: MediaItem[];
       total: number;
@@ -365,6 +421,7 @@ export function QueueView({
       if (confirmAction === "clear_history") {
         await serverApi(serverId, "/history/clear", "POST");
         toast("Cleared scan history");
+        historySelection.clear();
         setHistPage(1);
         await loadHistory();
       } else if (confirmAction === "retry_all") {
@@ -374,6 +431,7 @@ export function QueueView({
       } else if (confirmAction === "clear_blocklist") {
         await serverApi(serverId, "/blocklist/clear", "POST");
         toast("Cleared blocklist");
+        blockSelection.clear();
         setBlockPage(1);
         await loadBlocklist();
       } else if (confirmAction === "clear_logs") {
@@ -521,31 +579,16 @@ export function QueueView({
 
 
   const historyExportUrl = (format: "csv" | "json") => {
-    const p = new URLSearchParams({
-      format,
-      search: debouncedHistSearch,
-      library: histLibs.join(","),
-      status: histStatuses.filter((status) => status !== "error").join(","),
-      info: histStatuses.includes("error") ? "error" : "",
-      added_cap: histAdded.join(","),
-      missing_cap: histMissing.join(","),
-      since: sinceRangeToUnix(histSince),
-      sort: histSort,
-      ...historyText.params(),
-    });
+    const p = historyParams();
+    p.set("format", format);
+    p.set("sort", histSort);
     return serverPath(serverId, `/history/export?${p}`);
   };
 
   const blocklistExportUrl = (format: "csv" | "json") => {
-    const p = new URLSearchParams({
-      format,
-      search: debouncedBlockSearch,
-      library: blockLibs.join(","),
-      capability: blockCaps.join(","),
-      since: sinceRangeToUnix(blockSince),
-      sort: blockSort,
-      ...blockText.params(),
-    });
+    const p = blocklistParams();
+    p.set("format", format);
+    p.set("sort", blockSort);
     return serverPath(serverId, `/blocklist/export?${p}`);
   };
 
@@ -612,6 +655,7 @@ export function QueueView({
     onChange: ([next]) => { set(next ?? ""); resetPage(1); },
   });
   const historyLayout = useTableLayout("history", [
+    ...(canScan ? [historySelection.column] : []),
     { id: "time", label: t("logs.col_time"), width: 130, tablet: true, sort: sortBy("finished", "desc"), filter: timeFilter(histSince, setHistSince, setHistPage) },
     { id: "title", label: t("explorer.col.title"), width: 170, mobile: true, sort: sortBy("title"), textFilter: historyText.filter("title") },
     { id: "library", label: t("explorer.col.library"), width: 100, tablet: true, sort: sortBy("library"),
@@ -642,6 +686,7 @@ export function QueueView({
     ...(canScan ? [{ id: "actions", label: t("explorer.col.actions"), width: 180, tablet: true }] : []),
   ]);
   const blockLayout = useTableLayout("blocklist", [
+    ...(canScan ? [blockSelection.column] : []),
     { id: "time", label: t("queue.col_blocklisted_at"), width: 130, tablet: true, sort: sortBy("blocklisted","desc"), filter: timeFilter(blockSince, setBlockSince, setBlockPage) },
     { id: "title", label: t("explorer.col.title"), width: 185, mobile: true, sort: sortBy("title"), textFilter: blockText.filter("title") },
     { id: "library", label: t("explorer.col.library"), width: 120, mobile: true, sort: sortBy("library"),
@@ -1037,6 +1082,16 @@ export function QueueView({
               <TableColumnMenu layout={historyLayout} />
             </div>
           </div>
+          <TableSelectionBar count={historySelection.selected.size} allMatching={historySelection.allMatching} clear={historySelection.clear}>
+            <button type="button" className="btn btn-xs btn-primary" disabled={selectionBusy || !retryKeys.length} onClick={() => void runActivitySelection("retry")}>
+              <RotateCcw size={12} aria-hidden="true" />
+              <span>{t("explorer.retry_selected")}</span>
+            </button>
+            <button type="button" className="btn btn-xs" disabled={selectionBusy} onClick={() => void runActivitySelection("skip")}>
+              <ShieldBan size={12} aria-hidden="true" />
+              <span>{t("explorer.skip_selected")}</span>
+            </button>
+          </TableSelectionBar>
           <div className="table-wrap table-wrap-filters table-wrap-paged history-table-wrap">
             <table className="media-table data-table history-column-table">
               <DataTableHead layout={historyLayout} sort={histSort} defaultSort="finished_desc" onSort={(next) => { setHistSort(next); setHistPage(1); }} />
@@ -1049,9 +1104,11 @@ export function QueueView({
                   </tr>
                 ) : (
                   history.map((h) => {
-                    const canRetry = h.status === "exhausted" || h.status === "retry" || h.status === "incomplete";
+                    const row = historySelectionRow(h);
+                    const canRetry = row.retry;
                     const { added, missing, errors } = parseHistoryParts(h);
                     const cells: Record<string, ReactNode> = {
+                      select: historySelection.cell(row, h.title),
                       time: <td className="tabular-nums" key="time">{fmtTime(h.finished_at)}</td>,
                       title: <td className="strong history-title-cell" title={h.title} key="title">{h.title}</td>,
                       library: <td className="cell-ellipsis" key="library">{h.library}</td>,
@@ -1130,7 +1187,7 @@ export function QueueView({
                         </div>
                       </td>,
                     };
-                    return <tr key={h.id}>{historyLayout.cells(cells)}</tr>;
+                    return <tr key={h.id} {...historySelection.rowProps(row)}>{historyLayout.cells(cells)}</tr>;
                   })
                 )}
               </tbody>
@@ -1219,6 +1276,12 @@ export function QueueView({
               </a>
             </div>
           </div>
+          <TableSelectionBar count={blockSelection.selected.size} allMatching={blockSelection.allMatching} clear={blockSelection.clear}>
+            <button type="button" className="btn btn-xs btn-primary" disabled={selectionBusy} onClick={() => void runActivitySelection("unskip")}>
+              <ShieldCheck size={12} aria-hidden="true" />
+              <span>{t("explorer.unskip_selected")}</span>
+            </button>
+          </TableSelectionBar>
           <div className="table-wrap table-wrap-filters table-wrap-paged">
             <table className="media-table data-table">
               <DataTableHead layout={blockLayout} sort={blockSort} defaultSort="blocklisted_desc" onSort={(next) => { setBlockSort(next); setBlockPage(1); }} />
@@ -1231,8 +1294,9 @@ export function QueueView({
                   </tr>
                 ) : (
                   blocklist.map((it) => (
-                    <tr key={it.key}>
+                    <tr key={it.key} {...blockSelection.rowProps({ id: it.key })}>
                       {blockLayout.cells({
+                        select: blockSelection.cell({ id: it.key }, formatItemTitle(it)),
                         time: <td key="time" className="tabular-nums">{fmtTime(it.blocklisted_at || it.updated_at || it.added_at)}</td>,
                         title: <td key="title" className="strong cell-ellipsis" title={formatItemTitle(it)}>
                           {formatItemTitle(it)}

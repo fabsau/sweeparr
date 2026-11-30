@@ -45,7 +45,7 @@ var versionCache struct {
 }
 
 var githubRepoName = regexp.MustCompile(`^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$`)
-var githubReleaseTag = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+$`)
+var githubReleaseTag = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+$`)
 var releaseClient = &http.Client{Timeout: 4 * time.Second}
 
 func isUpdateCheckEnabled(database *db.DB) bool {
@@ -68,7 +68,7 @@ func versionInfo(ctx context.Context, database *db.DB, canCheck, force bool) ver
 	if !githubRepoName.MatchString(repo) {
 		repo = version.DefaultRepo
 	}
-	out.ReleaseURL = "https://github.com/" + repo + "/releases/tag/v" + out.CurrentVersion
+	out.ReleaseURL = "https://github.com/" + repo + "/releases"
 	out.LatestVersion = out.CurrentVersion
 	if !isUpdateCheckEnabled(database) {
 		return out

@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState, type MouseEvent, type RefObject } from "react";
+import { useEffect, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, Play, RotateCcw, ShieldBan, ShieldCheck, X as XIcon } from "lucide-react";
 import { formatItemTitle, serverApi, serverPath, useDebouncedValue } from "../api";
 import { useLocaleFormat } from "../utils/format";
 import { stripControlChars } from "../utils/sanitize";
-import { Checkbox, InfoPopover, PaginationBar } from "./Controls";
+import { InfoPopover, PaginationBar } from "./Controls";
 import { DataTableHead, TableColumnMenu, sortBy, useTableLayout, useTableText, type TableFilter } from "./DataTable";
+import { runItemSelectionAction, TableSelectionBar, useTableSelection } from "./TableSelection";
 import type { GroupRow, LibrarySummary, MediaItem } from "../types";
 
 export const CAP_DEFS: { id: string; labelKey: string; tipKey: string; kinds: string[] }[] = [
@@ -98,9 +99,6 @@ export function MediaExplorer({
   }, [storageKey, search, libFilters, capFilters, sort, pageSize]);
   const [items, setItems] = useState<MediaItem[]>([]);
   const [groups, setGroups] = useState<GroupRow[]>([]);
-  const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
-  const [allMatchingSelected, setAllMatchingSelected] = useState(false);
-  const [anchorIndex, setAnchorIndex] = useState<number | null>(null);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
 
@@ -183,44 +181,36 @@ export function MediaExplorer({
     }
   };
 
-  const shiftPressedRef = useRef(false);
+  const matchParams = new URLSearchParams({
+    search: debouncedSearch, status: statusParam, library: libParam, capability: capParam, ...textParams,
+  });
+  const selection = useTableSelection({
+    rows: items.map((item) => ({ id: item.key })), total,
+    scope: JSON.stringify([serverId, viewMode, search, String(matchParams)]), enabled: canScan && viewMode === "flat",
+    loadMatching: async () => {
+      const result = await serverApi<{ keys: string[] }>(serverId, `/items/keys?${matchParams}`);
+      return (result.keys || []).map((id) => ({ id }));
+    },
+    notify: toast,
+  });
 
-  const handleRowSelection = (index: number, key: string, shiftKey: boolean) => {
-    if (!canScan) return;
-    setAllMatchingSelected(false);
-    if (shiftKey && anchorIndex !== null && anchorIndex >= 0 && anchorIndex < items.length) {
-      const start = Math.min(anchorIndex, index);
-      const end = Math.max(anchorIndex, index);
-      const rangeKeys = items.slice(start, end + 1).map((it) => it.key);
-      setSelectedKeys((prev) => Array.from(new Set([...prev, ...rangeKeys])));
-    } else {
-      setSelectedKeys((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
-      setAnchorIndex(index);
-    }
-  };
-
-  const allVisibleSelected = items.length > 0 && items.every((it) => selectedKeys.includes(it.key));
-
-  async function cycleHeaderSelection() {
-    if (!canScan || items.length === 0) return;
-    if (!allVisibleSelected && selectedKeys.length === 0) {
-      setSelectedKeys(items.map((i) => i.key));
-      setAllMatchingSelected(false);
-    } else if (!allMatchingSelected && total > items.length) {
-      const p = new URLSearchParams({
-        search: debouncedSearch,
-        status: statusParam,
-        library: libParam,
-        capability: capParam,
-        ...textParams,
-      });
-      const res = await serverApi<{ keys: string[]; total: number }>(serverId, `/items/keys?${p}`);
-      setSelectedKeys(res.keys || []);
-      setAllMatchingSelected(true);
-      toast(t("explorer.selected_all_count", { count: (res.keys || []).length }));
-    } else {
-      setSelectedKeys([]);
-      setAllMatchingSelected(false);
+  const [selectionBusy, setSelectionBusy] = useState(false);
+  async function runSelectionAction(action: "scan" | "skip") {
+    if (selectionBusy) return;
+    const keys = [...selection.selected.keys()];
+    setSelectionBusy(true);
+    try {
+      await runItemSelectionAction(serverId, keys, action);
+      selection.clear();
+    } catch (error) {
+      if (error instanceof Error) toast(error.message);
+    } finally {
+      try {
+        await loadExplorer();
+        onRefreshStatus();
+      } finally {
+        setSelectionBusy(false);
+      }
     }
   }
 
@@ -246,10 +236,7 @@ export function MediaExplorer({
     ...(canScan ? [actionColumn] : []),
   ]);
   const itemLayout = useTableLayout("catalog-items", [
-    ...(canScan ? [{ id: "select", label: t("explorer.select_cycle_tip"), width: 48, mobile: true,
-      header: <Checkbox checked={allVisibleSelected || allMatchingSelected}
-        indeterminate={allVisibleSelected && !allMatchingSelected && total > items.length}
-        onChange={() => void cycleHeaderSelection()} ariaLabel={t("explorer.select_cycle_tip")} /> }] : []),
+    ...(canScan ? [selection.column] : []),
     titleColumn,
     libraryColumn,
     { id: "status", label: t("explorer.col.status"), width: 110, mobile: true, sort: sortBy("status"), filter: statusFilter },
@@ -324,60 +311,17 @@ export function MediaExplorer({
         </div>
       </div>
 
-      {canScan && selectedKeys.length > 0 && viewMode === "flat" && (
-        <div
-          className="priority-row"
-          role="region"
-          aria-label={t("explorer.selected_count", { count: fmtNum(selectedKeys.length) as unknown as number })}
-          style={{ marginBottom: 10, borderColor: "var(--accent)", background: "var(--accent-soft)" }}
-        >
-          <span className="mono small">
-            {t("explorer.selected_count", { count: fmtNum(selectedKeys.length) as unknown as number })}
-            {allMatchingSelected ? ` (${t("filter.all")})` : ""}
-          </span>
-          <div className="action-group">
-            <button
-              type="button"
-              className="btn btn-xs btn-primary"
-              onClick={async () => {
-                await serverApi(serverId, "/items/enqueue", "POST", { keys: selectedKeys, front: true });
-                toast(`Queued ${selectedKeys.length} item(s)`);
-                setSelectedKeys([]);
-                setAllMatchingSelected(false);
-                void loadExplorer();
-                onRefreshStatus();
-              }}
-            >
-              <Play size={12} aria-hidden="true" />
-              <span>{t("explorer.scan_selected")}</span>
-            </button>
-            <button
-              type="button"
-              className="btn btn-xs"
-              onClick={async () => {
-                await serverApi(serverId, "/items/bulk-skip", "POST", { keys: selectedKeys, skip: true });
-                setSelectedKeys([]);
-                setAllMatchingSelected(false);
-                void loadExplorer();
-                onRefreshStatus();
-              }}
-            >
-              <ShieldBan size={12} aria-hidden="true" />
-              <span>{t("explorer.skip_selected")}</span>
-            </button>
-            <button
-              type="button"
-              className="btn btn-xs"
-              onClick={() => {
-                setSelectedKeys([]);
-                setAllMatchingSelected(false);
-              }}
-            >
-              <XIcon size={12} aria-hidden="true" />
-              <span>{t("explorer.clear_selection")}</span>
-            </button>
-          </div>
-        </div>
+      {canScan && viewMode === "flat" && (
+        <TableSelectionBar count={selection.selected.size} allMatching={selection.allMatching} clear={selection.clear}>
+          <button type="button" className="btn btn-xs btn-primary" disabled={selectionBusy} onClick={() => void runSelectionAction("scan")}>
+            <Play size={12} aria-hidden="true" />
+            <span>{t("explorer.scan_selected")}</span>
+          </button>
+          <button type="button" className="btn btn-xs" disabled={selectionBusy} onClick={() => void runSelectionAction("skip")}>
+            <ShieldBan size={12} aria-hidden="true" />
+            <span>{t("explorer.skip_selected")}</span>
+          </button>
+        </TableSelectionBar>
       )}
 
       <div className="table-wrap table-wrap-filters table-wrap-paged">
@@ -439,14 +383,8 @@ export function MediaExplorer({
                   </td>
                 </tr>
               ) : (
-                items.map((it, rowIndex) => {
-                  const isSelected = selectedKeys.includes(it.key);
-                  const onRowClick = (e: MouseEvent<HTMLTableRowElement>) => {
-                    if (e.shiftKey) {
-                      window.getSelection()?.removeAllRanges();
-                    }
-                    handleRowSelection(rowIndex, it.key, e.shiftKey);
-                  };
+                items.map((it) => {
+                  const row = { id: it.key };
                   const statusKey = it.queued ? "status.queued" : `status.${it.status}`;
                   const missingSet = new Set(it.missing || []);
                   const libMeta = libraries.find((l) => l.title === it.library);
@@ -472,33 +410,9 @@ export function MediaExplorer({
                   }
 
                   return (
-                    <tr
-                      key={it.key}
-                      className={`selectable-row ${isSelected ? "row-selected" : ""}`}
-                      aria-selected={canScan ? isSelected : undefined}
-                      tabIndex={canScan ? 0 : undefined}
-                      onClick={onRowClick}
-                      onKeyDown={(e) => {
-                        if (canScan && (e.key === " " || e.key === "Enter")) {
-                          e.preventDefault();
-                          handleRowSelection(rowIndex, it.key, e.shiftKey);
-                        }
-                      }}
-                    >
+                    <tr key={it.key} {...selection.rowProps(row)}>
                       {itemLayout.cells({
-                        select: <td key="select"
-                          style={{ textAlign: "center" }}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                          }}
-                        >
-                          <Checkbox
-                            checked={isSelected}
-                            onChange={() => {}}
-                            onShiftChange={(_, shiftKey) => handleRowSelection(rowIndex, it.key, shiftKey)}
-                            ariaLabel={formatItemTitle(it)}
-                          />
-                        </td>,
+                        select: selection.cell(row, formatItemTitle(it)),
                         title: <td key="title" className="row-title-cell cell-ellipsis">
                           <div className="strong cell-ellipsis" title={formatItemTitle(it)}>
                             {formatItemTitle(it)}

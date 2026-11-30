@@ -153,12 +153,12 @@ export function Checkbox({
   return (
     <label
       className={`custom-check-label ${disabled ? "disabled" : ""}`}
-      onClick={(e) => {
-        if (disabled) return;
-        if (onShiftChange) {
-          e.preventDefault();
-          e.stopPropagation();
-          onShiftChange(!checked, e.shiftKey);
+      onClick={(event) => {
+        // Forward the modifier from the visible label so focus and keyboard input still work.
+        if (!disabled && onShiftChange && event.target instanceof Element && !event.target.matches("input")) {
+          event.preventDefault();
+          event.currentTarget.querySelector("input")?.focus();
+          onShiftChange(!checked, event.shiftKey);
         }
       }}
     >
@@ -170,7 +170,10 @@ export function Checkbox({
         aria-checked={indeterminate ? "mixed" : checked}
         aria-label={ariaLabel || label}
         onChange={(e) => {
-          if (!onShiftChange) {
+          if (onShiftChange) {
+            const event = e.nativeEvent;
+            onShiftChange(e.target.checked, event instanceof MouseEvent && event.shiftKey);
+          } else {
             onChange(e.target.checked);
           }
         }}

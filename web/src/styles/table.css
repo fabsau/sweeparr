@@ -554,3 +554,12 @@ input:focus, select:focus { outline: none; border-color: var(--accent); }
 .table-text-filter .action-group { justify-content: flex-end; }
 
 .updates-summary strong { overflow-wrap: anywhere; }
+
+
+.data-table .table-select-cell { text-align: center; }
+.table-selection-bar {
+  margin-bottom: 10px;
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  flex-wrap: wrap;
+}
