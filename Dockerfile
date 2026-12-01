@@ -44,7 +44,8 @@ LABEL org.opencontainers.image.title="Sweeparr" \
       org.opencontainers.image.created="${BUILD_DATE}" \
       org.opencontainers.image.licenses="MIT"
 
-RUN apk add --no-cache ca-certificates su-exec \
+RUN apk upgrade --no-cache \
+    && apk add --no-cache ca-certificates su-exec \
     && addgroup -S -g 1000 sweeparr \
     && adduser -S -u 1000 -G sweeparr sweeparr \
     && mkdir -p /state \
