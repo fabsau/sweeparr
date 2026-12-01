@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Home,
   Info,
+  CloudUpload,
   Layers,
   LogOut,
   Menu,
@@ -42,14 +43,16 @@ const AccountView = lazy(() => import("./views/AccountView").then((module) => ({
 const ApiDocsView = lazy(() => import("./views/ApiDocsView").then((module) => ({ default: module.ApiDocsView })));
 const OverviewView = lazy(() => import("./views/OverviewView").then((module) => ({ default: module.OverviewView })));
 const QueueView = lazy(() => import("./views/QueueView").then((module) => ({ default: module.QueueView })));
+const UploadsView = lazy(() => import("./views/UploadsView").then((module) => ({ default: module.UploadsView })));
 const SettingsView = lazy(() => import("./views/SettingsView").then((module) => ({ default: module.SettingsView })));
 
-type View = "overview" | "queue" | "settings" | "access" | "account" | "docs";
+type View = "overview" | "queue" | "uploads" | "settings" | "access" | "account" | "docs";
 export type ActivityTab = "queue" | "history" | "blocklist" | "logs";
 
 const VIEW_PATHS: Record<View, string> = {
   overview: "/overview",
   queue: "/activity/queue",
+  uploads: "/uploads",
   settings: "/settings",
   access: "/access",
   account: "/account",
@@ -59,7 +62,7 @@ const VIEW_PATHS: Record<View, string> = {
 function viewFromPathname(pathname: string): View {
   const seg = pathname.replace(/^\/+|\/+$/g, "").split("/")[0]?.toLowerCase() || "";
   if (seg === "activity") return "queue";
-  if (seg === "queue" || seg === "settings" || seg === "access" || seg === "account" || seg === "docs" || seg === "overview") {
+  if (seg === "queue" || seg === "uploads" || seg === "settings" || seg === "access" || seg === "account" || seg === "docs" || seg === "overview") {
     return seg;
   }
   return "overview";
@@ -77,6 +80,7 @@ function activityTabFromPathname(pathname: string): ActivityTab {
 const VIEW_TITLE_KEYS: Record<View, string> = {
   overview: "nav.overview",
   queue: "nav.queue",
+  uploads: "nav.uploads",
   settings: "nav.settings",
   access: "nav.access",
   account: "nav.account",
@@ -765,6 +769,16 @@ function AppInner() {
             {(!sidebarCollapsed || mobileMenuOpen) && <span>{t("nav.queue")}</span>}
           </a>
           <a
+            href={VIEW_PATHS.uploads}
+            className={`nav-item ${view === "uploads" ? "active" : ""}`}
+            aria-label={t("nav.uploads")}
+            aria-current={view === "uploads" ? "page" : undefined}
+            onClick={(e) => navigateTo("uploads", e)}
+          >
+            <CloudUpload size={17} strokeWidth={1.5} aria-hidden="true" />
+            {(!sidebarCollapsed || mobileMenuOpen) && <span>{t("nav.uploads")}</span>}
+          </a>
+          <a
             href={VIEW_PATHS.access}
             className={`nav-item ${view === "access" ? "active" : ""}`}
             aria-label={t("nav.access")}
@@ -850,7 +864,7 @@ function AppInner() {
           </header>
         )}
 
-        {serversLoaded && servers.length === 0 && (view === "overview" || view === "queue" || view === "settings") && (
+        {serversLoaded && servers.length === 0 && (view === "overview" || view === "queue" || view === "uploads" || view === "settings") && (
           <div className="card" role="status" style={{ padding: 20 }}>
             <h3 style={{ marginTop: 0 }}>{t("error.no_servers")}</h3>
           </div>
@@ -868,6 +882,7 @@ function AppInner() {
               onConfirmInterrupt={openConfirmInterrupt}
               onConfirmScanLib={openConfirmScanLib}
               onNavigateHistory={navigateToHistory}
+              onNavigateUploads={(e) => navigateTo("uploads", e)}
               onRefreshStatus={() => void refreshStatus()}
               toast={toast}
             />
@@ -890,6 +905,9 @@ function AppInner() {
               onConfirmSkip={openConfirmSkip}
               toast={toast}
             />
+          )}
+          {view === "uploads" && serverId && (
+            <UploadsView key={serverId} serverId={serverId} state={status?.uploads} version={status?.version} canScan={canScan} canManage={isAdmin} toast={toast} />
           )}
           {view === "settings" && status && (
             <SettingsView

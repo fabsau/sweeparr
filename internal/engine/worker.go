@@ -20,31 +20,38 @@ type ServerWorker struct {
 	rec     db.ServerRecord
 	adapter media.Adapter
 
-	mu               sync.RWMutex
-	cfg              config.ScannerConfig
-	daemonState      string
-	daemonDetail     string
-	connected        bool
-	serverName       string
-	serverVersion    string
-	lastErr          string
-	sessions         []media.SessionInfo
-	activities       []media.ActivityInfo
-	indexing         bool
-	indexDone        int
-	indexTotal       int
-	indexLib         string
-	version          int64
-	catalogVersion   int64
-	cachedCatalogVer int64
-	cachedAgg        db.Aggregates
-	cachedLibs       []db.LibrarySummary
-	cachedNextUp     *db.MediaItem
-	cachedPrioCount  int
-	refreshReq       bool
-	fullRefresh      bool
-	stepReq          bool
-	consecFailures   int
+	mu                 sync.RWMutex
+	cfg                config.ScannerConfig
+	daemonState        string
+	daemonDetail       string
+	connected          bool
+	serverName         string
+	serverVersion      string
+	lastErr            string
+	sessions           []media.SessionInfo
+	sessionsKnown      bool
+	uploadWake         chan struct{}
+	uploadActive       *activeUpload
+	uploadPaused       bool
+	uploadBackfill     bool
+	uploadDone         chan struct{}
+	limitsDone         chan struct{}
+	activities         []media.ActivityInfo
+	indexing           bool
+	indexDone          int
+	indexTotal         int
+	indexLib           string
+	version            int64
+	catalogVersion     int64
+	cachedCatalogVer   int64
+	cachedAgg          db.Aggregates
+	cachedLibs         []db.LibrarySummary
+	cachedNextUp       *db.MediaItem
+	cachedPrioCount    int
+	refreshReq         bool
+	fullRefresh        bool
+	stepReq            bool
+	consecFailures     int
 	currentItem        *db.MediaItem
 	currentStartedAt   int64
 	externalActiveItem *db.MediaItem
@@ -52,6 +59,7 @@ type ServerWorker struct {
 	abortReason        string
 	itemCancel         context.CancelFunc
 	configManaged      bool
+	demoMode           bool
 
 	wakeCh      chan struct{}
 	abortCh     chan struct{}
@@ -66,7 +74,7 @@ type ServerWorker struct {
 
 func newServerWorker(database *db.DB, rec db.ServerRecord, adapter media.Adapter, configManaged bool) *ServerWorker {
 	database.ResetStaleActiveItems(rec.ID)
-	return &ServerWorker{
+	worker := &ServerWorker{
 		db:               database,
 		rec:              rec,
 		adapter:          adapter,
@@ -83,6 +91,15 @@ func newServerWorker(database *db.DB, rec db.ServerRecord, adapter media.Adapter
 		arrTriggers:      map[string]*PendingArrTrigger{},
 		subscribers:      map[chan struct{}]struct{}{},
 	}
+	if worker.cfg.Uploads != nil && worker.cfg.Uploads.Enabled {
+		worker.uploadWake = make(chan struct{}, 1)
+		worker.uploadDone = make(chan struct{})
+		worker.uploadPaused = database.GetAppSetting(uploadPauseKey(rec.ID)) == "true"
+		if len(worker.cfg.Uploads.DownloadClients) != 0 {
+			worker.limitsDone = make(chan struct{})
+		}
+	}
+	return worker
 }
 
 func (w *ServerWorker) Start() {
@@ -96,6 +113,18 @@ func (w *ServerWorker) Start() {
 	go w.telemetryLoop()
 	go w.scanLoop()
 	go w.arrLoop()
+	if cfg := w.getCfgSnapshot().Uploads; w.uploadWake != nil {
+		go func() {
+			defer close(w.uploadDone)
+			w.uploadLoop(cfg)
+		}()
+		if w.limitsDone != nil {
+			go func() {
+				defer close(w.limitsDone)
+				w.reconcileDownloadLimits(cfg)
+			}()
+		}
+	}
 }
 
 func (w *ServerWorker) Stop() {
@@ -107,6 +136,19 @@ func (w *ServerWorker) Stop() {
 	w.started = false
 	close(w.stopCh)
 	w.mu.Unlock()
+	if w.uploadDone != nil {
+		timeout := time.NewTimer(10 * time.Second)
+		defer timeout.Stop()
+		for _, done := range []chan struct{}{w.uploadDone, w.limitsDone} {
+			if done != nil {
+				select {
+				case <-done:
+				case <-timeout.C:
+					return
+				}
+			}
+		}
+	}
 }
 
 func (w *ServerWorker) wake() {
@@ -196,7 +238,7 @@ func (w *ServerWorker) pollTelemetry() {
 		}
 		return
 	}
-	sess, _ := w.adapter.Sessions(ctx)
+	sess, sessionsErr := w.adapter.Sessions(ctx)
 	acts, _ := w.adapter.Activities(ctx)
 	w.mu.Lock()
 	firstConn := !w.connected
@@ -206,6 +248,7 @@ func (w *ServerWorker) pollTelemetry() {
 	w.serverVersion = id.Version
 	w.lastErr = ""
 	w.sessions = sess
+	w.sessionsKnown = sessionsErr == nil
 	w.activities = acts
 	hasCurrent := w.currentItem != nil
 	w.mu.Unlock()
@@ -424,6 +467,18 @@ func (w *ServerWorker) scanLoop() {
 }
 
 func (w *ServerWorker) processItem(item *db.MediaItem, cfg config.ScannerConfig) {
+	uploadJobs, lockedFiles, err := w.lockUploadsForAnalysis(item, cfg)
+	if err != nil {
+		_ = w.db.SetItemHoldUntil(w.rec.ID, item.Key, time.Now().Add(time.Minute).Unix())
+		w.db.AddEvent(w.rec.ID, "warning", "upload", "Waiting for an exclusive scan lock for "+item.Title)
+		return
+	}
+	if len(lockedFiles) != 0 {
+		defer w.NotifyUploads()
+	}
+	for _, file := range lockedFiles {
+		defer file.Close()
+	}
 	startedAt := time.Now()
 	itemCtx, itemCancel := context.WithTimeout(context.Background(), time.Duration(cfg.MaxItemScanMinutes)*time.Minute)
 	// Drain any stale abort signal before starting
@@ -472,7 +527,7 @@ func (w *ServerWorker) processItem(item *db.MediaItem, cfg config.ScannerConfig)
 
 	_ = w.db.ReserveParts(w.rec.ID, item.Parts, item.Bytes, cfg.DriveWindowHours)
 	trigList := triggersForItem(item, cfg)
-	_, err := w.adapter.TriggerAnalyze(itemCtx, item.RatingKey, trigList)
+	_, err = w.adapter.TriggerAnalyze(itemCtx, item.RatingKey, trigList)
 	if reason := w.consumeAbortReason(); reason != "" {
 		w.handleAbortedItem(item, reason)
 		return
@@ -498,7 +553,7 @@ func (w *ServerWorker) processItem(item *db.MediaItem, cfg config.ScannerConfig)
 	updated, err2 := w.adapter.InspectItem(ctx2, item.RatingKey, item.Library)
 	cancel2()
 	if err2 != nil || updated == nil {
-		if err2 == nil && updated == nil {
+		if err2 == nil && updated == nil && len(uploadJobs) == 0 {
 			w.db.AddEvent(w.rec.ID, "info", "scan", fmt.Sprintf("Analyzed %s (%s)", item.Title, item.Library))
 			_ = w.db.MarkItemResult(w.rec.ID, item.Key, "complete", item.Attempts+1, 0, "", []string{})
 			w.db.AddScanHistory(db.HistoryRow{
@@ -529,6 +584,7 @@ func (w *ServerWorker) processItem(item *db.MediaItem, cfg config.ScannerConfig)
 			Status: "complete", Detail: detail, AddedCaps: addedCaps, MissingCaps: []string{}, Bytes: item.Bytes, QueuedBy: qBy, QueuedReason: qReason,
 			DurationMs: time.Since(startedAt).Milliseconds(), FinishedAt: time.Now().Unix(),
 		})
+		w.uploadsAfterAnalysis(updated, cfg, uploadJobs, lockedFiles)
 		w.bumpVersion(true)
 		return
 	}

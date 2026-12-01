@@ -235,6 +235,9 @@ input:focus, select:focus { outline: none; border-color: var(--accent); }
   display: flex;
   flex-direction: column;
 }
+@media (max-width: 640px) {
+  .table-wrap-paged { min-height: 0; }
+}
 .table-wrap-filters { overflow-x: auto; }
 .tabular-nums { font-variant-numeric: tabular-nums; }
 .media-table {
@@ -563,3 +566,5 @@ input:focus, select:focus { outline: none; border-color: var(--accent); }
   background: var(--accent-soft);
   flex-wrap: wrap;
 }
+
+.upload-table .badge { white-space: normal; }

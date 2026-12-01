@@ -1,0 +1,482 @@
+package engine
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/fabsau/sweeparr/internal/config"
+	"github.com/fabsau/sweeparr/internal/db"
+	"github.com/fabsau/sweeparr/internal/upload"
+	"golang.org/x/sys/unix"
+)
+
+type activeUpload struct {
+	ID int64 `json:"id"`
+	upload.Progress
+}
+
+func (w *ServerWorker) UploadEnabled() bool {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return w.cfg.Uploads != nil && w.cfg.Uploads.Enabled
+}
+
+func (w *ServerWorker) UploadState() map[string]any {
+	w.mu.RLock()
+	enabled := w.cfg.Uploads != nil && w.cfg.Uploads.Enabled
+	paused := w.uploadPaused
+	active := w.uploadActive
+	backfill := w.uploadBackfill
+	w.mu.RUnlock()
+	result := map[string]any{"enabled": enabled, "demo": w.demoMode, "paused": paused, "backfill": backfill}
+	if enabled || w.demoMode {
+		result["summary"] = w.db.UploadSummary(w.rec.ID)
+		result["active"] = active
+	}
+	return result
+}
+
+func uploadPauseKey(serverID string) string { return "uploads_paused:" + serverID }
+
+func (w *ServerWorker) PauseUploads(paused bool) error {
+	w.mu.Lock()
+	value := "false"
+	if paused {
+		value = "true"
+	}
+	err := w.db.SetAppSetting(uploadPauseKey(w.rec.ID), value)
+	if err == nil {
+		w.uploadPaused = paused
+	}
+	w.mu.Unlock()
+	if err == nil {
+		w.NotifyUploads()
+		w.bumpVersion(false)
+	}
+	return err
+}
+
+func (w *ServerWorker) NotifyUploads() {
+	if w.uploadWake == nil {
+		return
+	}
+	select {
+	case w.uploadWake <- struct{}{}:
+	default:
+	}
+}
+
+func uploadMapping(cfg *config.UploadConfig, filename string) (*config.UploadMapping, string) {
+	if cfg == nil || !cfg.Enabled || !filepath.IsAbs(filename) || config.HasControlChars(filename) {
+		return nil, ""
+	}
+	if filename == cfg.StagingDir || strings.HasPrefix(filename, cfg.StagingDir+string(filepath.Separator)) {
+		return nil, ""
+	}
+	var selected *config.UploadMapping
+	var relative string
+	for i := range cfg.Mappings {
+		m := &cfg.Mappings[i]
+		r, err := filepath.Rel(m.Source, filename)
+		if err != nil || r == "." || !filepath.IsLocal(r) || (selected != nil && len(selected.Source) >= len(m.Source)) {
+			continue
+		}
+		selected, relative = m, filepath.ToSlash(r)
+	}
+	if selected == nil || strings.ContainsAny(relative, `:\`) {
+		return nil, ""
+	}
+	for _, pattern := range selected.Exclude {
+		matchesPath, _ := path.Match(pattern, relative)
+		matchesName, _ := path.Match(pattern, path.Base(relative))
+		if matchesPath || matchesName {
+			return nil, ""
+		}
+	}
+	return selected, relative
+}
+
+func lockUploadFile(source, relative string) (*os.File, os.FileInfo, error) {
+	root, err := os.OpenRoot(source)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer root.Close()
+	file, err := root.OpenFile(relative, os.O_RDONLY|unix.O_NONBLOCK|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	info, err := file.Stat()
+	if err == nil && (!info.Mode().IsRegular() || info.Size() == 0) {
+		err = errors.New("source must be a non-empty regular file")
+	}
+	if err == nil {
+		err = unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+	}
+	if err != nil {
+		file.Close()
+		return nil, nil, err
+	}
+	return file, info, nil
+}
+
+func uploadIdentity(info os.FileInfo) string {
+	stat := info.Sys().(*syscall.Stat_t)
+	return fmt.Sprintf("%d:%d:%d:%d", stat.Dev, stat.Ino, info.Size(), info.ModTime().UnixNano())
+}
+
+type arrFileLock struct {
+	local string
+	file  *os.File
+	info  os.FileInfo
+}
+
+func lockArrFiles(cfg config.ScannerConfig, files map[string]struct{}) (map[string]arrFileLock, bool) {
+	if cfg.Uploads == nil || !cfg.Uploads.Enabled || cfg.DryRun {
+		return nil, false
+	}
+	locked := map[string]arrFileLock{}
+	busy := false
+	for mediaPath := range files {
+		localPath := normalizeArrPath(mediaPath, cfg.PathMappings)
+		mapping, relative := uploadMapping(cfg.Uploads, localPath)
+		if mapping == nil {
+			continue
+		}
+		file, info, err := lockUploadFile(mapping.Source, relative)
+		if err == nil {
+			locked[mediaPath] = arrFileLock{local: localPath, file: file, info: info}
+		} else if errors.Is(err, unix.EWOULDBLOCK) {
+			busy = true
+		}
+	}
+	return locked, busy
+}
+
+func (w *ServerWorker) registerUploads(item db.MediaItem, locks map[string]arrFileLock, cfg *config.UploadConfig) (bool, int) {
+	matched, addedCount := false, 0
+	for _, part := range item.Parts {
+		locked, ok := locks[filepath.ToSlash(filepath.Clean(part))]
+		if !ok {
+			continue
+		}
+		matched = true
+		now, err := locked.file.Stat()
+		if err != nil || uploadIdentity(now) != uploadIdentity(locked.info) {
+			continue
+		}
+		status := "waiting_scan"
+		if item.Status == "complete" && len(item.Missing) == 0 {
+			status = "queued"
+		}
+		j := db.UploadJob{
+			ItemKey: item.Key, Title: item.Title, Library: item.Library, Status: status,
+			Path: locked.local, Identity: uploadIdentity(now), Bytes: now.Size(),
+			NextAt: now.ModTime().Add(time.Duration(cfg.MinAgeSeconds) * time.Second).Unix(),
+		}
+		added, err := w.db.AddUpload(w.rec.ID, j)
+		if err != nil {
+			w.db.AddEvent(w.rec.ID, "error", "upload", "Could not register upload for "+item.Title)
+		} else if added {
+			addedCount++
+			w.db.AddEvent(w.rec.ID, "info", "upload", "Registered upload for "+item.Title)
+		}
+	}
+	return matched, addedCount
+}
+
+func (w *ServerWorker) lockUploadsForAnalysis(item *db.MediaItem, cfg config.ScannerConfig) ([]db.UploadJob, []*os.File, error) {
+	if cfg.DryRun || cfg.Uploads == nil || !cfg.Uploads.Enabled {
+		return nil, nil, nil
+	}
+	jobs, err := w.db.UploadsForScan(w.rec.ID, item.Key)
+	if err != nil {
+		return nil, nil, err
+	}
+	locked := make([]*os.File, 0, len(jobs))
+	verified := make([]db.UploadJob, 0, len(jobs))
+	for _, j := range jobs {
+		mapping, relative := uploadMapping(cfg.Uploads, j.Path)
+		if mapping == nil {
+			_ = w.db.UpdateUpload(w.rec.ID, j.ID, "failed", "Source mapping changed", 0)
+			continue
+		}
+		file, info, err := lockUploadFile(mapping.Source, relative)
+		if errors.Is(err, os.ErrNotExist) {
+			_ = w.db.UpdateUpload(w.rec.ID, j.ID, "failed", "Imported file is no longer on the local mount", 0)
+			continue
+		}
+		if err != nil {
+			for _, f := range locked {
+				f.Close()
+			}
+			return nil, nil, err
+		}
+		if uploadIdentity(info) != j.Identity {
+			file.Close()
+			_ = w.db.UpdateUpload(w.rec.ID, j.ID, "failed", "Imported file changed before analysis", 0)
+			continue
+		}
+		verified = append(verified, j)
+		locked = append(locked, file)
+	}
+	return verified, locked, nil
+}
+
+func (w *ServerWorker) uploadsAfterAnalysis(item *db.MediaItem, cfg config.ScannerConfig, jobs []db.UploadJob, files []*os.File) {
+	parts := make(map[string]bool, len(item.Parts))
+	for _, part := range item.Parts {
+		parts[normalizeArrPath(part, cfg.PathMappings)] = true
+	}
+	for i, job := range jobs {
+		info, err := files[i].Stat()
+		if err == nil && parts[job.Path] && uploadIdentity(info) == job.Identity {
+			_ = w.db.SetUploadScanReady(w.rec.ID, job.ID)
+		} else {
+			_ = w.db.UpdateUpload(w.rec.ID, job.ID, "failed", "Scanned media no longer matches the imported file", 0)
+		}
+	}
+}
+
+func (w *ServerWorker) uploadLoop(cfg *config.UploadConfig) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		select {
+		case <-w.stopCh:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	_ = w.db.RecoverUploads(w.rec.ID)
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	accounts := make(map[string]time.Time)
+	for _, mapping := range cfg.Mappings {
+		for _, remote := range append(append([]string{}, mapping.Accounts...), mapping.Remote) {
+			until, _ := strconv.ParseInt(w.db.GetAppSetting(w.accountCooldownKey(remote)), 10, 64)
+			if until > time.Now().Unix() {
+				accounts[remote] = time.Unix(until, 0)
+			}
+		}
+	}
+	nextScheduleCheck := time.Time{}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		case <-w.uploadWake:
+		}
+		now := time.Now()
+		if len(cfg.Maintenance) > 0 && !now.Before(nextScheduleCheck) {
+			w.scheduleUploadMaintenance(cfg, now)
+			nextScheduleCheck = now.Add(time.Minute)
+		}
+
+		for ctx.Err() == nil {
+			w.mu.RLock()
+			paused := w.uploadPaused
+			w.mu.RUnlock()
+			outsideHours := cfg.Hours != nil && !inQuietHours(cfg.Hours.From, cfg.Hours.Until, time.Now().Hour())
+			if paused || outsideHours || w.getCfgSnapshot().DryRun {
+				break
+			}
+			j, err := w.db.AcquireUpload(w.rec.ID)
+			if err != nil {
+				if !errors.Is(err, sql.ErrNoRows) {
+					w.db.AddEvent(w.rec.ID, "error", "upload", "Could not read the upload queue")
+				}
+				break
+			}
+			w.runUpload(ctx, cfg, j, accounts)
+		}
+	}
+}
+
+func (w *ServerWorker) activeStreamLimits(cfg *config.UploadConfig) config.UploadRate {
+	w.mu.RLock()
+	count, known := len(w.sessions), w.connected && w.sessionsKnown
+	w.mu.RUnlock()
+	var rate config.UploadRate
+	for _, tier := range cfg.StreamLimits {
+		if known && count < tier.Streams {
+			break
+		}
+		rate = tier
+	}
+	return rate
+}
+
+type rateQuotaWait struct{ until time.Time }
+
+func (e rateQuotaWait) Error() string { return "rclone account quota exhausted; waiting for cooldown" }
+
+func (w *ServerWorker) accountCooldownKey(remote string) string {
+	return "upload_account:" + w.rec.ID + ":" + remote
+}
+
+func (w *ServerWorker) runUpload(ctx context.Context, cfg *config.UploadConfig, j db.UploadJob, accounts map[string]time.Time) {
+	w.bumpVersion(false)
+	var err error
+	if j.Kind == "upload" {
+		err = w.sendUpload(ctx, cfg, j, accounts)
+	} else {
+		err = w.performUploadMaintenance(ctx, cfg, j)
+	}
+	status, message, next := "uploaded", "", int64(0)
+	if err != nil {
+		status, message = "failed", err.Error()
+		var quota rateQuotaWait
+		if errors.As(err, &quota) {
+			status, next = "retry", quota.until.Unix()
+		} else if ctx.Err() != nil {
+			status, next = "retry", time.Now().Add(time.Minute).Unix()
+		} else if j.Attempts < cfg.MaxAttempts && !errors.Is(err, errSourceChanged) {
+			wait := time.Duration(1<<min(j.Attempts, 7)) * time.Minute
+			status, next = "retry", time.Now().Add(wait).Unix()
+		}
+		w.db.AddEvent(w.rec.ID, "warning", "upload", fmt.Sprintf("%s: %s (%s)", j.Title, message, status))
+	} else {
+		message := "Uploaded "
+		if j.Kind != "upload" {
+			message = "Completed maintenance job "
+		}
+		w.db.AddEvent(w.rec.ID, "info", "upload", message+j.Title)
+	}
+	_ = w.db.UpdateUpload(w.rec.ID, j.ID, status, message, next)
+	w.mu.Lock()
+	w.uploadActive = nil
+	w.mu.Unlock()
+	w.bumpVersion(false)
+}
+
+var errSourceChanged = errors.New("local file changed or is no longer on the configured mount")
+
+func (w *ServerWorker) sendUpload(ctx context.Context, cfg *config.UploadConfig, j db.UploadJob, accounts map[string]time.Time) error {
+	mapping, relative := uploadMapping(cfg, j.Path)
+	if mapping == nil {
+		return errSourceChanged
+	}
+	file, info, err := lockUploadFile(mapping.Source, relative)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return errSourceChanged
+		}
+		return errors.New("local file is locked or unavailable")
+	}
+	defer file.Close()
+	if uploadIdentity(info) != j.Identity {
+		return errSourceChanged
+	}
+	client, err := upload.NewClient(cfg)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(cfg.StagingDir, 0o700); err != nil {
+		return errors.New("private upload staging directory is unavailable")
+	}
+	stagingInfo, err := os.Lstat(cfg.StagingDir)
+	if err != nil || !stagingInfo.IsDir() || stagingInfo.Mode().Perm()&0o077 != 0 {
+		return errors.New("upload staging directory must be private")
+	}
+	group := fmt.Sprintf("sweeparr-%s-%d", w.rec.ID, j.ID)
+	staged := group + ".part"
+	stagePath := filepath.Join(cfg.StagingDir, staged)
+	fdPath := fmt.Sprintf("/proc/self/fd/%d", file.Fd())
+	if err := unix.Linkat(unix.AT_FDCWD, fdPath, unix.AT_FDCWD, stagePath, unix.AT_SYMLINK_FOLLOW); err != nil && !errors.Is(err, os.ErrExist) {
+		return errors.New("cannot stage source file: staging must share its filesystem")
+	}
+	if stagedInfo, err := os.Lstat(stagePath); err != nil || !os.SameFile(info, stagedInfo) {
+		return errors.New("staged file does not match the scan")
+	}
+	defer os.Remove(stagePath)
+	job, err := client.Running(ctx, group)
+	if err != nil {
+		return err
+	}
+	rate := w.activeStreamLimits(cfg).UploadKiBps
+	if len(cfg.StreamLimits) != 0 {
+		if err := client.Rate(ctx, rate); err != nil {
+			return err
+		}
+	}
+	remotes := append(append([]string{}, mapping.Accounts...), mapping.Remote)
+	var next time.Time
+	for _, remote := range remotes {
+		if job.ID == 0 {
+			if until := accounts[remote]; time.Now().Before(until) {
+				if next.IsZero() || until.Before(next) {
+					next = until
+				}
+				continue
+			}
+			job, err = client.Start(ctx, cfg.StagingDir, staged, remote, path.Join(mapping.Destination, relative), group)
+			if err != nil {
+				return err
+			}
+		}
+		status, err := w.waitUpload(ctx, client, cfg, job, group, j.ID, rate)
+		if err != nil {
+			return err
+		}
+		if status.Success {
+			final, err := file.Stat()
+			if err != nil || uploadIdentity(final) != j.Identity {
+				return errSourceChanged
+			}
+			if mapping.VerifiedRemoteMount != "" {
+				return removeVerifiedUpload(ctx, file, info, mapping, relative, cfg.StagingDir, group)
+			}
+			return nil
+		}
+		if !status.QuotaExceeded() {
+			return errors.New("rclone transfer failed; see the rclone service log")
+		}
+		until := time.Now().Add(24 * time.Hour)
+		accounts[remote] = until
+		_ = w.db.SetAppSetting(w.accountCooldownKey(remote), strconv.FormatInt(until.Unix(), 10))
+		if next.IsZero() || until.Before(next) {
+			next = until
+		}
+		job = upload.Job{}
+	}
+	return rateQuotaWait{until: next}
+}
+
+func (w *ServerWorker) waitUpload(ctx context.Context, client *upload.Client, cfg *config.UploadConfig, job upload.Job, group string, id, rate int64) (upload.JobStatus, error) {
+	ticker := time.NewTicker(3 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			stop, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			client.StopGroup(stop, group)
+			cancel()
+			return upload.JobStatus{}, ctx.Err()
+		case <-ticker.C:
+		}
+		status, err := client.Status(ctx, job)
+		if err != nil || status.Finished {
+			return status, err
+		}
+		if current := w.activeStreamLimits(cfg).UploadKiBps; current != rate && client.Rate(ctx, current) == nil {
+			rate = current
+		}
+		if p, err := client.Progress(ctx, group); err == nil {
+			w.mu.Lock()
+			w.uploadActive = &activeUpload{ID: id, Progress: p}
+			w.mu.Unlock()
+			w.bumpVersion(false)
+		}
+	}
+}

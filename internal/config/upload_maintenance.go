@@ -1,0 +1,97 @@
+package config
+
+import (
+	"fmt"
+	"path"
+	"path/filepath"
+	"strings"
+)
+
+type UploadMaintenance struct {
+	Name             string         `yaml:"name" json:"name"`
+	Kind             string         `yaml:"kind" json:"kind"`
+	Source           UploadRemote   `yaml:"source" json:"source"`
+	Targets          []UploadRemote `yaml:"targets" json:"targets"`
+	MarkerDir        string         `yaml:"marker_dir" json:"marker_dir"`
+	EveryMinutes     int            `yaml:"every_minutes" json:"every_minutes"`
+	MaxDeletes       int            `yaml:"max_deletes" json:"max_deletes"`
+	Mirror           bool           `yaml:"mirror" json:"mirror"`
+	DryRun           bool           `yaml:"dry_run" json:"dry_run"`
+	AllowTreeDeletes bool           `yaml:"allow_tree_deletes" json:"allow_tree_deletes"`
+}
+
+type UploadRemote struct {
+	Remote string `yaml:"remote" json:"remote"`
+	Prefix string `yaml:"prefix" json:"prefix"`
+}
+
+func (r UploadRemote) String() string { return r.Remote + ":" + r.Prefix }
+
+func (r *UploadRemote) validate() bool {
+	if !uploadRemoteName.MatchString(r.Remote) || !filepath.IsLocal(r.Prefix) || r.Prefix == "." ||
+		HasControlChars(r.Prefix) || strings.ContainsAny(r.Prefix, `:\`) {
+		return false
+	}
+	r.Prefix = path.Clean(r.Prefix)
+	return r.Prefix != "."
+}
+
+func (c *UploadConfig) validateMaintenance() error {
+	if c.Hours != nil && (c.Hours.From < 0 || c.Hours.From > 23 || c.Hours.Until < 0 || c.Hours.Until > 23 || c.Hours.From == c.Hours.Until) {
+		return fmt.Errorf("uploads.active_hours requires distinct hours from 0 to 23")
+	}
+	if len(c.Maintenance) > 16 {
+		return fmt.Errorf("uploads.maintenance supports up to 16 jobs")
+	}
+	names := map[string]bool{}
+	for i := range c.Maintenance {
+		job := &c.Maintenance[i]
+		if !uploadRemoteName.MatchString(job.Name) || names[job.Name] || job.EveryMinutes < 0 || job.EveryMinutes > 43200 ||
+			(job.EveryMinutes > 0 && job.EveryMinutes < 15) {
+			return fmt.Errorf("uploads.maintenance[%d]: invalid name or interval", i)
+		}
+		names[job.Name] = true
+		if len(job.Targets) < 1 || len(job.Targets) > 8 {
+			return fmt.Errorf("uploads.maintenance[%d]: define between 1 and 8 remote targets", i)
+		}
+		targets := map[string]bool{}
+		for j := range job.Targets {
+			target := &job.Targets[j]
+			if !target.validate() || targets[target.String()] {
+				return fmt.Errorf("uploads.maintenance[%d]: invalid or duplicate remote target", i)
+			}
+			targets[target.String()] = true
+		}
+		switch job.Kind {
+		case "replication":
+			if !job.Source.validate() || job.MarkerDir != "" || job.AllowTreeDeletes {
+				return fmt.Errorf("uploads.maintenance[%d]: replication requires a scoped source remote", i)
+			}
+			for _, target := range job.Targets {
+				if target.Remote == job.Source.Remote &&
+					(target.Prefix == job.Source.Prefix || strings.HasPrefix(job.Source.Prefix, target.Prefix+"/") || strings.HasPrefix(target.Prefix, job.Source.Prefix+"/")) {
+					return fmt.Errorf("uploads.maintenance[%d]: source and destination overlap", i)
+				}
+			}
+		case "whiteout":
+			dir, err := lockedUploadDirectory(job.MarkerDir)
+			if err != nil || job.Mirror {
+				return fmt.Errorf("uploads.maintenance[%d]: whiteout cleanup requires a marker directory", i)
+			}
+			job.MarkerDir = dir
+		default:
+			return fmt.Errorf("uploads.maintenance[%d]: unsupported maintenance kind", i)
+		}
+		if job.Mirror || job.Kind == "whiteout" {
+			if job.MaxDeletes < 1 || job.MaxDeletes > 1000 {
+				return fmt.Errorf("uploads.maintenance[%d]: destructive operations require a deletion limit between 1 and 1000", i)
+			}
+		}
+	}
+	return nil
+}
+
+type UploadHours struct {
+	From  int `yaml:"from_hour" json:"from_hour"`
+	Until int `yaml:"until_hour" json:"until_hour"`
+}

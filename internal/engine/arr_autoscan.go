@@ -366,6 +366,25 @@ func (w *ServerWorker) executeArrTrigger(tr *PendingArrTrigger) {
 	defer cancel()
 
 	cfg := w.getCfgSnapshot()
+	locked, busy := lockArrFiles(cfg, tr.files)
+	if len(locked) != 0 {
+		defer w.NotifyUploads()
+	}
+	for _, entry := range locked {
+		defer entry.file.Close()
+	}
+
+	if busy && time.Now().Unix()-tr.FirstSeenAt < int64(max(cfg.WebhookMaxWaitSeconds, 60)) {
+		w.arrMu.Lock()
+		if cur := w.arrTriggers[tr.ID]; cur == tr {
+			cur.State = "debouncing"
+			cur.FiresAt = time.Now().Add(5 * time.Second).Unix()
+		}
+		w.arrMu.Unlock()
+		w.bumpVersion(false)
+		return
+	}
+
 	fileWord := "files"
 	if tr.FileCount == 1 {
 		fileWord = "file"
@@ -374,12 +393,12 @@ func (w *ServerWorker) executeArrTrigger(tr *PendingArrTrigger) {
 	w.db.AddEventUser(w.rec.ID, "info", "webhook", tr.Actor, fmt.Sprintf("%s auto-scan: triggering targeted Plex refresh for %s (%s, %d %s)", tr.Source, tr.Library, tr.Dir, tr.FileCount, fileWord))
 	if err := w.adapter.RefreshSectionPath(ctx, tr.SectionKey, tr.Dir); err != nil {
 		w.db.AddEventUser(w.rec.ID, "error", "webhook", tr.Actor, fmt.Sprintf("%s auto-scan: Plex refresh failed for %s (%s): %v", tr.Source, tr.Library, tr.Dir, err))
-		w.removeArrTrigger(tr.ID)
+		w.removeArrTrigger(tr)
 		return
 	}
 
 	w.arrMu.Lock()
-	if cur, ok := w.arrTriggers[tr.ID]; ok {
+	if cur := w.arrTriggers[tr.ID]; cur == tr {
 		cur.State = "syncing"
 	}
 	w.arrMu.Unlock()
@@ -392,7 +411,7 @@ func (w *ServerWorker) executeArrTrigger(tr *PendingArrTrigger) {
 	}
 	select {
 	case <-w.stopCh:
-		w.removeArrTrigger(tr.ID)
+		w.removeArrTrigger(tr)
 		return
 	case <-time.After(pickupWait):
 	}
@@ -401,7 +420,7 @@ func (w *ServerWorker) executeArrTrigger(tr *PendingArrTrigger) {
 	sections, err := w.adapter.Sections(ctx)
 	if err != nil {
 		w.db.AddEventUser(w.rec.ID, "warning", "webhook", tr.Actor, fmt.Sprintf("%s auto-scan: failed to list libraries after refresh: %v", tr.Source, err))
-		w.removeArrTrigger(tr.ID)
+		w.removeArrTrigger(tr)
 		return
 	}
 
@@ -413,7 +432,7 @@ func (w *ServerWorker) executeArrTrigger(tr *PendingArrTrigger) {
 		}
 	}
 	if targetSec == nil {
-		w.removeArrTrigger(tr.ID)
+		w.removeArrTrigger(tr)
 		return
 	}
 
@@ -458,10 +477,11 @@ func (w *ServerWorker) executeArrTrigger(tr *PendingArrTrigger) {
 
 	keysToQueue := make([]string, 0)
 	for _, it := range syncedItems {
+		exactImport, _ := w.registerUploads(it, locked, cfg.Uploads)
 		if it.Status == "complete" || it.Skipped || len(it.Missing) == 0 {
 			continue
 		}
-		matched := it.AddedAt >= cutoffTs
+		matched := exactImport || it.AddedAt >= cutoffTs
 		if !matched {
 			hay := strings.ToLower(it.GrandparentTitle + " " + it.ParentTitle + " " + it.Title)
 			for _, tt := range tr.Titles {
@@ -490,14 +510,16 @@ func (w *ServerWorker) executeArrTrigger(tr *PendingArrTrigger) {
 	}
 
 	w.db.AddEventUser(w.rec.ID, "info", "webhook", tr.Actor, fmt.Sprintf("%s auto-scan complete: %s (%s) — queued %d item(s) for capability analysis", tr.Source, tr.Library, tr.Dir, queued))
-	w.removeArrTrigger(tr.ID)
+	w.removeArrTrigger(tr)
 	w.bumpVersion(true)
 	w.wake()
 }
 
-func (w *ServerWorker) removeArrTrigger(id string) {
+func (w *ServerWorker) removeArrTrigger(tr *PendingArrTrigger) {
 	w.arrMu.Lock()
-	delete(w.arrTriggers, id)
+	if w.arrTriggers[tr.ID] == tr {
+		delete(w.arrTriggers, tr.ID)
+	}
 	w.arrMu.Unlock()
 	w.bumpVersion(false)
 }

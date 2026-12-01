@@ -95,6 +95,7 @@ type YAMLQuietHours struct {
 }
 
 type YAMLScannerSection struct {
+	Uploads                  *UploadConfig  `yaml:"uploads"`
 	OrderStrategy            string         `yaml:"order_strategy"`
 	DriveBudgetGiB           *float64       `yaml:"drive_budget_gib"`
 	DriveWindowHours         *float64       `yaml:"drive_window_hours"`
@@ -157,6 +158,9 @@ func readSecretFileStrict(path, fieldName string) (string, error) {
 
 func applyScannerOverlay(base ScannerConfig, ov YAMLScannerSection) ScannerConfig {
 	c := base
+	if ov.Uploads != nil {
+		c.Uploads = ov.Uploads
+	}
 	if ov.OrderStrategy != "" {
 		c.OrderStrategy = ov.OrderStrategy
 	}
@@ -448,8 +452,12 @@ func ApplyYAMLConfig(env *EnvConfig, path string) error {
 		env.OIDCViewerGroups = SanitizeStringSlice(yf.Auth.OIDC.ViewerGroups, 64, 128)
 	}
 
+	if err := yf.Scanner.Uploads.Validate(); err != nil {
+		return err
+	}
 	globalScanner := applyScannerOverlay(DefaultScannerConfig(), yf.Scanner)
 	seenIDs := map[string]bool{}
+	transferEndpoints := map[string]string{}
 	specs := make([]ServerSpec, 0, len(yf.Servers))
 	for i, s := range yf.Servers {
 		id := strings.TrimSpace(s.ID)
@@ -504,7 +512,22 @@ func ApplyYAMLConfig(env *EnvConfig, path string) error {
 		if s.Enabled != nil {
 			enabled = *s.Enabled
 		}
+		if err := s.Scanner.Uploads.Validate(); err != nil {
+			return fmt.Errorf("server %s: %w", s.ID, err)
+		}
 		srvCfg := applyScannerOverlay(globalScanner, s.Scanner)
+		if uploadConfig := srvCfg.Uploads; enabled && uploadConfig != nil && uploadConfig.Enabled {
+			endpoints := []string{uploadConfig.RcloneURL}
+			for _, client := range uploadConfig.DownloadClients {
+				endpoints = append(endpoints, client.URL)
+			}
+			for _, endpoint := range endpoints {
+				if owner := transferEndpoints[endpoint]; owner != "" {
+					return fmt.Errorf("servers %q and %q cannot share an upload control endpoint", owner, id)
+				}
+				transferEndpoints[endpoint] = id
+			}
+		}
 		if len(s.EnabledLibraries) > 0 {
 			srvCfg.EnabledLibraries = s.EnabledLibraries
 		}

@@ -191,7 +191,31 @@ export interface ScannerConfig {
   paused_until: number;
 }
 
+export interface UploadJob {
+  id: number;
+  kind: string;
+  title: string;
+  path: string;
+  status: string;
+  bytes: number;
+  error?: string;
+  next_at?: number;
+  created_at: number;
+  finished_at?: number;
+  can_retry: boolean;
+}
+
+export interface UploadState {
+  enabled: boolean;
+  paused: boolean;
+  demo?: boolean;
+  backfill?: boolean;
+  summary?: { waiting: number; pending: number; active: number; failed: number; completed: number; pending_bytes: number };
+  active?: { id: number; bytes: number; speed: number; eta?: number };
+}
+
 export interface ServerStatus {
+  uploads?: UploadState;
   server: ServerSummary;
   version: number;
   catalog_version: number;

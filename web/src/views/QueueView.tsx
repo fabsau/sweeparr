@@ -701,7 +701,7 @@ export function QueueView({
     { id: "level", label: t("logs.col_level"), width: 110, mobile: true, sort: sortBy("level"),
       filter: filter(["info","warning","error","debug"].map((value) => ({ value, label: value.toUpperCase() })), logLevels, setLogLevels, setLogPage) },
     { id: "category", label: t("logs.col_category"), width: 120, tablet: true, sort: sortBy("category"),
-      filter: filter(["scan","sync","webhook","budget","control","config","auth"].map((value) => ({ value, label: t(`logs.cat.${value}`) })), logCategories, setLogCategories, setLogPage) },
+      filter: filter(["scan","sync","webhook","budget","control","config","auth","upload"].map((value) => ({ value, label: t(`logs.cat.${value}`) })), logCategories, setLogCategories, setLogPage) },
     { id: "actor", label: t("table.actor"), width: 115, sort: sortBy("actor"), textFilter: logText.filter("actor") },
     { id: "message", label: t("queue.col_info"), width: 340, mobile: true, sort: sortBy("message"), textFilter: logText.filter("message") },
   ]);
@@ -1071,6 +1071,7 @@ export function QueueView({
                   {t("explorer.reset_filters")}
                 </button>
               )}
+              <a className="btn btn-sm btn-ghost" href="/uploads?history=1">{t("upload.history_link")}</a>
               <a className="btn btn-sm btn-ghost" href={historyExportUrl("csv")} style={{ textDecoration: "none" }}>
                 <Download size={13} aria-hidden="true" />
                 <span>CSV</span>

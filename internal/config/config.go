@@ -394,6 +394,7 @@ type PathMapping struct {
 
 // ScannerConfig stores per-server continuous scanner settings.
 type ScannerConfig struct {
+	Uploads                    *UploadConfig       `json:"uploads,omitempty"`
 	EnabledLibraries           []string            `json:"enabled_libraries"`
 	LibraryPriority            []string            `json:"library_priority"`
 	LibraryTriggers            map[string][]string `json:"library_triggers"`

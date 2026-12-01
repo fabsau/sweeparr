@@ -175,6 +175,46 @@ func OpenAPISpec(baseURL string) map[string]any {
 			},
 		},
 	}
+	paths := spec["paths"].(map[string]any)
+	serverID := map[string]any{"name": "serverID", "in": "path", "required": true, "schema": map[string]any{"type": "string"}}
+	jobID := map[string]any{"name": "jobID", "in": "path", "required": true, "schema": map[string]any{"type": "integer"}}
+	paths["/api/servers/{serverID}/uploads"] = map[string]any{"get": map[string]any{
+		"summary":     "List upload jobs",
+		"description": "Returns the paginated upload queue and history. Supports page, page_size, status, column_title, column_path, sort and finished. Requires scope: read.",
+		"parameters":  []map[string]any{serverID},
+		"responses":   map[string]any{"200": map[string]any{"description": "Upload jobs and matching row count"}},
+	}}
+	paths["/api/servers/{serverID}/uploads/{jobID}/retry"] = map[string]any{"post": map[string]any{
+		"summary":     "Retry a verified upload",
+		"description": "Queues an unsuccessful upload if Plex has verified the source file. Requires scope: scan.",
+		"parameters":  []map[string]any{serverID, jobID},
+		"responses":   map[string]any{"200": map[string]any{"description": "Upload queued"}, "409": map[string]any{"description": "Upload is disabled or no longer retryable"}},
+	}}
+	paths["/api/servers/{serverID}/uploads/pause"] = map[string]any{"post": map[string]any{
+		"summary":     "Pause or resume the upload queue",
+		"description": "Accepts a JSON object with a paused boolean. Transfers in progress finish before pausing. Requires scope: scan and access to all libraries.",
+		"parameters":  []map[string]any{serverID},
+		"responses":   map[string]any{"200": map[string]any{"description": "Upload queue state"}},
+	}}
+	paths["/api/servers/{serverID}/uploads/backlog"] = map[string]any{"post": map[string]any{
+		"summary":     "Check the local catalog backlog",
+		"description": "Looks for exact media parts in configured local sources and queues eligible uploads or scans. Requires scope: admin.",
+		"parameters":  []map[string]any{serverID},
+		"responses":   map[string]any{"202": map[string]any{"description": "Backlog check started"}},
+	}}
+	paths["/api/servers/{serverID}/uploads/maintenance"] = map[string]any{"get": map[string]any{
+		"summary":     "List configured upload maintenance tasks",
+		"description": "Returns configured task names. Requires scope: admin.",
+		"parameters":  []map[string]any{serverID},
+		"responses":   map[string]any{"200": map[string]any{"description": "Task names"}},
+	}}
+	taskName := map[string]any{"name": "name", "in": "path", "required": true, "schema": map[string]any{"type": "string"}}
+	paths["/api/servers/{serverID}/uploads/maintenance/{name}"] = map[string]any{"post": map[string]any{
+		"summary":     "Queue a configured maintenance task",
+		"description": "Queues the named remote replication or whiteout cleanup task. Requires scope: admin.",
+		"parameters":  []map[string]any{serverID, taskName},
+		"responses":   map[string]any{"202": map[string]any{"description": "Maintenance task queued"}},
+	}}
 	if baseURL != "" {
 		spec["servers"] = []map[string]any{{"url": baseURL}}
 	}
