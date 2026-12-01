@@ -1,9 +1,10 @@
-import { useRef, useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowLeftRight, ClipboardCheck, FolderSearch, GripVertical, Wifi, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowLeftRight, ClipboardCheck, FolderSearch, GripVertical, Wifi, X } from "lucide-react";
 import { serverApi } from "../api";
 import { useLocaleFormat } from "../utils/format";
-import { Checkbox, InfoPopover, useClickOutside } from "./Controls";
+import { Checkbox, InfoPopover } from "./Controls";
+import { moveEntry, useMediaMatch } from "./DataTable";
 import { CAP_DEFS } from "./MediaExplorer";
 import type { LibrarySummary, ScannerConfig, ServerSummary } from "../types";
 
@@ -29,6 +30,7 @@ export function MediaServersCard({
   servers,
   canScan,
   iacLocked,
+  addButton,
   onSelectServer,
   onChangeCfg,
   onLibrariesDiscovered,
@@ -37,6 +39,7 @@ export function MediaServersCard({
   servers: ServerSummary[];
   canScan: boolean;
   iacLocked?: boolean;
+  addButton?: ReactNode;
   onSelectServer: (id: string) => void;
   onChangeCfg: (updater: (prev: ScannerConfig) => ScannerConfig) => void;
   onLibrariesDiscovered: (libs: LibrarySummary[]) => void;
@@ -44,8 +47,6 @@ export function MediaServersCard({
   const { t } = useTranslation();
   const { fmtNum } = useLocaleFormat();
   const [panel, setPanel] = useState<DiagnosticPanel | null>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
-  useClickOutside(panelRef, Boolean(panel), () => setPanel(null));
 
   return (
     <div className="card form-section">
@@ -235,7 +236,6 @@ export function MediaServersCard({
 
       {panel && (
         <div
-          ref={panelRef}
           className="engine-subbox"
           style={{ marginTop: 8, gap: 8, borderColor: "var(--border-strong)" }}
           role="region"
@@ -316,6 +316,7 @@ export function MediaServersCard({
             ))}
         </div>
       )}
+      {addButton && <div className="modal-actions">{addButton}</div>}
     </div>
   );
 }
@@ -333,6 +334,8 @@ export function LibrariesAndCapsCard({
 }) {
   const { t } = useTranslation();
   const { fmtNum } = useLocaleFormat();
+  const desktop = useMediaMatch("(min-width: 1051px) and (pointer: fine)");
+  const canDrag = canScan && desktop;
   const [dragLib, setDragLib] = useState<string | null>(null);
   const [dragOverLib, setDragOverLib] = useState<string | null>(null);
 
@@ -352,13 +355,9 @@ export function LibrariesAndCapsCard({
     });
   }
 
-  function reorderLib(targetTitle: string) {
-    if (!dragLib || dragLib === targetTitle) return;
-    const names = orderedLibs.map((l) => l.title);
-    const from = names.indexOf(dragLib);
-    const to = names.indexOf(targetTitle);
-    if (from < 0 || to < 0) return;
-    names.splice(to, 0, names.splice(from, 1)[0]);
+  function reorderLib(from: string, to: string) {
+    if (from === to) return;
+    const names = moveEntry(orderedLibs.map((lib) => lib.title), from, to);
     onChangeCfg((prev) => ({ ...prev, library_priority: names }));
     setDragLib(null);
   }
@@ -395,19 +394,22 @@ export function LibrariesAndCapsCard({
           const kind = lib.kind || "movie";
           const applicableCaps = sortedCapDefs.filter((c) => c.kinds.includes(kind));
           const activeCaps = getLibCaps(lib);
+          const origin = orderedLibs.findIndex((entry) => entry.title === dragLib);
+          const target = origin !== -1 && origin !== idx && dragOverLib === lib.title
+            ? origin < idx ? "drop-after" : "drop-before" : "";
           return (
             <div
               key={lib.title}
-              className={`priority-row ${dragLib === lib.title ? "dragging" : ""} ${dragOverLib === lib.title ? "drag-over" : ""}`}
-              style={{ flexDirection: "column", alignItems: "stretch", gap: 8, cursor: canScan ? "grab" : "default" }}
-              draggable={canScan}
+              className={`priority-row ${dragLib === lib.title ? "dragging" : ""} ${target}`}
+              style={{ flexDirection: "column", alignItems: "stretch", gap: 8, cursor: canDrag ? "grab" : "default" }}
+              draggable={canDrag}
               onDragStart={(e) => {
                 setDragLib(lib.title);
                 e.dataTransfer.effectAllowed = "move";
                 e.dataTransfer.setData("text/plain", lib.title);
               }}
               onDragOver={(e) => {
-                if (!canScan) return;
+                if (!canDrag || !dragLib) return;
                 e.preventDefault();
                 e.dataTransfer.dropEffect = "move";
                 if (dragOverLib !== lib.title) setDragOverLib(lib.title);
@@ -418,7 +420,7 @@ export function LibrariesAndCapsCard({
               onDrop={(e) => {
                 e.preventDefault();
                 setDragOverLib(null);
-                reorderLib(lib.title);
+                if (dragLib) reorderLib(dragLib, lib.title);
               }}
               onDragEnd={() => {
                 setDragLib(null);
@@ -427,7 +429,7 @@ export function LibrariesAndCapsCard({
             >
               <div className="section-head-row">
                 <div className="action-group" style={{ gap: 10 }}>
-                  {canScan && <GripVertical size={14} className="muted" aria-hidden="true" />}
+                  {canDrag && <GripVertical size={14} className="muted" aria-hidden="true" />}
                   <Checkbox
                     checked={enabled}
                     disabled={!canScan}
@@ -438,46 +440,55 @@ export function LibrariesAndCapsCard({
                 </div>
                 <div className="action-group">
                   <span className="badge st-paused">#{fmtNum(idx + 1)}</span>
+                  <button type="button" className="btn btn-ghost btn-xs"
+                    aria-label={t("table.column_up", { column: lib.title })} disabled={!canScan || idx === 0}
+                    onClick={() => reorderLib(lib.title, orderedLibs[idx - 1].title)}>
+                    <ArrowUp size={14} aria-hidden="true" />
+                  </button>
+                  <button type="button" className="btn btn-ghost btn-xs"
+                    aria-label={t("table.column_down", { column: lib.title })} disabled={!canScan || idx === orderedLibs.length - 1}
+                    onClick={() => reorderLib(lib.title, orderedLibs[idx + 1].title)}>
+                    <ArrowDown size={14} aria-hidden="true" />
+                  </button>
                 </div>
               </div>
-              {enabled && (
-                <div className="action-group" style={{ paddingLeft: 24, gap: 12, flexWrap: "wrap" }}>
-                  {applicableCaps.map((c) => {
-                    const mode = lib.cap_modes?.[c.id];
-                    const disabledOnServer = mode === "disabled" || (lib.disabled_caps || []).includes(c.id);
-                    const recordedOnly = mode === "recorded_only";
-                    return (
-                      <span key={c.id} className="field-label-row">
-                        <span style={disabledOnServer ? { opacity: 0.48 } : undefined}>
-                          <Checkbox
-                            checked={!disabledOnServer && activeCaps.includes(c.id)}
-                            disabled={!canScan || disabledOnServer}
-                            onChange={() => toggleLibCap(lib, c.id)}
-                            label={t(c.labelKey)}
-                          />
-                        </span>
-                        {disabledOnServer && (
-                          <InfoPopover
-                            title={t(c.labelKey)}
-                            text={t("settings.cap_disabled_server")}
-                          />
-                        )}
-                        {!disabledOnServer && recordedOnly && (
-                          <>
-                            <span className="badge st-paused" style={{ fontSize: 10 }}>
-                              {t("settings.cap_recorded_only")}
-                            </span>
-                            <InfoPopover
-                              title={t("settings.cap_recorded_only")}
-                              text={t("settings.cap_recorded_only.tip")}
-                            />
-                          </>
-                        )}
+              <div className="action-group" style={{ paddingLeft: 24, gap: 12, flexWrap: "wrap" }}>
+                {applicableCaps.map((c) => {
+                  const mode = lib.cap_modes?.[c.id];
+                  const disabledOnServer = mode === "disabled" || (lib.disabled_caps || []).includes(c.id);
+                  const recordedOnly = mode === "recorded_only";
+                  return (
+                    <span key={c.id} className="field-label-row">
+                      <span style={disabledOnServer ? { opacity: 0.48 } : undefined}>
+                        <Checkbox
+                          checked={!disabledOnServer && activeCaps.includes(c.id)}
+                          disabled={!canScan || !enabled || disabledOnServer}
+                          onChange={() => toggleLibCap(lib, c.id)}
+                          label={t(c.labelKey)}
+                        />
                       </span>
-                    );
-                  })}
-                </div>
-              )}
+                      {(disabledOnServer || !enabled) && (
+                        <InfoPopover
+                          title={t(c.labelKey)}
+                          text={t(disabledOnServer ? "settings.cap_disabled_server" : "settings.cap_disabled_library")}
+                        />
+                      )}
+                      {!disabledOnServer && recordedOnly && (
+                        <>
+                          <span className="badge st-paused" style={{ fontSize: 10 }}>
+                            {t("settings.cap_recorded_only")}
+                          </span>
+                          <InfoPopover
+                            title={t("settings.cap_recorded_only")}
+                            text={t("settings.cap_recorded_only.tip")}
+                          />
+                        </>
+                      )}
+                    </span>
+                  );
+                })}
+              </div>
+
             </div>
           );
         })}

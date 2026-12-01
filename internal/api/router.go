@@ -22,19 +22,14 @@ var (
 
 func NewRouter(database *db.DB, authSvc *auth.Service, mgr *engine.Manager, webFS fs.FS) http.Handler {
 	r := chi.NewRouter()
-	if authSvc.Env().DirectHTTP {
-		r.Use(func(next http.Handler) http.Handler {
-			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				for _, header := range []string{"Forwarded", "X-Forwarded-Proto", "X-Forwarded-For", "X-Real-IP"} {
-					r.Header.Del(header)
-				}
-				next.ServeHTTP(w, r)
-			})
-		})
+	env := authSvc.Env()
+	if env.DirectHTTP {
+		env.TrustedProxies = nil
 	}
+	r.Use(auth.TrustedProxyMiddleware(env.TrustedProxies))
+	r.Use(bodyLimitMiddleware(1<<20, 15*time.Second))
 	r.Use(middleware.Recoverer)
 	r.Use(middleware.Compress(5))
-	r.Use(bodyLimitMiddleware(1 << 20)) // 1 MiB max request body
 	r.Use(requestLoggerMiddleware)
 	r.Use(securityHeadersMiddleware)
 	if authSvc.Env().DemoMode {
@@ -91,6 +86,12 @@ func registerSPAHandler(r chi.Router, webFS fs.FS) {
 					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 				} else {
 					w.Header().Set("Cache-Control", "public, max-age=3600")
+				}
+				switch clean {
+				case "manifest.webmanifest":
+					w.Header().Set("Content-Type", "application/manifest+json")
+				case "sw.js":
+					w.Header().Set("Cache-Control", "no-cache")
 				}
 				fileServer.ServeHTTP(w, r)
 				return

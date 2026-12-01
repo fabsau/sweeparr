@@ -636,6 +636,7 @@ type HistoryRow struct {
 	QueuedReason string   `json:"queued_reason"`
 	DurationMs   int64    `json:"duration_ms"`
 	FinishedAt   int64    `json:"finished_at"`
+	Blocklisted  bool     `json:"blocklisted"`
 }
 
 func (d *DB) AddScanHistory(h HistoryRow) {
@@ -656,7 +657,7 @@ func (d *DB) AddScanHistory(h HistoryRow) {
 func scanHistoryRow(rows *sql.Rows) (HistoryRow, error) {
 	var h HistoryRow
 	var addRaw, missRaw string
-	if err := rows.Scan(&h.ID, &h.ServerID, &h.ItemKey, &h.Title, &h.Library, &h.Kind, &h.Status, &h.Detail, &addRaw, &missRaw, &h.Bytes, &h.QueuedBy, &h.QueuedReason, &h.DurationMs, &h.FinishedAt); err != nil {
+	if err := rows.Scan(&h.ID, &h.ServerID, &h.ItemKey, &h.Title, &h.Library, &h.Kind, &h.Status, &h.Detail, &addRaw, &missRaw, &h.Bytes, &h.QueuedBy, &h.QueuedReason, &h.DurationMs, &h.FinishedAt, &h.Blocklisted); err != nil {
 		return h, err
 	}
 	_ = json.Unmarshal([]byte(addRaw), &h.AddedCaps)
@@ -750,17 +751,42 @@ func historyFilters(serverID, search, library, status, infoFilter string, since 
 	return strings.Join(clauses, " AND "), args
 }
 
+type ScanFailure struct {
+	Detail     string `json:"detail"`
+	FinishedAt int64  `json:"finished_at"`
+}
+
+func (d *DB) RecentScanFailures(serverID, itemKey string) ([]ScanFailure, error) {
+	rows, err := d.sql.Query(`SELECT detail, finished_at FROM scan_history
+  WHERE server_id=? AND item_key=? AND status IN ('retry','exhausted') AND detail<>''
+  ORDER BY id DESC LIMIT 20`, serverID, itemKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	failures := []ScanFailure{}
+	for rows.Next() {
+		var failure ScanFailure
+		if err := rows.Scan(&failure.Detail, &failure.FinishedAt); err != nil {
+			return nil, err
+		}
+		failures = append(failures, failure)
+	}
+	return failures, rows.Err()
+}
+
 type HistorySelectionRow struct {
-	ID      int64  `json:"id"`
-	ItemKey string `json:"item_key"`
-	Status  string `json:"status"`
+	ID          int64  `json:"id"`
+	ItemKey     string `json:"item_key"`
+	Status      string `json:"status"`
+	Blocklisted bool   `json:"blocklisted"`
 }
 
 const activitySelectionLimit = 25000
 
 func (d *DB) QueryHistorySelection(serverID, search, library, status, infoFilter string, since int64, columns HistoryColumnFilters) ([]HistorySelectionRow, error) {
 	where, args := historyFilters(serverID, search, library, status, infoFilter, since, []HistoryColumnFilters{columns})
-	rows, err := d.sql.Query(`SELECT id, item_key, status FROM scan_history WHERE `+where+` ORDER BY id DESC LIMIT ?`, append(args, activitySelectionLimit)...)
+	rows, err := d.sql.Query(`SELECT id, item_key, status, EXISTS (SELECT 1 FROM items WHERE items.server_id=scan_history.server_id AND items.item_key=scan_history.item_key AND items.skipped=1) FROM scan_history WHERE `+where+` ORDER BY id DESC LIMIT ?`, append(args, activitySelectionLimit)...)
 	if err != nil {
 		return nil, err
 	}
@@ -768,7 +794,7 @@ func (d *DB) QueryHistorySelection(serverID, search, library, status, infoFilter
 	result := []HistorySelectionRow{}
 	for rows.Next() {
 		var row HistorySelectionRow
-		if err := rows.Scan(&row.ID, &row.ItemKey, &row.Status); err != nil {
+		if err := rows.Scan(&row.ID, &row.ItemKey, &row.Status, &row.Blocklisted); err != nil {
 			return nil, err
 		}
 		result = append(result, row)
@@ -823,7 +849,9 @@ func (d *DB) QueryScanHistoryPage(serverID, search, library, status, infoFilter 
 		order = "finished_at DESC, id DESC"
 	}
 	offset := (page - 1) * pageSize
-	rows, err := d.sql.Query(`SELECT id, server_id, item_key, title, library, kind, status, detail, added_caps_json, missing_caps_json, bytes, queued_by, queued_reason, duration_ms, finished_at FROM scan_history WHERE `+where+` ORDER BY `+order+` LIMIT ? OFFSET ?`, append(args, pageSize, offset)...)
+	rows, err := d.sql.Query(`SELECT id, server_id, item_key, title, library, kind, status, detail, added_caps_json, missing_caps_json, bytes, queued_by, queued_reason, duration_ms, finished_at,
+		EXISTS (SELECT 1 FROM items WHERE items.server_id=scan_history.server_id AND items.item_key=scan_history.item_key AND items.skipped=1)
+		FROM scan_history WHERE `+where+` ORDER BY `+order+` LIMIT ? OFFSET ?`, append(args, pageSize, offset)...)
 	if err != nil {
 		return HistoryPage{}, err
 	}
@@ -852,7 +880,9 @@ func (d *DB) QueryScanHistory(serverID string, limit int) ([]HistoryRow, error) 
 	if limit < 1 || limit > 200 {
 		limit = 50
 	}
-	rows, err := d.sql.Query(`SELECT id, server_id, item_key, title, library, kind, status, detail, added_caps_json, missing_caps_json, bytes, queued_by, queued_reason, duration_ms, finished_at FROM scan_history WHERE server_id=? ORDER BY id DESC LIMIT ?`, serverID, limit)
+	rows, err := d.sql.Query(`SELECT id, server_id, item_key, title, library, kind, status, detail, added_caps_json, missing_caps_json, bytes, queued_by, queued_reason, duration_ms, finished_at,
+		EXISTS (SELECT 1 FROM items WHERE items.server_id=scan_history.server_id AND items.item_key=scan_history.item_key AND items.skipped=1)
+		FROM scan_history WHERE server_id=? ORDER BY id DESC LIMIT ?`, serverID, limit)
 	if err != nil {
 		return nil, err
 	}

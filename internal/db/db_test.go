@@ -1,6 +1,7 @@
 package db
 
 import (
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -173,5 +174,54 @@ func TestBlocklistAttributionAndRetention(t *testing.T) {
 	evDel, _ := d.PruneRetention("srv1", 14, 30, 5)
 	if evDel != 5 {
 		t.Fatalf("expected 5 excess events pruned by max_log_rows=5, got %d", evDel)
+	}
+}
+
+func TestPasswordlessAccountKeepsLastPasskey(t *testing.T) {
+	d := openTestDB(t)
+	user := User{ID: "passwordless", Username: "passwordless", Role: "viewer", PasswordHash: "old"}
+	if err := d.CreateUser(user); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.SetPasswordLoginDisabled(user.ID, true); !errors.Is(err, ErrLastSignInMethod) {
+		t.Fatalf("disabling only password returned %v", err)
+	}
+	key := StoredPasskey{ID: "key", UserID: user.ID, CredentialJSON: "{}"}
+	if err := d.AddPasskey(key); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.SetPasswordLoginDisabled(user.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := d.GetUserByID(user.ID)
+	if err != nil || updated == nil || updated.HasPassword || updated.PasswordHash != "" {
+		t.Fatalf("old password must be removed: user=%+v err=%v", updated, err)
+	}
+	if err := d.DeletePasskey(user.ID, key.ID); !errors.Is(err, ErrLastSignInMethod) {
+		t.Fatalf("removing the only passkey returned %v", err)
+	}
+	if err := d.UpdateUserPassword(user.ID, "", "new", &PasskeyPolicy{AllowDirect: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.DeletePasskey(user.ID, key.ID); err != nil {
+		t.Fatal(err)
+	}
+	updated, err = d.GetUserByID(user.ID)
+	if err != nil || updated == nil || !updated.HasPassword || updated.AllowDirectPasskey {
+		t.Fatalf("restored password and cleared passkey settings: user=%+v err=%v", updated, err)
+	}
+}
+
+func TestClearEventsPreservesOtherServersAndAppEvents(t *testing.T) {
+	d := openTestDB(t)
+	d.AddEventUser("srv1", "info", "config", "alex", "first")
+	d.AddEventUser("srv2", "info", "config", "carol", "second")
+	d.AddEventUser("", "info", "config", "robin", "app-wide")
+	if err := d.ClearEvents("srv1"); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := d.ListEvents("", "", "", "", 10)
+	if err != nil || len(entries) != 2 || entries[0].Username != "robin" || entries[1].Username != "carol" {
+		t.Fatalf("other events must survive: %+v, %v", entries, err)
 	}
 }

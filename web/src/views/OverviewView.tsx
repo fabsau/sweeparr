@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, CheckCircle2, ChevronDown, Clock, Pause, Play, RefreshCw, RotateCcw, ShieldBan, SkipForward, SlidersHorizontal, Square } from "lucide-react";
+import { Clock, Pause, Play, RefreshCw, RotateCcw, ShieldBan, SkipForward, Square } from "lucide-react";
 import { formatItemTitle, serverApi } from "../api";
-import { InfoPopover, useClickOutside } from "../components/Controls";
+import { InfoPopover } from "../components/Controls";
+import { ActionMenu } from "../components/ActionMenu";
+import { ScanStats } from "../components/ScanStats";
 import { CAP_DEFS, MediaExplorer } from "../components/MediaExplorer";
 import { useLocaleFormat } from "../utils/format";
 import type { CapStat, ServerStatus } from "../types";
@@ -86,9 +88,7 @@ export function OverviewView({
   toast: (msg: string) => void;
 }) {
   const { t } = useTranslation();
-  const [actionsMenu, setActionsMenu] = useState(false);
-  const actionsWrapRef = useRef<HTMLDivElement>(null);
-  useClickOutside(actionsWrapRef, actionsMenu, () => setActionsMenu(false));
+
 
   const [viewMode, setViewMode] = useState<"flat" | "grouped">("flat");
   const [statusFilters, setStatusFilters] = useState<string[]>([]);
@@ -135,14 +135,12 @@ export function OverviewView({
   })();
 
   async function pauseFor(mins: number) {
-    setActionsMenu(false);
     await serverApi(serverId, "/control/pause", "POST", { duration_minutes: mins });
     toast(mins > 0 ? `Paused for ${mins} min` : "Paused indefinitely");
     onRefreshStatus();
   }
 
   async function resume() {
-    setActionsMenu(false);
     await serverApi(serverId, "/control/resume", "POST");
     toast("Scanner resumed");
     onRefreshStatus();
@@ -156,28 +154,15 @@ export function OverviewView({
           <div className="card-head">
             <div className="engine-head-left">
               <span className="card-label">{t("overview.scanner_engine")}</span>
-              <span className={`status-pill st-${daemon.state}`}>{daemon.state.toUpperCase()}</span>
-              {pauseCountdown && (
+              <span className={`status-pill st-${daemon.state}`}>{daemon.state === "disconnected" ? t("status.disconnected") : daemon.state.toUpperCase()}</span>
+              {pauseCountdown && status.plex.connected && (
                 <span className="badge st-paused mono" title={t("overview.pause_duration")}>
                   {pauseCountdown}
                 </span>
               )}
             </div>
             {canScan && (
-              <div className="pause-menu-wrap" ref={actionsWrapRef}>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-primary"
-                  aria-expanded={actionsMenu}
-                  aria-haspopup="menu"
-                  onClick={() => setActionsMenu((v) => !v)}
-                >
-                  <SlidersHorizontal size={13} aria-hidden="true" />
-                  <span>{t("overview.actions_btn")}</span>
-                  <ChevronDown size={13} aria-hidden="true" />
-                </button>
-                {actionsMenu && (
-                  <div className="dropdown-menu scanner-actions-menu" role="menu" aria-label={t("overview.actions_btn")}>
+              <ActionMenu>{(close) => <>
                     {plex.activities > 0 && (
                       <>
                         <button
@@ -185,7 +170,7 @@ export function OverviewView({
                           role="menuitem"
                           className="dropdown-item menu-icon-item"
                           onClick={() => {
-                            setActionsMenu(false);
+                            close();
                             onConfirmInterrupt();
                           }}
                         >
@@ -196,18 +181,13 @@ export function OverviewView({
                       </>
                     )}
                     {daemon.paused ? (
-                      <button type="button" role="menuitem" className="dropdown-item menu-icon-item" onClick={() => void resume()}>
+                      <button type="button" role="menuitem" className="dropdown-item menu-icon-item" onClick={() => { close(); void resume(); }}>
                         <Play size={13} aria-hidden="true" />
                         <span>{t("overview.resume")}</span>
                       </button>
                     ) : (
                       <>
-                        <button type="button" role="menuitem" className="dropdown-item menu-icon-item" onClick={() => void pauseFor(0)}>
-                          <Pause size={13} aria-hidden="true" />
-                          <span>{t("overview.pause")}</span>
-                          <span className="badge st-paused" style={{ marginLeft: "auto", padding: "0 6px" }}>∞</span>
-                        </button>
-                        <div className="dropdown-title">{t("overview.pause_duration")}</div>
+                        <div className="dropdown-title field-label-row"><Pause size={13} aria-hidden="true" />{t("overview.pause_duration")}</div>
                         <div className="pause-quick-row">
                           {[15, 60, 240, 1440].map((m) => (
                             <button
@@ -215,47 +195,38 @@ export function OverviewView({
                               type="button"
                               role="menuitem"
                               className="btn btn-xs btn-ghost"
-                              onClick={() => void pauseFor(m)}
+                              onClick={() => { close(); void pauseFor(m); }}
                             >
                               {m >= 60 ? `${fmtNum(m / 60)}h` : `${fmtNum(m)}m`}
                             </button>
                           ))}
+                          <button type="button" role="menuitem" className="btn btn-xs btn-ghost pause-until-resume"
+                            aria-label={t("overview.pause")} onClick={() => { close(); void pauseFor(0); }}>
+                            ∞
+                          </button>
                         </div>
                       </>
                     )}
                     <div className="menu-divider" />
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="dropdown-item menu-icon-item"
-                      onClick={() => {
-                        setActionsMenu(false);
-                        onConfirmSkip();
-                      }}
-                    >
-                      <SkipForward size={13} aria-hidden="true" />
-                      <span>{t("overview.skip_current")}</span>
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="dropdown-item menu-icon-item"
-                      disabled={!daemon.current_item}
-                      onClick={() => {
-                        setActionsMenu(false);
-                        onConfirmIgnoreCurrent();
-                      }}
-                    >
-                      <ShieldBan size={13} aria-hidden="true" />
-                      <span>{t("overview.ignore_current")}</span>
-                    </button>
+                    {daemon.current_item && <div className="action-menu-context">
+                      <div className="small muted">{t("queue.active_heading")}</div>
+                      <strong className="cell-ellipsis" title={formatItemTitle(daemon.current_item)}>{formatItemTitle(daemon.current_item)}</strong>
+                      <div className="action-group">
+                        <button type="button" role="menuitem" className="btn btn-xs" onClick={() => { close(); onConfirmSkip(); }}>
+                          <SkipForward size={13} aria-hidden="true" />{t("overview.skip_current")}
+                        </button>
+                        <button type="button" role="menuitem" className="btn btn-xs" onClick={() => { close(); onConfirmIgnoreCurrent(); }}>
+                          <ShieldBan size={13} aria-hidden="true" />{t("overview.ignore_current")}
+                        </button>
+                      </div>
+                    </div>}
                     {parked > 0 && (
                       <button
                         type="button"
                         role="menuitem"
                         className="dropdown-item menu-icon-item"
                         onClick={async () => {
-                          setActionsMenu(false);
+                          close();
                           await serverApi(serverId, "/control/reset-retries", "POST", {});
                           toast("Reset failed/retry items");
                           onRefreshStatus();
@@ -271,52 +242,25 @@ export function OverviewView({
                       role="menuitem"
                       className="dropdown-item menu-icon-item"
                       onClick={() => {
-                        setActionsMenu(false);
+                        close();
                         onOpenSync();
                       }}
                     >
                       <RefreshCw size={13} aria-hidden="true" />
                       <span>{t("overview.refresh_libs")}</span>
                     </button>
-                  </div>
-                )}
-              </div>
+              </>}</ActionMenu>
             )}
           </div>
 
           {status.uploads?.summary && <div className="priority-row table-selection-bar">
-            <a href="/uploads" onClick={onNavigateUploads} className="btn btn-xs">{t("nav.uploads")}</a>
+            <a href="/activity/uploads" onClick={onNavigateUploads} className="btn btn-xs">{t("nav.uploads")}</a>
             <span className="badge st-pending">{t("upload.status.waiting_scan")} · {fmtNum(status.uploads.summary.waiting)}</span>
             <span className="badge st-queued">{t("upload.status.queued")} · {fmtNum(status.uploads.summary.pending)}</span>
             <span className="badge st-active">{t("upload.status.uploading")} · {fmtNum(status.uploads.summary.active)}</span>
           </div>}
 
-          <div className="engine-stat-pills" aria-label={t("overview.scan_stats")}>
-            <button
-              type="button"
-              className={`engine-stat-pill ${scanSummary.completed > 0 ? "stat-ok" : ""}`}
-              onClick={() => onNavigateHistory("complete")}
-            >
-              <CheckCircle2 size={12} aria-hidden="true" />
-              <span>{fmtNum(scanSummary.completed)} {t("overview.stat_completed")}</span>
-            </button>
-            <button
-              type="button"
-              className={`engine-stat-pill ${scanSummary.retries > 0 ? "stat-warn" : ""}`}
-              onClick={() => onNavigateHistory("retry")}
-            >
-              <RotateCcw size={12} aria-hidden="true" />
-              <span>{fmtNum(scanSummary.retries)} {t("overview.stat_retries")}</span>
-            </button>
-            <button
-              type="button"
-              className={`engine-stat-pill ${scanSummary.failed > 0 ? "stat-fail" : ""}`}
-              onClick={() => onNavigateHistory("failed")}
-            >
-              <AlertTriangle size={12} aria-hidden="true" />
-              <span>{fmtNum(scanSummary.failed)} {t("overview.stat_failed")}</span>
-            </button>
-          </div>
+          <ScanStats summary={scanSummary} onSelect={(state) => onNavigateHistory(state === "exhausted" ? "failed" : state)} />
 
           {pendingTriggers.length > 0 && (
             <div className="engine-subbox">

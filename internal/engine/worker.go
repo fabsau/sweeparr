@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"math"
@@ -34,8 +35,6 @@ type ServerWorker struct {
 	uploadActive       *activeUpload
 	uploadPaused       bool
 	uploadBackfill     bool
-	uploadDone         chan struct{}
-	limitsDone         chan struct{}
 	activities         []media.ActivityInfo
 	indexing           bool
 	indexDone          int
@@ -64,7 +63,10 @@ type ServerWorker struct {
 	wakeCh      chan struct{}
 	abortCh     chan struct{}
 	arrWakeCh   chan struct{}
-	stopCh      chan struct{}
+	stopCh      <-chan struct{}
+	ctx         context.Context
+	cancel      context.CancelFunc
+	work        sync.WaitGroup
 	started     bool
 	arrMu       sync.Mutex
 	arrTriggers map[string]*PendingArrTrigger
@@ -74,6 +76,7 @@ type ServerWorker struct {
 
 func newServerWorker(database *db.DB, rec db.ServerRecord, adapter media.Adapter, configManaged bool) *ServerWorker {
 	database.ResetStaleActiveItems(rec.ID)
+	ctx, cancel := context.WithCancel(context.Background())
 	worker := &ServerWorker{
 		db:               database,
 		rec:              rec,
@@ -87,68 +90,52 @@ func newServerWorker(database *db.DB, rec db.ServerRecord, adapter media.Adapter
 		wakeCh:           make(chan struct{}, 1),
 		abortCh:          make(chan struct{}, 1),
 		arrWakeCh:        make(chan struct{}, 1),
-		stopCh:           make(chan struct{}),
+		stopCh:           ctx.Done(),
+		ctx:              ctx,
+		cancel:           cancel,
 		arrTriggers:      map[string]*PendingArrTrigger{},
 		subscribers:      map[chan struct{}]struct{}{},
 	}
 	if worker.cfg.Uploads != nil && worker.cfg.Uploads.Enabled {
-		worker.uploadWake = make(chan struct{}, 1)
-		worker.uploadDone = make(chan struct{})
-		worker.uploadPaused = database.GetAppSetting(uploadPauseKey(rec.ID)) == "true"
-		if len(worker.cfg.Uploads.DownloadClients) != 0 {
-			worker.limitsDone = make(chan struct{})
+		var tuning TransferTuning
+		if raw := database.GetAppSetting(worker.transferTuningKey()); raw != "" && json.Unmarshal([]byte(raw), &tuning) == nil {
+			if next, err := tuning.apply(worker.cfg.Uploads); err == nil {
+				worker.cfg.Uploads = next
+			}
 		}
+		worker.uploadWake = make(chan struct{}, 1)
+		worker.uploadPaused = database.GetAppSetting(uploadPauseKey(rec.ID)) == "true"
 	}
 	return worker
 }
 
 func (w *ServerWorker) Start() {
 	w.mu.Lock()
-	if w.started {
-		w.mu.Unlock()
+	defer w.mu.Unlock()
+	if w.started || w.ctx.Err() != nil {
 		return
 	}
 	w.started = true
-	w.mu.Unlock()
-	go w.telemetryLoop()
-	go w.scanLoop()
-	go w.arrLoop()
-	if cfg := w.getCfgSnapshot().Uploads; w.uploadWake != nil {
-		go func() {
-			defer close(w.uploadDone)
-			w.uploadLoop(cfg)
-		}()
-		if w.limitsDone != nil {
-			go func() {
-				defer close(w.limitsDone)
-				w.reconcileDownloadLimits(cfg)
-			}()
+	w.work.Go(w.telemetryLoop)
+	w.work.Go(w.scanLoop)
+	w.work.Go(w.arrLoop)
+	if cfg := w.cfg.Uploads; w.uploadWake != nil {
+		w.work.Go(w.uploadLoop)
+		if len(cfg.DownloadClients) != 0 {
+			w.work.Go(w.reconcileDownloadLimits)
 		}
 	}
 }
 
-func (w *ServerWorker) Stop() {
+func (w *ServerWorker) stop() {
 	w.mu.Lock()
-	if !w.started {
-		w.mu.Unlock()
-		return
-	}
-	w.started = false
-	close(w.stopCh)
+	w.cancel()
 	w.mu.Unlock()
-	if w.uploadDone != nil {
-		timeout := time.NewTimer(10 * time.Second)
-		defer timeout.Stop()
-		for _, done := range []chan struct{}{w.uploadDone, w.limitsDone} {
-			if done != nil {
-				select {
-				case <-done:
-				case <-timeout.C:
-					return
-				}
-			}
-		}
-	}
+}
+
+func (w *ServerWorker) Stop() {
+	w.stop()
+	w.work.Wait()
 }
 
 func (w *ServerWorker) wake() {
@@ -223,17 +210,23 @@ func (w *ServerWorker) telemetryLoop() {
 }
 
 func (w *ServerWorker) pollTelemetry() {
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(w.ctx, 8*time.Second)
 	defer cancel()
 	id, err := w.adapter.Identity(ctx)
 	if err != nil {
 		w.mu.Lock()
 		wasConn := w.connected
+		firstFailure := w.lastErr == ""
 		w.connected = false
+		w.sessionsKnown = false
+		w.sessions = nil
+		w.activities = nil
+		w.externalActiveItem = nil
+		w.externalStartedAt = 0
 		w.lastErr = err.Error()
 		w.mu.Unlock()
-		if wasConn {
-			slog.Warn("media server disconnected", "server_id", w.rec.ID, "url", w.rec.URL, "error", err)
+		if wasConn || firstFailure {
+			slog.Warn("media server disconnected", "server_id", w.rec.ID, "error", err)
 			w.bumpVersion(false)
 		}
 		return
@@ -242,7 +235,7 @@ func (w *ServerWorker) pollTelemetry() {
 	acts, _ := w.adapter.Activities(ctx)
 	w.mu.Lock()
 	firstConn := !w.connected
-	changed := firstConn || len(w.sessions) != len(sess) || len(w.activities) != len(acts)
+	changed := firstConn || w.sessionsKnown != (sessionsErr == nil) || len(w.sessions) != len(sess) || len(w.activities) != len(acts)
 	w.connected = true
 	w.serverName = id.FriendlyName
 	w.serverVersion = id.Version
@@ -253,6 +246,7 @@ func (w *ServerWorker) pollTelemetry() {
 	hasCurrent := w.currentItem != nil
 	w.mu.Unlock()
 	if firstConn {
+		w.wake()
 		slog.Info("connected to media server", "server_id", w.rec.ID, "name", id.FriendlyName, "version", id.Version, "url", w.rec.URL)
 	}
 	tableChanged := false
@@ -369,6 +363,14 @@ func (w *ServerWorker) scanLoop() {
 			lastCleanup = time.Now()
 		}
 
+		w.mu.RLock()
+		offline := !w.connected && w.lastErr != ""
+		w.mu.RUnlock()
+		if offline {
+			w.waitNext(15 * time.Second)
+			continue
+		}
+
 		if needRefresh {
 			w.syncCatalog(full)
 			lastRefresh = time.Now()
@@ -480,7 +482,7 @@ func (w *ServerWorker) processItem(item *db.MediaItem, cfg config.ScannerConfig)
 		defer file.Close()
 	}
 	startedAt := time.Now()
-	itemCtx, itemCancel := context.WithTimeout(context.Background(), time.Duration(cfg.MaxItemScanMinutes)*time.Minute)
+	itemCtx, itemCancel := context.WithTimeout(w.ctx, time.Duration(cfg.MaxItemScanMinutes)*time.Minute)
 	// Drain any stale abort signal before starting
 	select {
 	case <-w.abortCh:
@@ -549,7 +551,7 @@ func (w *ServerWorker) processItem(item *db.MediaItem, cfg config.ScannerConfig)
 		return
 	}
 
-	ctx2, cancel2 := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx2, cancel2 := context.WithTimeout(w.ctx, 15*time.Second)
 	updated, err2 := w.adapter.InspectItem(ctx2, item.RatingKey, item.Library)
 	cancel2()
 	if err2 != nil || updated == nil {
@@ -591,6 +593,9 @@ func (w *ServerWorker) processItem(item *db.MediaItem, cfg config.ScannerConfig)
 	var parts []string
 	if len(addedCaps) > 0 {
 		parts = append(parts, "added:"+strings.Join(addedCaps, ","))
+	}
+	if removed := diffCapabilities(filteredMissing, item.Missing); len(removed) != 0 {
+		parts = append(parts, "removed:"+strings.Join(removed, ","))
 	}
 	if len(filteredMissing) > 0 {
 		parts = append(parts, "missing:"+strings.Join(filteredMissing, ","))
@@ -725,7 +730,7 @@ func (w *ServerWorker) waitForSettle(maxWait time.Duration) bool {
 		default:
 		}
 
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(w.ctx, 5*time.Second)
 		acts, err := w.adapter.Activities(ctx)
 		cancel()
 
@@ -923,7 +928,7 @@ func (w *ServerWorker) syncCatalog(full bool) {
 		w.bumpVersion(true)
 	}()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	ctx, cancel := context.WithTimeout(w.ctx, 30*time.Minute)
 	defer cancel()
 	secs, err := w.adapter.Sections(ctx)
 	if err != nil {

@@ -268,6 +268,7 @@ html, body {
 }
 .sidebar.collapsed {
   width: 68px;
+  overflow: visible;
   padding: 16px 12px;
 }
 .sidebar-head-row {
@@ -681,3 +682,24 @@ html, body {
     grid-template-columns: 1fr;
   }
 }
+
+.sidebar-account-row { display: flex; align-items: center; gap: 6px; }
+.sidebar-account-row .nav-item { min-width: 0; }
+.sidebar-account-row .btn-signout { flex: 0 0 auto; padding: 8px; }
+.sidebar-account-row .sidebar-item-label { overflow: hidden; text-overflow: ellipsis; }
+.sidebar.collapsed .sidebar-account-row { flex-direction: column; }
+.sidebar.collapsed .version-pill { justify-content: center; }
+.server-switcher-compact { padding: 0; background: none; border: 0; }
+.server-switcher-compact .server-picker-btn { justify-content: center; padding: 0; }
+.server-switcher-compact .server-picker-menu,
+.sidebar.collapsed .sidebar-lang-menu { left: calc(100% + 10px); right: auto; min-width: 160px; }
+.demo-reset-pill { border: 1px solid var(--accent-border); color: var(--accent-ink);
+  background: var(--accent-soft); padding: 5px 8px; border-radius: var(--radius-xs); text-align: center; font-size: 12px; }
+
+input:disabled, input[readonly], textarea:disabled, textarea[readonly], select:disabled { cursor: not-allowed; }
+
+.settings-tabs { margin-block-end: 14px; }
+.settings-tabs a { text-decoration: none; }
+.transfer-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin: 0; }
+.transfer-grid dt { color: var(--muted); font-size: 0.85em; }
+.transfer-grid dd { margin: 0; overflow-wrap: anywhere; }

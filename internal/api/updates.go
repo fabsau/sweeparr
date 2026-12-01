@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -24,9 +25,15 @@ type githubRelease struct {
 	PublishedAt time.Time `json:"published_at"`
 }
 
+type releaseNotes struct {
+	Version     string    `json:"version"`
+	Changelog   string    `json:"changelog"`
+	ReleaseURL  string    `json:"release_url,omitempty"`
+	PublishedAt time.Time `json:"published_at,omitempty"`
+}
+
 type versionStatus struct {
 	CurrentVersion  string     `json:"current_version"`
-	Commit          string     `json:"commit"`
 	LatestVersion   string     `json:"latest_version"`
 	UpdateAvailable bool       `json:"update_available"`
 	Enabled         bool       `json:"update_check_enabled"`
@@ -44,6 +51,13 @@ var versionCache struct {
 	release   githubRelease
 }
 
+var releaseHistoryCache struct {
+	sync.Mutex
+	repo      string
+	checkedAt time.Time
+	entries   []releaseNotes
+}
+
 var githubRepoName = regexp.MustCompile(`^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$`)
 var githubReleaseTag = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+$`)
 var releaseClient = &http.Client{Timeout: 4 * time.Second}
@@ -59,15 +73,20 @@ func clearUpdateCache() {
 	versionCache.Unlock()
 }
 
-func versionInfo(ctx context.Context, database *db.DB, canCheck, force bool) versionStatus {
-	out := versionStatus{CurrentVersion: version.Clean(version.Version), Commit: version.Commit}
-	if !canCheck {
-		return out
-	}
+func updateRepo() string {
 	repo := strings.TrimSpace(os.Getenv("SWEEPARR_GITHUB_REPO"))
 	if !githubRepoName.MatchString(repo) {
 		repo = version.DefaultRepo
 	}
+	return repo
+}
+
+func versionInfo(ctx context.Context, database *db.DB, canCheck, force bool) versionStatus {
+	out := versionStatus{CurrentVersion: version.Clean(version.Version)}
+	if !canCheck {
+		return out
+	}
+	repo := updateRepo()
 	out.ReleaseURL = "https://github.com/" + repo + "/releases"
 	out.LatestVersion = out.CurrentVersion
 	if !isUpdateCheckEnabled(database) {
@@ -130,17 +149,96 @@ func readGitHubRelease(ctx context.Context, repo, current string) (rel githubRel
 	return rel, false
 }
 
+func releaseHistory(ctx context.Context, database *db.DB) ([]releaseNotes, error) {
+	repo := updateRepo()
+	releaseHistoryCache.Lock()
+	defer releaseHistoryCache.Unlock()
+	if !isUpdateCheckEnabled(database) {
+		return []releaseNotes{}, nil
+	}
+	if releaseHistoryCache.repo == repo && time.Since(releaseHistoryCache.checkedAt) < 6*time.Hour {
+		return releaseHistoryCache.entries, nil
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/repos/"+repo+"/releases?per_page=30", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "Sweeparr")
+	resp, err := releaseClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	var releases []githubRelease
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("GitHub release history returned HTTP %d", resp.StatusCode)
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&releases); err != nil {
+		return nil, err
+	}
+	entries := make([]releaseNotes, 0, 10)
+	for _, release := range releases {
+		if !githubReleaseTag.MatchString(release.Tag) {
+			continue
+		}
+		body := []rune(release.Body)
+		entries = append(entries, releaseNotes{
+			Version:     version.Clean(release.Tag),
+			Changelog:   string(body[:min(len(body), 32<<10)]),
+			ReleaseURL:  "https://github.com/" + repo + "/releases/tag/" + release.Tag,
+			PublishedAt: release.PublishedAt,
+		})
+		if len(entries) == cap(entries) {
+			break
+		}
+	}
+	releaseHistoryCache.repo, releaseHistoryCache.checkedAt, releaseHistoryCache.entries = repo, time.Now(), entries
+	return entries, nil
+}
+
+func demoVersionInfo(database *db.DB) versionStatus {
+	current := version.Clean(version.Version)
+	out := versionStatus{CurrentVersion: current, LatestVersion: "0.9.3", Enabled: isUpdateCheckEnabled(database)}
+	if out.Enabled {
+		checked := time.Now().UTC()
+		out.CheckedAt, out.Verified = &checked, true
+		out.Changelog = "## Sample release notes\n\n- Responsive Activity tables\n- Remember me at sign-in\n- Isolated demo data"
+	}
+	return out
+}
+
 func registerVersionRoutes(r chi.Router, database *db.DB, svc *auth.Service) {
 	r.With(svc.RequireSessionOrAPIKey("read")).Get("/api/version", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, versionInfo(r.Context(), database, auth.HasScope(r.Context(), "admin") && !svc.Env().DemoMode, false))
+		if svc.Env().DemoMode {
+			writeJSON(w, http.StatusOK, demoVersionInfo(database))
+			return
+		}
+		writeJSON(w, http.StatusOK, versionInfo(r.Context(), database, auth.HasScope(r.Context(), "admin"), false))
 	})
 	r.Group(func(r chi.Router) {
 		r.Use(svc.RequireSessionOrAPIKey("admin"))
-		r.Put("/api/admin/update-check", func(w http.ResponseWriter, r *http.Request) {
-			if svc.Env().DemoMode {
-				writeErr(w, http.StatusForbidden, "Update checks are disabled in demo mode")
+		r.Get("/api/admin/update-check/history", func(w http.ResponseWriter, r *http.Request) {
+			if !isUpdateCheckEnabled(database) {
+				writeJSON(w, http.StatusOK, []releaseNotes{})
 				return
 			}
+			if svc.Env().DemoMode {
+				info := demoVersionInfo(database)
+				writeJSON(w, http.StatusOK, []releaseNotes{
+					{Version: info.LatestVersion, Changelog: info.Changelog},
+					{Version: "0.9.2", Changelog: "## Sample release notes\n\n- Scanner status and library controls"},
+				})
+				return
+			}
+			releases, err := releaseHistory(r.Context(), database)
+			if err != nil {
+				writeErr(w, http.StatusBadGateway, "Could not load release history")
+				return
+			}
+			writeJSON(w, http.StatusOK, releases)
+		})
+		r.Put("/api/admin/update-check", func(w http.ResponseWriter, r *http.Request) {
 			var input struct {
 				Enabled *bool `json:"enabled"`
 			}
@@ -155,12 +253,20 @@ func registerVersionRoutes(r chi.Router, database *db.DB, svc *auth.Service) {
 				writeErr(w, http.StatusInternalServerError, "Could not save update check preference")
 				return
 			}
+			if svc.Env().DemoMode {
+				writeJSON(w, http.StatusOK, demoVersionInfo(database))
+				return
+			}
 			clearUpdateCache()
 			database.AddEventUser("", "info", "config", auth.UserFromContext(r.Context()).Username, "Changed update check preference")
 			writeJSON(w, http.StatusOK, versionInfo(r.Context(), database, true, false))
 		})
 		r.Post("/api/admin/update-check/refresh", func(w http.ResponseWriter, r *http.Request) {
-			writeJSON(w, http.StatusOK, versionInfo(r.Context(), database, !svc.Env().DemoMode, true))
+			if svc.Env().DemoMode {
+				writeJSON(w, http.StatusOK, demoVersionInfo(database))
+				return
+			}
+			writeJSON(w, http.StatusOK, versionInfo(r.Context(), database, true, true))
 		})
 	})
 }

@@ -6,6 +6,7 @@ import { useLocaleFormat } from "../utils/format";
 import { ACCENT_OPTIONS, type AccentColor, type ThemeMode } from "../utils/theme";
 import { LANGUAGES, type Lang } from "../i18n";
 import { Checkbox, ConfirmModal, InfoPopover, NumberStepper, SelectMenu } from "../components/Controls";
+import { AddPlexServer } from "../components/AddPlexServer";
 import { LibrariesAndCapsCard, MediaServersCard } from "../components/ServerSettingsSection";
 import type { PathCheckResult, PathMapping, ScannerConfig, SecuritySettings, ServerStatus, ServerSummary } from "../types";
 
@@ -23,6 +24,7 @@ export function SettingsView({
   servers,
   status,
   isAdmin,
+  demo = false,
   canScan,
   themeMode,
   accentColor,
@@ -37,6 +39,7 @@ export function SettingsView({
   servers: ServerSummary[];
   status: ServerStatus;
   isAdmin: boolean;
+  demo?: boolean;
   canScan: boolean;
   themeMode: ThemeMode;
   accentColor: AccentColor;
@@ -57,8 +60,8 @@ export function SettingsView({
   const [discoveredLibs, setDiscoveredLibs] = useState<typeof status.libraries>([]);
 
   // Admin security settings (Session IP Binding & Offline-by-default Update Check)
-  const [secSaved, setSecSaved] = useState<SecuritySettings>({ session_ip_binding: true, session_ttl_hours: 168, update_check_enabled: false });
-  const [secDraft, setSecDraft] = useState<SecuritySettings>({ session_ip_binding: true, session_ttl_hours: 168, update_check_enabled: false });
+  const [secSaved, setSecSaved] = useState<SecuritySettings>({ session_ip_binding: true, session_ttl_hours: 168, update_check_enabled: false, debug_logging: false });
+  const [secDraft, setSecDraft] = useState<SecuritySettings>({ session_ip_binding: true, session_ttl_hours: 168, update_check_enabled: false, debug_logging: false });
 
   // Path access check state
   const [testPath, setTestPath] = useState("");
@@ -101,6 +104,7 @@ export function SettingsView({
     isAdmin &&
     (secDraft.session_ip_binding !== secSaved.session_ip_binding ||
       secDraft.session_ttl_hours !== secSaved.session_ttl_hours ||
+      secDraft.debug_logging !== secSaved.debug_logging ||
       secDraft.update_check_enabled !== secSaved.update_check_enabled);
   const dirty = cfgDirty || secDirty;
 
@@ -334,6 +338,7 @@ export function SettingsView({
         servers={servers}
         canScan={canScan || isAdmin}
         iacLocked={iacLocked}
+        addButton={isAdmin ? <AddPlexServer demo={demo} enabled={!iacLocked && !demo} onAdded={async () => { await onServersChanged(); }} /> : undefined}
         onSelectServer={onSelectServer}
         onChangeCfg={updateCfg}
         onLibrariesDiscovered={(libs) => setDiscoveredLibs(libs)}
@@ -454,15 +459,10 @@ export function SettingsView({
             />
           </div>
         </div>
-        <div className="switch-row">
-          <Checkbox
-            checked={cfg.respect_plex_library_settings}
-            disabled={!canEditScanner}
-            onChange={(checked) => updateCfg((p) => ({ ...p, respect_plex_library_settings: checked }))}
-            label={t("settings.respect_lib")}
-          />
-          <InfoPopover title={t("settings.respect_lib")} text={t("settings.respect_lib.tip")} />
-        </div>
+      </div>
+
+      <div className="card form-section">
+        <h3>{t("settings.app_behavior")}</h3>
         <div className="switch-row">
           <Checkbox
             checked={cfg.dry_run}
@@ -474,15 +474,17 @@ export function SettingsView({
         </div>
         {isAdmin && (
           <>
-            <div className="field" style={{ maxWidth: 340 }}>
-              {labelWithTip(t("settings.session_duration"), t("settings.session_duration.tip"))}
-              <NumberStepper
-                ariaLabel={t("settings.session_duration")}
-                min={1}
-                max={8760}
-                value={secDraft.session_ttl_hours}
-                onChange={(session_ttl_hours) => setSecDraft((prev) => ({ ...prev, session_ttl_hours }))}
-              />
+            <div className="field-grid">
+              <div className="field">
+                {labelWithTip(t("settings.session_duration"), t("settings.session_duration.tip"))}
+                <NumberStepper
+                  ariaLabel={t("settings.session_duration")}
+                  min={1}
+                  max={8760}
+                  value={secDraft.session_ttl_hours}
+                  onChange={(session_ttl_hours) => setSecDraft((prev) => ({ ...prev, session_ttl_hours }))}
+                />
+              </div>
             </div>
             <div className="switch-row">
               <Checkbox
@@ -491,6 +493,12 @@ export function SettingsView({
                 label={t("settings.session_ip_binding")}
               />
               <InfoPopover title={t("settings.session_ip_binding")} text={t("settings.session_ip_binding.tip")} />
+            </div>
+            <div className="switch-row">
+              <Checkbox checked={secDraft.debug_logging}
+                onChange={(debug_logging) => setSecDraft((prev) => ({ ...prev, debug_logging }))}
+                label={t("settings.debug_logging")} />
+              <InfoPopover title={t("settings.debug_logging")} text={t("settings.debug_logging.tip")} />
             </div>
             <div className="switch-row">
               <Checkbox
@@ -525,20 +533,20 @@ export function SettingsView({
         <div className="switch-row">
           <Checkbox
             checked={cfg.pause_on_transcodes_only}
-            disabled={!canEditScanner}
+            disabled={!canEditScanner || !cfg.pause_on_active_streams}
             onChange={(checked) => updateCfg((p) => ({ ...p, pause_on_transcodes_only: checked }))}
             label={t("settings.pause_transcodes")}
           />
-          <InfoPopover title={t("settings.pause_transcodes")} text={t("settings.pause_transcodes.tip")} />
+          <InfoPopover title={t("settings.pause_transcodes")} text={t(cfg.pause_on_active_streams ? "settings.pause_transcodes.tip" : "settings.playback_controls_disabled")} />
         </div>
         <div className="field-grid">
           <div className="field">
-            {labelWithTip(t("settings.stream_threshold"), t("settings.stream_threshold.tip"))}
+            {labelWithTip(t("settings.stream_threshold"), t(cfg.pause_on_active_streams ? "settings.stream_threshold.tip" : "settings.playback_controls_disabled"))}
             <NumberStepper
               ariaLabel={t("settings.stream_threshold")}
               min={1}
               max={50}
-              disabled={!canEditScanner}
+              disabled={!canEditScanner || !cfg.pause_on_active_streams}
               value={cfg.max_active_streams}
               onChange={(v) => updateCfg((p) => ({ ...p, max_active_streams: v }))}
             />
@@ -553,32 +561,30 @@ export function SettingsView({
           />
           <InfoPopover title={t("settings.quiet_enable")} text={t("settings.quiet_enable.tip")} />
         </div>
-        {cfg.quiet_hours_enabled && (
-          <div className="field-grid">
-            <div className="field">
-              {labelWithTip(`${t("settings.quiet_start")} (${formatHourSample(cfg.quiet_hours_start)})`, t("settings.quiet_start.tip"))}
-              <NumberStepper
-                ariaLabel={t("settings.quiet_start")}
-                min={0}
-                max={23}
-                disabled={!canEditScanner}
-                value={cfg.quiet_hours_start}
-                onChange={(v) => updateCfg((p) => ({ ...p, quiet_hours_start: v }))}
-              />
-            </div>
-            <div className="field">
-              {labelWithTip(`${t("settings.quiet_end")} (${formatHourSample(cfg.quiet_hours_end)})`, t("settings.quiet_end.tip"))}
-              <NumberStepper
-                ariaLabel={t("settings.quiet_end")}
-                min={0}
-                max={23}
-                disabled={!canEditScanner}
-                value={cfg.quiet_hours_end}
-                onChange={(v) => updateCfg((p) => ({ ...p, quiet_hours_end: v }))}
-              />
-            </div>
+        <div className="field-grid">
+          <div className="field">
+            {labelWithTip(`${t("settings.quiet_start")} (${formatHourSample(cfg.quiet_hours_start)})`, t(cfg.quiet_hours_enabled ? "settings.quiet_start.tip" : "settings.quiet_controls_disabled"))}
+            <NumberStepper
+              ariaLabel={t("settings.quiet_start")}
+              min={0}
+              max={23}
+              disabled={!canEditScanner || !cfg.quiet_hours_enabled}
+              value={cfg.quiet_hours_start}
+              onChange={(v) => updateCfg((p) => ({ ...p, quiet_hours_start: v }))}
+            />
           </div>
-        )}
+          <div className="field">
+            {labelWithTip(`${t("settings.quiet_end")} (${formatHourSample(cfg.quiet_hours_end)})`, t(cfg.quiet_hours_enabled ? "settings.quiet_end.tip" : "settings.quiet_controls_disabled"))}
+            <NumberStepper
+              ariaLabel={t("settings.quiet_end")}
+              min={0}
+              max={23}
+              disabled={!canEditScanner || !cfg.quiet_hours_enabled}
+              value={cfg.quiet_hours_end}
+              onChange={(v) => updateCfg((p) => ({ ...p, quiet_hours_end: v }))}
+            />
+          </div>
+        </div>
       </div>
 
       {/* 6. Retry Policy */}
@@ -726,7 +732,7 @@ export function SettingsView({
           </div>
         </div>
 
-        {/* *arr -> Plex Path Mappings */}
+        {/* Arr -> Plex Path Mappings */}
         <div className="ro-info-card" style={{ gap: 10, marginTop: 4 }}>
           <div className="section-head-row">
             <span className="small strong field-label-row">

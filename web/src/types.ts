@@ -7,7 +7,9 @@ export interface User {
   allowed_servers?: string[];
   totp_enabled: boolean;
   password_login_disabled?: boolean;
+  has_password?: boolean;
   passkey_require_mfa?: boolean;
+  allow_direct_passkey?: boolean;
   can_create_api_keys?: boolean;
   require_mfa?: boolean;
   require_passkey?: boolean;
@@ -20,10 +22,12 @@ export interface User {
 }
 
 export interface AuthStatus {
-  demo_credentials?: { username: string; password: string } | null;
+  demo_credentials?: { username: string; password: string; reset_at?: number } | null;
   needs_setup: boolean;
   authenticated: boolean;
   mfa_pending: boolean;
+  mfa_passkey?: boolean;
+  mfa_totp?: boolean;
   oidc_enabled: boolean;
   user: User | null;
 }
@@ -239,6 +243,7 @@ export interface ServerStatus {
     version: string;
     error: string;
     active_streams: number;
+    streams_available?: boolean;
     active_transcodes: number;
     sessions: SessionInfo[];
     activities: number;
@@ -317,6 +322,7 @@ export interface UserMFARecord {
 }
 
 export interface HistoryRow {
+  blocklisted?: boolean;
   id: number;
   server_id: string;
   item_key: string;
@@ -351,6 +357,7 @@ export interface OIDCSettings {
 export interface SecuritySettings {
   session_ip_binding: boolean;
   session_ttl_hours: number;
+  debug_logging: boolean;
   update_check_enabled: boolean;
 }
 
@@ -367,7 +374,6 @@ export interface PathCheckResult {
 
 export interface VersionInfo {
   current_version: string;
-  commit?: string;
   latest_version: string;
   update_available: boolean;
   update_check_verified?: boolean;

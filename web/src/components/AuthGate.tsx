@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
-import { KeyRound, ShieldCheck, Fingerprint, LogIn } from "lucide-react";
+import { KeyRound, ShieldCheck, Fingerprint, Activity } from "lucide-react";
 import { api } from "../api";
 import { sanitizeDigits, stripControlChars } from "../utils/sanitize";
 import { Checkbox } from "./Controls";
@@ -116,12 +116,17 @@ export function AuthGate({ status, onSuccess }: Props) {
     setError("");
     setBusy(true);
     try {
+      const asSecondFactor = status.mfa_pending;
       const begin = await api<{
         options: { publicKey: Parameters<typeof startAuthentication>[0]["optionsJSON"] };
         challenge_id: string;
-      }>("/api/auth/passkey/login/begin", "POST", { username: username.trim() });
+      }>(asSecondFactor ? "/api/auth/passkey/mfa/begin" : "/api/auth/passkey/login/begin", "POST", { username: username.trim() });
       const assertion = await startAuthentication({ optionsJSON: begin.options.publicKey });
-      await api(`/api/auth/passkey/login/finish?challenge_id=${encodeURIComponent(begin.challenge_id)}&remember_me=${rememberMe}`, "POST", assertion);
+      if (asSecondFactor) {
+        await api("/api/auth/passkey/mfa/finish", "POST", { challenge_id: begin.challenge_id, assertion });
+      } else {
+        await api(`/api/auth/passkey/login/finish?challenge_id=${encodeURIComponent(begin.challenge_id)}&remember_me=${rememberMe}`, "POST", assertion);
+      }
       await onSuccess();
     } catch (err) {
       setError((err as Error).message);
@@ -182,7 +187,7 @@ export function AuthGate({ status, onSuccess }: Props) {
           )}
           <label className="field">
             <span>{t("auth.admin_username")}</span>
-            <input value={username} onChange={(e) => setUsername(stripControlChars(e.target.value, 64))} required minLength={2} maxLength={64} autoFocus />
+            <input name="username" autoComplete="username" value={username} onChange={(e) => setUsername(stripControlChars(e.target.value, 64))} required minLength={2} maxLength={64} autoFocus />
           </label>
           <label className="field">
             <span>{t("auth.display_name")}</span>
@@ -190,7 +195,7 @@ export function AuthGate({ status, onSuccess }: Props) {
           </label>
           <label className="field">
             <span>{t("auth.password_min8")}</span>
-            <input type="password" value={password} onChange={(e) => setPassword(e.target.value.slice(0, 256))} required minLength={10} maxLength={256} />
+            <input name="password" autoComplete="new-password" type="password" value={password} onChange={(e) => setPassword(e.target.value.slice(0, 256))} required minLength={10} maxLength={256} />
             <span className="small muted">{t("auth.password_hint", { min: 10 })}</span>
           </label>
           <button type="submit" className="btn btn-primary" disabled={busy}>
@@ -217,21 +222,26 @@ export function AuthGate({ status, onSuccess }: Props) {
               {error}
             </div>
           )}
-          <label className="field">
-            <span>{t("auth.mfa_code")}</span>
-            <input
-              value={mfaCode}
-              onChange={(e) => setMfaCode(sanitizeDigits(e.target.value, 6))}
-              placeholder="123456"
-              inputMode="numeric"
-              maxLength={6}
-              required
-              autoFocus
-            />
-          </label>
-          <button type="submit" className="btn btn-primary" disabled={busy}>
-            {t("auth.verify_code")}
-          </button>
+          {status.mfa_totp !== false && <>
+            <label className="field">
+              <span>{t("auth.mfa_code")}</span>
+              <input name="one-time-code" autoComplete="one-time-code"
+                value={mfaCode} onChange={(e) => setMfaCode(sanitizeDigits(e.target.value, 6))}
+                placeholder="123456" inputMode="numeric" maxLength={6} required autoFocus />
+            </label>
+            <button type="submit" className="btn btn-primary" disabled={busy}>
+              {t("auth.verify_code")}
+            </button>
+          </>}
+          {status.mfa_passkey && (
+            <button type="button" className="btn" disabled={busy || !canUsePasskeys} onClick={() => void handlePasskey()}>
+              <Fingerprint size={16} aria-hidden="true" /> {t("auth.verify_passkey")}
+            </button>
+          )}
+          <button type="button" className="btn btn-ghost" onClick={async () => {
+            await api("/api/auth/logout", "POST");
+            await onSuccess();
+          }}>{t("modal.cancel")}</button>
         </form>
       </main>
     );
@@ -241,10 +251,9 @@ export function AuthGate({ status, onSuccess }: Props) {
     <main className="auth-shell">
       <form className="auth-card" onSubmit={handleLogin} aria-label={t("auth.signin_title")}>
         <div className="auth-head">
-          <LogIn size={28} color="#e5a00d" aria-hidden="true" />
+          <Activity size={28} strokeWidth={1.75} color="var(--accent-ink)" aria-hidden="true" />
           <div>
-            <h1>{t("auth.signin_title")}</h1>
-            <div className="small muted">{t("auth.signin_subtitle")}</div>
+            <h1>Sweeparr</h1>
           </div>
         </div>
         {error && (
@@ -255,6 +264,7 @@ export function AuthGate({ status, onSuccess }: Props) {
         {status.demo_credentials && (
           <div className="ro-info-card">
             <strong>{t("auth.demo")}</strong>
+            <span className="small">{t("auth.demo_resets")}</span>
             <div className="small">
               {t("auth.username")}: <code>{status.demo_credentials.username}</code>
               {" · "}{t("auth.password")}: <code>{status.demo_credentials.password}</code>
@@ -268,11 +278,11 @@ export function AuthGate({ status, onSuccess }: Props) {
         )}
         <label className="field">
           <span>{t("auth.username")}</span>
-          <input value={username} onChange={(e) => setUsername(stripControlChars(e.target.value, 64))} maxLength={64} required autoFocus />
+          <input name="username" autoComplete="username" value={username} onChange={(e) => setUsername(stripControlChars(e.target.value, 64))} maxLength={64} required autoFocus />
         </label>
         <label className="field">
           <span>{t("auth.password")}</span>
-          <input type="password" value={password} onChange={(e) => setPassword(e.target.value.slice(0, 256))} maxLength={256} required />
+          <input name="password" autoComplete="current-password" type="password" value={password} onChange={(e) => setPassword(e.target.value.slice(0, 256))} maxLength={256} required />
         </label>
         <Checkbox checked={rememberMe} onChange={setRememberMe} label={t("auth.remember_me")} />
         <button type="submit" className="btn btn-primary" disabled={busy}>

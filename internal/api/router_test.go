@@ -77,16 +77,21 @@ func newTestServer(t *testing.T) (*httptest.Server, *http.Client, *db.DB) {
 	}
 	t.Cleanup(func() { _ = database.Close() })
 
+	proxies, err := config.ParseTrustedProxies([]string{"127.0.0.1"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	env := config.EnvConfig{
-		StateDir:      dir,
-		Port:          "8080",
-		PlexURL:       "https://plex:32400",
-		PlexToken:     "secret-plex-token",
-		PlexSSLVerify: false,
-		RPID:          "localhost",
-		RPDisplayName: "Sweeparr",
-		RPOrigins:     []string{"http://localhost"},
-		SessionTTL:    24 * time.Hour,
+		TrustedProxies: proxies,
+		StateDir:       dir,
+		Port:           "8080",
+		PlexURL:        "https://plex:32400",
+		PlexToken:      "secret-plex-token",
+		PlexSSLVerify:  false,
+		RPID:           "localhost",
+		RPDisplayName:  "Sweeparr",
+		RPOrigins:      []string{"http://localhost"},
+		SessionTTL:     24 * time.Hour,
 	}
 	authSvc, err := auth.NewService(database, env)
 	if err != nil {
@@ -655,19 +660,19 @@ func TestMultiServerRBAC(t *testing.T) {
 	}
 	_ = rSyncFull.Body.Close()
 
-	// Native *arr Auto-Scan webhook (Test event + Sonarr season burst coalescing + disallowed server 403)
+	// Native Arr Auto-Scan webhook (Test event + Sonarr season burst coalescing + disallowed server 403)
 	rArrTest := postJSON(t, hookClient, ts.URL+"/api/v1/servers/default/webhooks/arr?api_key="+scopedKeyResp.APIKey, map[string]any{"eventType": "Test"}, nil)
 	var arrTestResp map[string]any
 	_ = json.NewDecoder(rArrTest.Body).Decode(&arrTestResp)
 	_ = rArrTest.Body.Close()
 	if rArrTest.StatusCode != 200 || arrTestResp["test"] != true {
-		t.Fatalf("expected 200 + test=true for *arr Test webhook, got %d %+v", rArrTest.StatusCode, arrTestResp)
+		t.Fatalf("expected 200 + test=true for Arr Test webhook, got %d %+v", rArrTest.StatusCode, arrTestResp)
 	}
 
 	rArrDeny := postJSON(t, hookClient, ts.URL+"/api/v1/servers/"+srv2ID+"/webhooks/arr?api_key="+scopedKeyResp.APIKey, map[string]any{"eventType": "Download"}, nil)
 	_ = rArrDeny.Body.Close()
 	if rArrDeny.StatusCode != 403 {
-		t.Fatalf("expected 403 for *arr webhook on disallowed server, got %d", rArrDeny.StatusCode)
+		t.Fatalf("expected 403 for Arr webhook on disallowed server, got %d", rArrDeny.StatusCode)
 	}
 
 	rSonarr1 := postJSON(t, hookClient, ts.URL+"/api/v1/servers/default/webhooks/arr?api_key="+scopedKeyResp.APIKey, map[string]any{

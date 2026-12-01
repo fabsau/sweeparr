@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -56,6 +57,8 @@ type Adapter struct {
 
 var _ media.Adapter = (*Adapter)(nil)
 
+const ResetInterval = 15 * time.Minute
+
 func Seed(database *db.DB) (*Adapter, error) {
 	hash, err := bcrypt.GenerateFromPassword([]byte(Password), 12)
 	if err != nil {
@@ -97,8 +100,8 @@ func Seed(database *db.DB) (*Adapter, error) {
 		if i%4 == 0 {
 			item.Status, item.Missing = "complete", nil
 		}
-		adapter.items = append(adapter.items, item)
 		if i%4 == 3 {
+			adapter.items = append(adapter.items, item)
 			continue
 		}
 		status, detail := "complete", ""
@@ -109,18 +112,37 @@ func Seed(database *db.DB) (*Adapter, error) {
 		case 2:
 			status, detail, missing = "exhausted", "error: Analysis finished without the expected markers. | error: No further retries are scheduled.", caps
 		}
+		finished := now.Add(-time.Duration(i+1) * 11 * time.Minute).Unix()
+		var added []string
+		if status == "retry" {
+			item.Status, item.Missing, item.LastError, item.Attempts = status, missing, strings.TrimPrefix(detail, "error: "), 1
+			item.NextRetryAt = now.Add(30 * time.Minute).Unix()
+			added = caps[:1]
+		} else if status == "exhausted" {
+			item.Status, item.Missing, item.LastError, item.Attempts = status, missing, strings.TrimPrefix(detail, "error: "), cfg.MaxAttempts
+		} else {
+			added = caps
+		}
+		item.UpdatedAt = finished
+		adapter.items = append(adapter.items, item)
 		database.AddScanHistory(db.HistoryRow{
 			ServerID: ServerID, ItemKey: key, Title: title, Library: section.Title, Kind: kind,
-			Status: status, Detail: detail, AddedCaps: caps[:1], MissingCaps: missing,
+			Status: status, Detail: detail, AddedCaps: added, MissingCaps: missing,
 			Bytes: item.Bytes, QueuedBy: "sonarr", QueuedReason: "import", DurationMs: int64(i+3) * 8300,
-			FinishedAt: now.Add(-time.Duration(i+1) * 11 * time.Minute).Unix(),
+			FinishedAt: finished,
 		})
 	}
 	if err := database.UpsertItems(ServerID, adapter.items); err != nil {
 		return nil, err
 	}
+	if _, err := database.EnqueueKeysBy(ServerID, []string{adapter.items[3].Key}, false, "sonarr", "import"); err != nil {
+		return nil, err
+	}
+	if _, err := database.SetSkipBy(ServerID, []string{adapter.items[6].Key}, true, "demo"); err != nil {
+		return nil, err
+	}
 	for i, status := range []string{"uploaded", "failed", "waiting_scan", "queued"} {
-		item := adapter.items[i]
+		item := adapter.items[[]int{0, 4, 2, 8}[i]]
 		job := db.UploadJob{
 			ItemKey: item.Key, Title: item.Title, Library: item.Library, Status: status,
 			Path: "/local/media/" + item.Title + ".mkv", Identity: item.Key, Bytes: item.Bytes,
@@ -135,8 +157,17 @@ func Seed(database *db.DB) (*Adapter, error) {
 			return nil, err
 		}
 	}
+	if _, err := database.AddUpload(ServerID, db.UploadJob{
+		ItemKey: "archive-replica", Title: "archive-replica", Kind: "replication", Status: "uploaded",
+		Identity: "demo-replication", FinishedAt: now.Add(-30 * time.Minute).Unix(),
+	}); err != nil {
+		return nil, err
+	}
 	database.AddEvent(ServerID, "info", "scan", "Demo catalog loaded")
 	database.AddEvent(ServerID, "warning", "scan", "Sample scan scheduled for retry")
+	if err := database.SetAppSetting("update_check_enabled", "true"); err != nil {
+		return nil, err
+	}
 	return adapter, nil
 }
 
@@ -147,7 +178,16 @@ func (*Adapter) Identity(context.Context) (media.ServerIdentity, error) {
 func (*Adapter) Sections(context.Context) ([]media.Section, error)                  { return sections, nil }
 func (*Adapter) LibraryDisabledCaps(context.Context, string) ([]string, error)      { return nil, nil }
 func (*Adapter) LibraryCapModes(context.Context, string) (map[string]string, error) { return nil, nil }
-func (a *Adapter) ListSectionItems(_ context.Context, section media.Section, start, size int) ([]db.MediaItem, int, error) {
+func (a *Adapter) ListSectionItems(ctx context.Context, section media.Section, start, size int) ([]db.MediaItem, int, error) {
+	if start == 0 {
+		timer := time.NewTimer(250 * time.Millisecond)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			return nil, 0, ctx.Err()
+		}
+	}
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	var items []db.MediaItem
@@ -184,7 +224,7 @@ func (a *Adapter) TriggerAnalyze(_ context.Context, key string, triggers []strin
 }
 func (*Adapter) RefreshSectionPath(context.Context, string, string) error { return nil }
 func (*Adapter) Sessions(context.Context) ([]media.SessionInfo, error) {
-	return []media.SessionInfo{}, nil
+	return []media.SessionInfo{{User: "Demo Viewer", Title: "The Glass Lighthouse", Player: "Living room", Product: "Plex", State: "playing", Local: true}}, nil
 }
 func (*Adapter) Activities(context.Context) ([]media.ActivityInfo, error) {
 	return []media.ActivityInfo{}, nil
@@ -195,4 +235,19 @@ func (*Adapter) CheckServerSettings(context.Context) ([]media.SettingsCheckRow, 
 }
 func (*Adapter) FetchThumb(context.Context, string) ([]byte, string, error) {
 	return nil, "", errors.New("no thumbnails in the sample catalog")
+}
+
+// TransferSettings describes the sample topology; it is never passed to a worker.
+func TransferSettings() *config.UploadConfig {
+	return &config.UploadConfig{
+		Enabled: true, RcloneURL: "https://rclone.example.invalid", StagingDir: "/local/staging",
+		MinAgeSeconds: 900, MaxAttempts: 6,
+		Mappings:        []config.UploadMapping{{Source: "/local/media", Remote: "archive", Destination: "Movies", Accounts: []string{"archive-account-2"}, Exclude: []string{"*.tmp"}}},
+		StreamLimits:    []config.UploadRate{{Streams: 0, UploadKiBps: 10240}, {Streams: 1, UploadKiBps: 2048, DownloadKiBps: 4096}},
+		DownloadClients: []config.DownloadClient{{Name: "torrent", Kind: "qbittorrent", URL: "https://torrent.example.invalid"}},
+		Maintenance: []config.UploadMaintenance{
+			{Name: "archive-replica", Kind: "replication", Source: config.UploadRemote{Remote: "archive", Prefix: "Movies"}, Targets: []config.UploadRemote{{Remote: "backup", Prefix: "Movies"}}, EveryMinutes: 1440},
+			{Name: "hidden-files", Kind: "whiteout", MarkerDir: "/local/whiteouts", Targets: []config.UploadRemote{{Remote: "archive", Prefix: "Movies"}}, EveryMinutes: 60, MaxDeletes: 25, DryRun: true},
+		},
+	}
 }

@@ -62,11 +62,24 @@ func DownloadLimit(ctx context.Context, client config.DownloadClient, direction 
 	}
 	switch client.Kind {
 	case "qbittorrent":
-		b, err := clientRequest(ctx, http.MethodGet, client.URL+"/api/v2/transfer/"+direction+"Limit", secret, nil)
+		b, err := qbittorrentCall(ctx, client, secret, http.MethodGet, direction+"Limit", nil)
 		if err != nil {
 			return 0, err
 		}
 		return downloadLimit(string(b))
+	case "transmission":
+		rate, _, err := transmissionLimit(ctx, client, secret, direction)
+		return rate, err
+	case "deluge":
+		value, err := delugeCall(ctx, client, secret, "core.get_config_value", []any{"max_" + direction + "_speed"})
+		if err != nil {
+			return 0, err
+		}
+		var rate float64
+		if len(value) == 0 || string(value) == "null" || json.Unmarshal(value, &rate) != nil || rate < -1 || rate > 1<<30 {
+			return 0, errors.New("Deluge returned an invalid bandwidth limit")
+		}
+		return int64(max(0, rate) * 1024), nil
 	case "rdtclient":
 		return rdtLimit(ctx, client, secret)
 	case "sabnzbd":
@@ -100,8 +113,27 @@ func SetDownloadLimit(ctx context.Context, client config.DownloadClient, directi
 		if direction == "upload" {
 			endpoint = "setUploadLimit"
 		}
-		_, err := clientRequest(ctx, http.MethodPost, client.URL+"/api/v2/transfer/"+endpoint, secret,
+		_, err := qbittorrentCall(ctx, client, secret, http.MethodPost, endpoint,
 			url.Values{"limit": {strconv.FormatInt(bytesPerSecond, 10)}})
+		return err
+	case "transmission":
+		_, legacy, err := transmissionLimit(ctx, client, secret, direction)
+		if err != nil {
+			return err
+		}
+		speed, enabled := transmissionFields(direction, legacy)
+		fields := map[string]any{enabled: bytesPerSecond > 0}
+		if bytesPerSecond > 0 {
+			fields[speed] = max(1, bytesPerSecond/1000)
+		}
+		_, err = transmissionCall(ctx, client, secret, "session_set", fields, legacy)
+		return err
+	case "deluge":
+		rate := float64(-1)
+		if bytesPerSecond > 0 {
+			rate = float64(bytesPerSecond) / 1024
+		}
+		_, err := delugeCall(ctx, client, secret, "core.set_config", []any{map[string]float64{"max_" + direction + "_speed": rate}})
 		return err
 	case "rdtclient":
 		return setRDTLimit(ctx, client, secret, bytesPerSecond)

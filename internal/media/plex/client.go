@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -62,6 +63,16 @@ type Client struct {
 }
 
 func NewClient(baseURL, token string, sslVerify bool) *Client {
+	return newClient(baseURL, token, sslVerify, false)
+}
+
+// NewRestrictedClient validates each resolved IP before dialing it, so a DNS
+// change cannot redirect a GUI-configured server to a blocked service.
+func NewRestrictedClient(baseURL, token string, sslVerify bool) *Client {
+	return newClient(baseURL, token, sslVerify, true)
+}
+
+func newClient(baseURL, token string, sslVerify, restricted bool) *Client {
 	dialer := &net.Dialer{
 		Timeout:   10 * time.Second,
 		KeepAlive: 30 * time.Second,
@@ -76,6 +87,31 @@ func NewClient(baseURL, token string, sslVerify bool) *Client {
 		MaxIdleConnsPerHost:   16,
 		IdleConnTimeout:       90 * time.Second,
 	}
+	if restricted {
+		tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			host, port, err := net.SplitHostPort(addr)
+			if err != nil {
+				return nil, err
+			}
+			targets, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+			if err != nil {
+				return nil, err
+			}
+			var lastErr error = errors.New("media server resolved to a blocked address")
+			for _, target := range targets {
+				if config.IsBlockedPlexIP(target.IP) || target.Zone != "" {
+					continue
+				}
+				conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(target.IP.String(), port))
+				if err == nil {
+					return conn, nil
+				}
+				lastErr = err
+			}
+			return nil, lastErr
+		}
+	}
+
 	return &Client{
 		baseURL: strings.TrimRight(baseURL, "/"),
 		token:   strings.TrimSpace(token),

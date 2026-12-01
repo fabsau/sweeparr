@@ -53,6 +53,7 @@ type YAMLFile struct {
 type YAMLServerSection struct {
 	PublicURL       string   `yaml:"public_url"`
 	DirectHTTP      *bool    `yaml:"direct_http"`
+	TrustedProxies  []string `yaml:"trusted_proxies"`
 	AllowedHosts    []string `yaml:"allowed_hosts"`
 	LogLevel        string   `yaml:"log_level"`
 	LogFormat       string   `yaml:"log_format"`
@@ -281,6 +282,13 @@ func ApplyYAMLConfig(env *EnvConfig, path string) error {
 
 	if yf.Server.DirectHTTP != nil {
 		env.DirectHTTP = *yf.Server.DirectHTTP
+	}
+	if yf.Server.TrustedProxies != nil {
+		proxies, err := ParseTrustedProxies(yf.Server.TrustedProxies)
+		if err != nil {
+			return fmt.Errorf("server.trusted_proxies: %w", err)
+		}
+		env.TrustedProxies = proxies
 	}
 	if yf.Server.PublicURL != "" {
 		cleanPub, err := ValidateHTTPURL(yf.Server.PublicURL, false)

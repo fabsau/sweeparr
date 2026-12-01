@@ -406,8 +406,24 @@ func (d *DB) ClearEvents(serverID string) error {
 		_, err := d.sql.Exec(`DELETE FROM events`)
 		return err
 	}
-	_, err := d.sql.Exec(`DELETE FROM events WHERE server_id=? OR server_id=''`, serverID)
+	_, err := d.sql.Exec(`DELETE FROM events WHERE server_id=?`, serverID)
 	return err
+}
+
+type ActivityCounts struct {
+	History   int `json:"history"`
+	Blocklist int `json:"blocklist"`
+	Logs      int `json:"logs"`
+}
+
+func (d *DB) ActivityCounts(serverID string) (ActivityCounts, error) {
+	var totals ActivityCounts
+	err := d.sql.QueryRow(`SELECT
+		(SELECT COUNT(*) FROM scan_history WHERE server_id=?),
+		(SELECT COUNT(*) FROM items WHERE server_id=? AND skipped=1),
+		(SELECT COUNT(*) FROM events WHERE server_id=? OR server_id='')`,
+		serverID, serverID, serverID).Scan(&totals.History, &totals.Blocklist, &totals.Logs)
+	return totals, err
 }
 
 type ScanSummary struct {
@@ -433,13 +449,13 @@ func (d *DB) PruneRetention(serverID string, logDays, historyDays, maxLogRows in
 	now := time.Now().Unix()
 	if logDays > 0 {
 		cutoff := now - int64(logDays)*86400
-		if res, err := d.sql.Exec(`DELETE FROM events WHERE (server_id=? OR server_id='') AND ts < ?`, serverID, cutoff); err == nil && res != nil {
+		if res, err := d.sql.Exec(`DELETE FROM events WHERE server_id=? AND ts < ?`, serverID, cutoff); err == nil && res != nil {
 			n, _ := res.RowsAffected()
 			eventsDeleted += n
 		}
 	}
 	if maxLogRows > 0 {
-		if res, err := d.sql.Exec(`DELETE FROM events WHERE (server_id=? OR server_id='') AND id NOT IN (SELECT id FROM events WHERE (server_id=? OR server_id='') ORDER BY id DESC LIMIT ?)`, serverID, serverID, maxLogRows); err == nil && res != nil {
+		if res, err := d.sql.Exec(`DELETE FROM events WHERE server_id=? AND id NOT IN (SELECT id FROM events WHERE server_id=? ORDER BY id DESC LIMIT ?)`, serverID, serverID, maxLogRows); err == nil && res != nil {
 			n, _ := res.RowsAffected()
 			eventsDeleted += n
 		}

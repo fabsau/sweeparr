@@ -69,6 +69,10 @@ func (w *ServerWorker) GetStatus() map[string]any {
 		activeStartedAt = w.externalStartedAt
 		externalActive = true
 	}
+	daemonState, daemonDetail := w.daemonState, w.daemonDetail
+	if !w.connected && w.lastErr != "" {
+		daemonState, daemonDetail = "disconnected", "Media server is offline"
+	}
 	visibleConfig := w.cfg
 	visibleConfig.Uploads = nil
 	return map[string]any{
@@ -88,8 +92,8 @@ func (w *ServerWorker) GetStatus() map[string]any {
 		"catalog_version": w.catalogVersion,
 		"uploads":         uploads,
 		"daemon": map[string]any{
-			"state":                   w.daemonState,
-			"detail":                  w.daemonDetail,
+			"state":                   daemonState,
+			"detail":                  daemonDetail,
 			"paused":                  w.cfg.Paused,
 			"paused_until":            w.cfg.PausedUntil,
 			"indexing":                w.indexing,
@@ -108,6 +112,7 @@ func (w *ServerWorker) GetStatus() map[string]any {
 			"version":           w.serverVersion,
 			"error":             w.lastErr,
 			"active_streams":    len(w.sessions),
+			"streams_available": w.connected && w.sessionsKnown,
 			"active_transcodes": transcodes,
 			"sessions":          w.sessions,
 			"activities":        len(w.activities),
@@ -182,7 +187,7 @@ func (w *ServerWorker) TriggerStep() {
 	w.mu.Unlock()
 	for _, a := range acts {
 		if a.Cancellable {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			ctx, cancel := context.WithTimeout(w.ctx, 5*time.Second)
 			_ = w.adapter.CancelActivity(ctx, a.UUID)
 			cancel()
 		}

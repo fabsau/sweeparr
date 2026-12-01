@@ -8,7 +8,7 @@ It inspects your Plex libraries for missing media capabilities — **loudness, v
 
 ## Key Features
 
-- **Native `*arr` Auto-Scan**: Built-in webhooks for **Sonarr, Radarr, Lidarr**, and custom scripts (so you don't need separate tools like Autoscan or Autopulse) with per-folder season/album coalescing, targeted Plex directory refresh (`GET /library/sections/{id}/refresh?path=...`), and automatic capability scanning once picked up.
+- **Native `Arr` Auto-Scan**: Built-in webhooks for **Sonarr, Radarr, Lidarr**, and custom scripts (so you don't need separate tools like Autoscan or Autopulse) with per-folder season/album coalescing, targeted Plex directory refresh (`GET /library/sections/{id}/refresh?path=...`), and automatic capability scanning once picked up.
 - **Native Plex Webhook**: Instant `library.new` ingestion directly from Plex Webhooks.
 - **Targeted Capability Control**: Only invokes the exact Plex analysis endpoints missing on each item (`triggersForItem`), respecting both per-library and server-wide Plex preferences.
 - **Drive & Playback Protection**: Rolling GiB transfer budget, active stream & transcode pausing, quiet hours, currently-playing item holds, and recently-modified file holds with path mapping verification.
@@ -16,7 +16,7 @@ It inspects your Plex libraries for missing media capabilities — **loudness, v
 - **Security Hardened**:
   - WebAuthn **Passkeys**, multi-authenticator **TOTP MFA**, and **OIDC / SSO** with group-to-role mapping and account linking.
   - **AES-256-GCM** encryption at rest for tokens and secrets, `SameSite=Strict` + IP-bound sessions, progressive login rate limiting, non-root / read-only container support, and strict CSP (`default-src 'self'`).
-  - **Zero external resources**: All UI code, icons, styles, and translations are bundled into the Go binary (no CDNs, fonts, or telemetry). Update checks are **disabled by default** — outbound traffic goes to configured media servers and any integrations you enable (OIDC, uploads, download clients, and GitHub update checks). Inbound traffic serves the Web UI and webhooks (`*arr`, Plex, scripts).
+  - **Zero external resources**: All UI code, icons, styles, and translations are bundled into the Go binary (no CDNs, fonts, or telemetry). Update checks are **disabled by default** — outbound traffic goes to configured media servers and any integrations you enable (OIDC, uploads, download clients, and GitHub update checks). Inbound traffic serves the Web UI and webhooks (`Arr`, Plex, scripts).
 - **Modern UI & Exports**: Light and dark themes with selectable accent colors, responsive desktop/tablet/mobile layouts, drag-and-drop queue ordering, CSV/JSON exports, interactive OpenAPI docs, and 5 languages (`en`, `de`, `es`, `fr`, `it`).
 
 ---
@@ -63,11 +63,11 @@ For an installation without a reverse proxy, publish port 8080 on your LAN, set 
 
 ## Release channels
 
-Use `ghcr.io/fabsau/sweeparr:latest` for approved stable releases. Use `ghcr.io/fabsau/sweeparr:nightly` to try the latest test build, or pin a numbered prerelease such as `0.9.4-nightly.42` from GitHub Releases. Nightly images carry the `io.github.fabsau.sweeparr.nightly=true` label. Nightlies from version branches and merged dependency updates receive their own version and never move the stable image tags.
+Use `ghcr.io/fabsau/sweeparr:latest` for approved stable releases. Version branch builds publish to `dev` and merged dependency updates publish to `nightly`. Pin an exact prerelease from GitHub Releases, such as `0.9.4-dev.42` or `0.9.4-nightly.43`. Nightly images carry the `io.github.fabsau.sweeparr.nightly=true` label.
 
 ## Demo
 
-Run `docker run --rm -p 127.0.0.1:8080:8080 -e SWEEPARR_DEMO_MODE=true ghcr.io/fabsau/sweeparr:latest` and open `http://localhost:8080`. The sign-in page shows the sample credentials. Demo mode ignores deployment configuration, keeps its data in memory, and uses a simulated server. Restart it to restore the sample data. No volumes or Plex credentials are needed.
+Run `docker run --rm -p 127.0.0.1:8080:8080 -e SWEEPARR_DEMO_MODE=true ghcr.io/fabsau/sweeparr:latest` and open `http://localhost:8080`. The sign-in page shows the sample credentials. Demo mode ignores deployment configuration, keeps its data in memory, and uses a simulated server. Sample data resets automatically every 15 minutes. No volumes or Plex credentials are needed.
 
 ---
 
@@ -86,7 +86,7 @@ Enable the capabilities you actually want Plex to generate, and set their trigge
 - Disable or narrow heavy media analysis tasks (such as *Generate intro video markers*, *Generate credits markers*, *Perform extensive media analysis*, *Analyze audio tracks for loudness/sonic*) if you want **Sweeparr** to be the sole controller of disk I/O via its rolling transfer budget and playback pauses.
 
 ### 3. Plex Library Auto-Scan (*Settings → Library*)
-- When using Sweeparr's `*arr` Auto-Scan webhooks (e.g. instead of Autoscan/Autopulse), you can disable *"Scan my library automatically"* and *"Run a partial scan when changes are detected"* in Plex to avoid redundant inotify/FUSE scans on network mounts (NFS/SMB/MergerFS).
+- When using Sweeparr's `Arr` Auto-Scan webhooks (e.g. instead of Autoscan/Autopulse), you can disable *"Scan my library automatically"* and *"Run a partial scan when changes are detected"* in Plex to avoid redundant inotify/FUSE scans on network mounts (NFS/SMB/MergerFS).
 
 ---
 
@@ -95,13 +95,13 @@ Enable the capabilities you actually want Plex to generate, and set their trigge
 1. In Sweeparr, go to **Access → API Keys** and create a key with the **`webhook`** scope (optionally restricted to a specific server and/or libraries).
 2. Copy the ready-to-use URL from **API Docs** (automatically prefilled with your active server ID):
 
-### Sonarr / Radarr / Lidarr (Native `*arr` Auto-Scan)
+### Sonarr / Radarr / Lidarr (Native `Arr` Auto-Scan)
 In **Settings → Connect → Add → Webhook**:
 - **URL**: `https://sweeparr.example.com/api/v1/servers/<serverID>/webhooks/arr?api_key=swp_...`
 - **Method**: `POST`
 - **Notification Triggers**: Enable **On Import**, **On Upgrade**, and **On Rename**.
 - Click **Test** — Sweeparr returns `200 OK` immediately.
-- If your `*arr` container mount paths differ from Plex's library root paths (e.g. `/data/tv` vs `/media/tv`), add the mapping under **Settings → Webhooks & File Protection → `*arr` → Plex Path Mappings**.
+- If your `Arr` container mount paths differ from Plex's library root paths (e.g. `/data/tv` vs `/media/tv`), add the mapping under **Settings → Webhooks & File Protection → `Arr` → Plex Path Mappings**.
 
 ### Native Plex Webhook (Optional)
 In **Plex Settings → Webhooks → Add Webhook**:
@@ -157,7 +157,7 @@ Each service-account entry names a remote in the rclone configuration that point
 
 Uploads retain the local file by default. To remove it after a verified copy, set `verified_remote_mount` on the mapping to the root of the corresponding cloud-only mount. Sweeparr verifies the full contents through that mount before removing the locked local file. Give this option a separate mount with a direct view of the destination. Mount verification reads the uploaded file and can consume download bandwidth.
 
-Download clients are optional. qBittorrent uses a Web API key and supports download and upload limits. SABnzbd uses its full API key and supports download limits. RDTClient uses a username and password file and controls the Bezzad per-download limit in MiB/s. When streams fall below the configured tiers, Sweeparr restores its previous client limits. Use a single Sweeparr server configuration to control each download client and rclone instance.
+Download clients are optional. qBittorrent, Transmission and Deluge support both download and upload limits. For qBittorrent, supply a Web API key or set a username and point the secret file to its Web UI password. Transmission uses RPC credentials and Deluge uses its Web UI password. SABnzbd uses its full API key and supports download limits. RDTClient uses its native login to control the Bezzad per-download limit in MiB/s. Compatibility with other qBittorrent implementations requires the transfer-limit endpoints. When streams fall below the configured tiers, Sweeparr restores its previous client limits. Use a single Sweeparr server configuration to control each download client and rclone instance.
 
 Use **Queue local backlog** to check existing catalog items against the same source mappings. Only files present on the configured local mount are eligible. Incomplete items go through the scanner before upload. Set `active_hours` with `from_hour` and `until_hour` to limit when new transfers start, using the server's local time.
 
@@ -166,3 +166,8 @@ Optional `maintenance` jobs run on the configured rclone instance and appear in 
 - `replication` requires a `source` remote and prefix. It copies additions and changes. Set `mirror: true` and a bounded `max_deletes` to also remove extra destination files.
 - `whiteout` requires a `marker_dir` and a bounded `max_deletes`. It processes empty UnionFS markers ending in `_HIDDEN~`. A marker is removed only after its target is absent from every configured remote. Directory markers require `allow_tree_deletes: true`, and their files count against the same deletion limit.
 - Use `dry_run: true` on a maintenance job to review its behavior before enabling writes.
+
+
+Reverse proxy client addresses are trusted only when the immediate proxy is listed in `server.trusted_proxies` or `SWEEPARR_TRUSTED_PROXIES` as IP addresses or CIDRs. Configure the exact proxy network. Direct HTTP uses connection peer addresses.
+
+Transfer mappings, service account remotes, exclusions and replication or whiteout tasks can be reviewed and edited under Settings → Transfers. Credential files and shared mounts must exist in the deployment. Advanced task configuration uses validated JSON.

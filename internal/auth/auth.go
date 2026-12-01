@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -44,6 +43,7 @@ type WebAuthnChallenge struct {
 	SessionData webauthn.SessionData
 	UserID      string
 	Label       string
+	Purpose     string
 	ExpiresAt   time.Time
 }
 
@@ -55,17 +55,20 @@ type OIDCState struct {
 }
 
 type Service struct {
-	db       *db.DB
-	cfg      config.EnvConfig
-	wa       *webauthn.WebAuthn
-	oidcProv *oidc.Provider
-	oidcVer  *oidc.IDTokenVerifier
-	oauthCfg *oauth2.Config
+	db           *db.DB
+	cfg          config.EnvConfig
+	wa           *webauthn.WebAuthn
+	oidcSettings config.EnvConfig
+	oidcEnabled  bool
+	oidcManaged  bool
+	oidcVer      *oidc.IDTokenVerifier
+	oauthCfg     *oauth2.Config
 
-	mu          sync.Mutex
-	waSessions  map[string]WebAuthnChallenge
-	oidcStates  map[string]OIDCState
-	pendingTOTP map[string]string
+	mu           sync.Mutex
+	oidcUpdateMu sync.Mutex
+	waSessions   map[string]WebAuthnChallenge
+	oidcStates   map[string]OIDCState
+	pendingTOTP  map[string]string
 }
 
 func (s *Service) Env() config.EnvConfig {
@@ -90,31 +93,22 @@ func NewService(database *db.DB, cfg config.EnvConfig) (*Service, error) {
 		oidcStates:  map[string]OIDCState{},
 		pendingTOTP: map[string]string{},
 	}
-	if cfg.OIDCEnabled() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		prov, err := oidc.NewProvider(ctx, cfg.OIDCIssuer)
-		if err != nil {
-			slog.Warn("failed to initialize OIDC provider", "issuer", cfg.OIDCIssuer, "error", err)
-		} else {
-			slog.Info("initialized OIDC provider", "issuer", cfg.OIDCIssuer, "admin_groups", cfg.OIDCAdminGroups)
-			s.oidcProv = prov
-			s.oidcVer = prov.Verifier(&oidc.Config{ClientID: cfg.OIDCClientID})
-			s.oauthCfg = &oauth2.Config{
-				ClientID:     cfg.OIDCClientID,
-				ClientSecret: cfg.OIDCClientSecret,
-				RedirectURL:  cfg.OIDCRedirectURL,
-				Endpoint:     prov.Endpoint(),
-				Scopes:       []string{oidc.ScopeOpenID, "profile", "email", "groups"},
-			}
+	s.oidcManaged = cfg.ConfigManaged || cfg.OIDCEnabled()
+	if cfg.OIDCEnabled() && !cfg.DemoMode {
+		s.oidcSettings, s.oidcEnabled = cfg, true
+		if err := s.applyOIDCConfig(cfg, true, nil); err != nil {
+			slog.Warn("failed to initialize OIDC provider", "error", err)
 		}
-	} else {
+	} else if !cfg.DemoMode && !cfg.ConfigManaged {
 		s.loadStoredOIDC()
 	}
+
 	return s, nil
 }
 
 func (s *Service) OIDCConfigured() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return s.oauthCfg != nil && s.oidcVer != nil
 }
 
@@ -156,7 +150,7 @@ func (s *Service) SetupAdmin(username, password, displayName string, ip ...strin
 	if err := s.db.CreateUser(u); err != nil {
 		return nil, "", err
 	}
-	rawTok, _, err := s.issueSession(u.ID, false, ip...)
+	rawTok, _, err := s.issueSession(u.ID, "", ip...)
 	return &u, rawTok, err
 }
 
@@ -228,13 +222,17 @@ func (s *Service) LoginPassword(username, password string, ip ...string) (*db.Us
 	if err := bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password)); err != nil {
 		return nil, "", false, errors.New("invalid credentials")
 	}
-	rawTok, _, err := s.issueSession(u.ID, u.TOTPEnabled, ip...)
-	return u, rawTok, u.TOTPEnabled, err
+	stage := ""
+	if u.TOTPEnabled || u.PasskeyCount > 0 {
+		stage = "password"
+	}
+	rawTok, _, err := s.issueSession(u.ID, stage, ip...)
+	return u, rawTok, stage != "", err
 }
 
 func (s *Service) VerifyUserPassword(u *db.User, password string) error {
 	if u == nil || u.PasswordLoginDisabled || u.PasswordHash == "" {
-		return nil
+		return errors.New("No password is enabled")
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password)); err != nil {
 		return errors.New("invalid credentials")
@@ -242,7 +240,27 @@ func (s *Service) VerifyUserPassword(u *db.User, password string) error {
 	return nil
 }
 
-func (s *Service) ChangePassword(userID, currentPassword, newPassword, mfaCode, passkeyChallengeID string, passkeyAssertion []byte, r *http.Request) error {
+// VerifyCredentialRemoval checks every sign-in factor the account has enrolled.
+func (s *Service) VerifyCredentialRemoval(u *db.User, password, code, challengeID string, assertion []byte, r *http.Request) error {
+	if u.HasPassword {
+		if err := s.VerifyUserPassword(u, password); err != nil {
+			return errors.New("Password confirmation required")
+		}
+	}
+	if u.TOTPEnabled && !s.VerifyTOTPCode(u, code) {
+		return errors.New("Authenticator code required")
+	}
+	if u.PasskeyCount > 0 {
+		if err := s.FinishPasskeyStepUp(u, challengeID, assertion, r); err != nil {
+			return errors.New("Passkey verification required")
+		}
+	} else if !u.HasPassword && !u.TOTPEnabled {
+		return errors.New("No credential available to verify this change")
+	}
+	return nil
+}
+
+func (s *Service) ChangePassword(userID, currentPassword, newPassword, mfaCode, passkeyChallengeID string, passkeyAssertion []byte, r *http.Request, policy *db.PasskeyPolicy) error {
 	u, err := s.db.GetUserByID(userID)
 	if err != nil || u == nil {
 		return errors.New("user not found")
@@ -255,9 +273,14 @@ func (s *Service) ChangePassword(userID, currentPassword, newPassword, mfaCode, 
 			return errors.New("current password is incorrect")
 		}
 	}
-	pks, _ := s.db.ListPasskeysByUser(userID)
-	mfas, _ := s.db.ListUserMFA(userID)
-	if u.TOTPEnabled || len(mfas) > 0 || len(pks) > 0 {
+	if !u.HasPassword && u.PasskeyCount > 0 {
+		if u.TOTPEnabled && (u.PasskeyRequireMFA || u.RequireMFA) && !s.VerifyTOTPCode(u, mfaCode) {
+			return errors.New("Authenticator code required")
+		}
+		if err := s.FinishPasskeyStepUp(u, passkeyChallengeID, passkeyAssertion, r); err != nil {
+			return errors.New("Passkey verification is required to set a new password")
+		}
+	} else if u.TOTPEnabled || u.PasskeyCount > 0 {
 		verified := false
 		if strings.TrimSpace(mfaCode) != "" && s.VerifyTOTPCode(u, mfaCode) {
 			verified = true
@@ -275,11 +298,7 @@ func (s *Service) ChangePassword(userID, currentPassword, newPassword, mfaCode, 
 	if err != nil {
 		return err
 	}
-	if err := s.db.UpdateUserPassword(userID, string(hash)); err != nil {
-		return err
-	}
-	_ = s.db.DeleteUserSessions(userID)
-	return nil
+	return s.db.UpdateUserPassword(userID, u.PasswordHash, string(hash), policy)
 }
 
 func (s *Service) pruneChallengesLocked() {
@@ -296,22 +315,27 @@ func (s *Service) pruneChallengesLocked() {
 	}
 }
 
-func (s *Service) issueSession(userID string, mfaPending bool, ip ...string) (string, *db.Session, error) {
+func (s *Service) issueSession(userID string, mfaStage string, ip ...string) (string, *db.Session, error) {
 	s.db.PruneExpiredSessions()
 	raw, hash, err := crypto.RandomToken(32)
 	if err != nil {
 		return "", nil, err
 	}
-	clientIP := ""
+	clientIP, userAgent := "", ""
 	if len(ip) > 0 {
 		clientIP = ip[0]
+	}
+	if len(ip) > 1 {
+		userAgent = config.SanitizeText(ip[1], 512)
 	}
 	sess := db.Session{
 		ID:         uuid.NewString(),
 		UserID:     userID,
 		TokenHash:  hash,
 		IPAddress:  clientIP,
-		MFAPending: mfaPending,
+		UserAgent:  userAgent,
+		MFAStage:   mfaStage,
+		MFAPending: mfaStage != "",
 		ExpiresAt:  time.Now().Add(s.SessionTTL()).Unix(),
 		CreatedAt:  time.Now().Unix(),
 	}
@@ -337,28 +361,6 @@ func (s *Service) IsSessionIPBindingEnabled() bool {
 		return false
 	}
 	return true
-}
-
-func RequestClientIP(r *http.Request) string {
-	if r == nil {
-		return ""
-	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		host = r.RemoteAddr
-	}
-	peerIP := net.ParseIP(host)
-	if peerIP != nil && (peerIP.IsLoopback() || peerIP.IsPrivate()) {
-		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			if candidate := strings.TrimSpace(strings.Split(xff, ",")[0]); net.ParseIP(candidate) != nil {
-				return candidate
-			}
-		}
-		if xrip := strings.TrimSpace(r.Header.Get("X-Real-IP")); net.ParseIP(xrip) != nil {
-			return xrip
-		}
-	}
-	return host
 }
 
 func secureSessionCookie(r *http.Request) bool {
@@ -467,17 +469,52 @@ func (s *Service) VerifyTOTPCode(u *db.User, code string) bool {
 	return false
 }
 
-func (s *Service) VerifyLoginTOTP(r *http.Request, code string) (*db.User, error) {
+func (s *Service) pendingLogin(r *http.Request) (*db.User, *db.Session, error) {
 	c, err := r.Cookie(SessionCookieName)
 	if err != nil || c.Value == "" {
-		return nil, errors.New("authentication failed")
+		return nil, nil, errors.New("authentication failed")
 	}
-	sess, err := s.db.GetSessionByTokenHash(crypto.HashToken(c.Value))
-	if err != nil || sess == nil || sess.ExpiresAt < time.Now().Unix() {
-		return nil, errors.New("authentication failed")
+	tokenHash := crypto.HashToken(c.Value)
+	sess, err := s.db.GetSessionByTokenHash(tokenHash)
+	if err != nil || sess == nil || sess.ExpiresAt <= time.Now().Unix() || !sess.MFAPending {
+		return nil, nil, errors.New("authentication failed")
+	}
+	if s.sessionIPMismatch(r, sess) {
+		_ = s.db.DeleteSessionByTokenHash(tokenHash)
+		return nil, nil, errors.New("authentication failed")
 	}
 	u, err := s.db.GetUserByID(sess.UserID)
-	if err != nil || u == nil || !u.TOTPEnabled {
+	if err != nil || u == nil {
+		return nil, nil, errors.New("authentication failed")
+	}
+	return u, sess, nil
+}
+
+func (s *Service) sessionIPMismatch(r *http.Request, sess *db.Session) bool {
+	if !s.IsSessionIPBindingEnabled() || sess.IPAddress == "" {
+		return false
+	}
+	ip := RequestClientIP(r)
+	return ip != "" && ip != sess.IPAddress
+}
+
+func (s *Service) CanVerifyLoginPasskey(r *http.Request) bool {
+	u, sess, err := s.pendingLogin(r)
+	return err == nil && sess.MFAStage == "password" && u.PasskeyCount > 0
+}
+
+func (s *Service) CanVerifyLoginTOTP(r *http.Request) bool {
+	u, sess, err := s.pendingLogin(r)
+	return err == nil && allowsLoginTOTP(u, sess)
+}
+
+func allowsLoginTOTP(u *db.User, sess *db.Session) bool {
+	return u.TOTPEnabled && !(sess.MFAStage == "password" && u.RequirePasskey && u.PasskeyCount > 0)
+}
+
+func (s *Service) VerifyLoginTOTP(r *http.Request, code string) (*db.User, error) {
+	u, sess, err := s.pendingLogin(r)
+	if err != nil || !allowsLoginTOTP(u, sess) {
 		return nil, errors.New("authentication failed")
 	}
 	if !s.VerifyTOTPCode(u, code) {
@@ -489,23 +526,25 @@ func (s *Service) VerifyLoginTOTP(r *http.Request, code string) (*db.User, error
 	return u, nil
 }
 
-func (s *Service) DisableTOTP(u *db.User, code string) error {
-	if !u.TOTPEnabled {
-		return nil
-	}
-	if !s.VerifyTOTPCode(u, code) {
-		return errors.New("invalid authenticator code")
-	}
-	mfas, _ := s.db.ListUserMFA(u.ID)
-	for _, m := range mfas {
-		_ = s.db.DeleteUserMFA(u.ID, m.ID)
-	}
-	return s.db.SetUserTOTP(u.ID, "", false)
-}
-
 // --- API Keys & Middleware ---
 
 func (s *Service) CreateAPIKey(userID, name string, scopes []string, allowedServers []string, allowedLibraries []string, expiresAt ...int64) (rawKey string, rec db.APIKey, err error) {
+	expires := int64(0)
+	if len(expiresAt) > 0 {
+		expires = expiresAt[0]
+	}
+	return s.CreateScopedAPIKey(userID, name, scopes, allowedServers, allowedLibraries, nil, expires)
+}
+
+// LibraryGrant identifies a library within a specific media server.
+type LibraryGrant struct {
+	ServerID string `json:"server_id"`
+	Library  string `json:"library"`
+}
+
+const libraryGrantSeparator = "\x1f"
+
+func (s *Service) CreateScopedAPIKey(userID, name string, scopes, allowedServers, allowedLibraries []string, grants []LibraryGrant, expiresAt int64) (rawKey string, rec db.APIKey, err error) {
 	if strings.TrimSpace(name) == "" {
 		return "", db.APIKey{}, errors.New("API key name is required")
 	}
@@ -531,9 +570,8 @@ func (s *Service) CreateAPIKey(userID, name string, scopes []string, allowedServ
 	if libs == nil {
 		libs = []string{}
 	}
-	var exp int64
-	if len(expiresAt) > 0 && expiresAt[0] > 0 {
-		exp = expiresAt[0]
+	for _, grant := range grants {
+		libs = append(libs, libraryGrantSeparator+grant.ServerID+libraryGrantSeparator+grant.Library)
 	}
 	randPart, _, err := crypto.RandomToken(24)
 	if err != nil {
@@ -549,7 +587,7 @@ func (s *Service) CreateAPIKey(userID, name string, scopes []string, allowedServ
 		Scopes:           scopes,
 		AllowedServers:   servers,
 		AllowedLibraries: libs,
-		ExpiresAt:        exp,
+		ExpiresAt:        expiresAt,
 		CreatedAt:        time.Now().Unix(),
 	}
 	if err := s.db.CreateAPIKey(rec); err != nil {
@@ -576,8 +614,15 @@ func (s *Service) Authenticate(r *http.Request) (*db.User, []string, []string, [
 			}
 			u, err := s.db.GetUserByID(k.UserID)
 			if err == nil && u != nil {
+				granted := scopesForRole(u.Role)
+				scopes := make([]string, 0, len(k.Scopes))
+				for _, scope := range k.Scopes {
+					if hasScope(granted, scope) {
+						scopes = append(scopes, scope)
+					}
+				}
 				s.db.TouchAPIKey(k.ID)
-				return u, k.Scopes, k.AllowedServers, k.AllowedLibraries, false, false
+				return u, scopes, k.AllowedServers, k.AllowedLibraries, false, false
 			}
 		}
 		return nil, nil, nil, nil, false, false
@@ -607,21 +652,33 @@ func (s *Service) Authenticate(r *http.Request) (*db.User, []string, []string, [
 	if sess.MFAPending {
 		return u, nil, nil, nil, true, true
 	}
-	scopes := []string{"read"}
-	switch u.Role {
+	return u, scopesForRole(u.Role), nil, nil, false, true
+}
+
+func scopesForRole(role string) []string {
+	switch role {
 	case RoleAdmin:
-		scopes = []string{"read", "scan", "webhook", "admin"}
+		return []string{"read", "scan", "webhook", "admin"}
 	case RoleOperator:
-		scopes = []string{"read", "scan", "webhook"}
+		return []string{"read", "scan", "webhook"}
+	default:
+		return []string{"read"}
 	}
-	return u, scopes, nil, nil, false, true
+}
+
+func (s *Service) RequireSession(next http.Handler) http.Handler {
+	return s.requireAuth("", true)(next)
 }
 
 func (s *Service) RequireSessionOrAPIKey(requiredScope string) func(http.Handler) http.Handler {
+	return s.requireAuth(requiredScope, false)
+}
+
+func (s *Service) requireAuth(requiredScope string, sessionOnly bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			u, scopes, keyServers, keyLibs, mfaPending, isCookie := s.Authenticate(r)
-			if u == nil {
+			if u == nil || (sessionOnly && !isCookie) {
 				http.Error(w, `{"detail":"Authentication required"}`, http.StatusUnauthorized)
 				return
 			}
@@ -713,14 +770,32 @@ func LibraryRestricted(ctx context.Context) bool {
 	return len(KeyAllowedLibrariesFromContext(ctx)) > 0
 }
 
-// CanAccessLibraryForRequest enforces an API key's allowed_libraries restriction (empty = all libraries).
-func CanAccessLibraryForRequest(ctx context.Context, library string) bool {
-	libs := KeyAllowedLibrariesFromContext(ctx)
-	if len(libs) == 0 {
+func KeyAllowedLibrariesForServer(ctx context.Context, serverID string) []string {
+	var libraries []string
+	for _, entry := range KeyAllowedLibrariesFromContext(ctx) {
+		if scoped, ok := strings.CutPrefix(entry, libraryGrantSeparator); ok {
+			id, library, valid := strings.Cut(scoped, libraryGrantSeparator)
+			if valid && id == serverID {
+				libraries = append(libraries, library)
+			}
+		} else {
+			libraries = append(libraries, entry)
+		}
+	}
+	return libraries
+}
+
+// CanAccessLibraryForRequest checks both legacy grants and explicit server/library pairs.
+func CanAccessLibraryForRequest(ctx context.Context, library string, serverID ...string) bool {
+	if !LibraryRestricted(ctx) {
 		return true
 	}
-	for _, l := range libs {
-		if l == "*" || strings.EqualFold(l, library) {
+	id := ""
+	if len(serverID) != 0 {
+		id = serverID[0]
+	}
+	for _, entry := range KeyAllowedLibrariesForServer(ctx, id) {
+		if entry == "*" || strings.EqualFold(entry, library) {
 			return true
 		}
 	}

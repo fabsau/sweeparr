@@ -117,16 +117,6 @@ func (c *UploadConfig) Validate() error {
 			}
 		}
 	}
-	previous := -1
-	if len(c.StreamLimits) > 20 {
-		return fmt.Errorf("uploads.stream_limits supports up to 20 tiers")
-	}
-	for _, rate := range c.StreamLimits {
-		if rate.Streams <= previous || rate.UploadKiBps < 0 || rate.UploadKiBps > 1024*1024 || rate.DownloadKiBps < 0 || rate.DownloadKiBps > 1024*1024 || rate.TorrentUploadKiBps < 0 || rate.TorrentUploadKiBps > 1024*1024 || rate.RDTDownloadMiBps < 0 || rate.RDTDownloadMiBps > 1024 {
-			return fmt.Errorf("uploads.stream_limits requires ascending stream thresholds and valid speeds")
-		}
-		previous = rate.Streams
-	}
 	if len(c.DownloadClients) > 8 {
 		return fmt.Errorf("uploads.download_clients supports up to 8 clients")
 	}
@@ -137,11 +127,13 @@ func (c *UploadConfig) Validate() error {
 		if !uploadRemoteName.MatchString(client.Name) || clientNames[client.Name] {
 			return fmt.Errorf("uploads.download_clients: client names must be unique")
 		}
-		if client.Kind != "qbittorrent" && client.Kind != "sabnzbd" && client.Kind != "rdtclient" {
+		switch client.Kind {
+		case "qbittorrent", "sabnzbd", "rdtclient", "transmission", "deluge":
+		default:
 			return fmt.Errorf("uploads.download_clients[%d]: unsupported client kind", i)
 		}
-		if client.Kind == "rdtclient" && (strings.TrimSpace(client.Username) == "" || HasControlChars(client.Username)) {
-			return fmt.Errorf("uploads.download_clients[%d]: RDTClient username is required", i)
+		if HasControlChars(client.Username) || ((client.Kind == "rdtclient" || client.Kind == "transmission") && strings.TrimSpace(client.Username) == "") {
+			return fmt.Errorf("uploads.download_clients[%d]: invalid or missing client username", i)
 		}
 		client.URL, err = ValidateHTTPURL(client.URL, false)
 		if err != nil || clientURLs[client.URL] || client.URL == c.RcloneURL {
@@ -153,11 +145,31 @@ func (c *UploadConfig) Validate() error {
 		}
 		clientNames[client.Name], clientURLs[client.URL] = true, true
 	}
-	if c.MinAgeSeconds < 0 || c.MinAgeSeconds > 86400 || c.MaxAttempts < 0 || c.MaxAttempts > 20 {
-		return fmt.Errorf("uploads minimum age or retry limit is out of range")
-	}
 	if c.MaxAttempts == 0 {
 		c.MaxAttempts = 6
 	}
+	if err := ValidateTransferLimits(c.MinAgeSeconds, c.MaxAttempts, c.Hours, c.StreamLimits); err != nil {
+		return err
+	}
 	return c.validateMaintenance()
+}
+
+func ValidateTransferLimits(minAge, attempts int, hours *UploadHours, limits []UploadRate) error {
+	if minAge < 0 || minAge > 86400 || attempts < 1 || attempts > 20 {
+		return fmt.Errorf("uploads minimum age or retry limit is out of range")
+	}
+	if hours != nil && (hours.From < 0 || hours.From > 23 || hours.Until < 0 || hours.Until > 23 || hours.From == hours.Until) {
+		return fmt.Errorf("uploads.active_hours requires distinct hours from 0 to 23")
+	}
+	previous := -1
+	if len(limits) > 20 {
+		return fmt.Errorf("uploads.stream_limits supports up to 20 tiers")
+	}
+	for _, rate := range limits {
+		if rate.Streams <= previous || rate.UploadKiBps < 0 || rate.UploadKiBps > 1024*1024 || rate.DownloadKiBps < 0 || rate.DownloadKiBps > 1024*1024 || rate.TorrentUploadKiBps < 0 || rate.TorrentUploadKiBps > 1024*1024 || rate.RDTDownloadMiBps < 0 || rate.RDTDownloadMiBps > 1024 {
+			return fmt.Errorf("uploads.stream_limits requires ascending stream thresholds and valid speeds")
+		}
+		previous = rate.Streams
+	}
+	return nil
 }

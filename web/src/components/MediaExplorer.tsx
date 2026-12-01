@@ -5,7 +5,8 @@ import { formatItemTitle, serverApi, serverPath, useDebouncedValue } from "../ap
 import { useLocaleFormat } from "../utils/format";
 import { stripControlChars } from "../utils/sanitize";
 import { InfoPopover, PaginationBar } from "./Controls";
-import { DataTableHead, TableColumnMenu, sortBy, useTableLayout, useTableText, type TableFilter } from "./DataTable";
+import { ScanFailurePopover } from "./ScanFailurePopover";
+import { DataTableHead, TableTools, sortBy, useTableLayout, useTableText, type TableFilter } from "./DataTable";
 import { runItemSelectionAction, TableSelectionBar, useTableSelection } from "./TableSelection";
 import type { GroupRow, LibrarySummary, MediaItem } from "../types";
 
@@ -263,12 +264,8 @@ export function MediaExplorer({
         />
 
         <div className="action-group">
-          <TableColumnMenu key={viewMode} layout={viewMode === "grouped" ? groupLayout : itemLayout} />
-          {(libFilters.length > 0 || statusFilters.length > 0 || capFilters.length > 0 || columnText.active || search !== "" || sort !== "season_first") && (
-            <button
-              type="button"
-              className="btn btn-sm btn-ghost"
-              onClick={() => {
+
+          <TableTools layout={viewMode === "grouped" ? groupLayout : itemLayout} reset={{ active: libFilters.length > 0 || statusFilters.length > 0 || capFilters.length > 0 || columnText.active || search !== "" || sort !== "season_first", onReset: () => {
                 setSearch("");
                 columnText.clear();
                 setLibFilters([]);
@@ -276,11 +273,7 @@ export function MediaExplorer({
                 setCapFilters([]);
                 setSort("season_first");
                 setPage(1);
-              }}
-            >
-              {t("explorer.reset_filters")}
-            </button>
-          )}
+              } }} />
           <button
             type="button"
             className={`btn btn-sm ${viewMode === "flat" ? "btn-primary" : ""}`}
@@ -397,17 +390,6 @@ export function MediaExplorer({
                     return true;
                   });
                   const hasRetryInfo = (it.status === "retry" || it.status === "exhausted") && (it.attempts > 0 || it.last_error);
-                  const cleanLabel = (s: string) => s.replace(/[:：]\s*$/, "").trim();
-                  const retryRows: { label: string; value: string }[] = [];
-                  if (it.last_error) {
-                    retryRows.push({ label: cleanLabel(t("explorer.reason")), value: it.last_error });
-                  }
-                  if (it.updated_at) {
-                    retryRows.push({ label: cleanLabel(t("explorer.last_run")), value: formatDateTime(it.updated_at) });
-                  }
-                  if (it.next_retry_at) {
-                    retryRows.push({ label: cleanLabel(t("explorer.next_retry")), value: formatDateTime(it.next_retry_at) });
-                  }
 
                   return (
                     <tr key={it.key} {...selection.rowProps(row)}>
@@ -427,7 +409,8 @@ export function MediaExplorer({
                             {it.attempts > 0 && (it.status === "retry" || it.status === "exhausted") && (
                               <span className="tabular-nums small">×{fmtNum(it.attempts)}</span>
                             )}
-                            {hasRetryInfo && <InfoPopover title={t(statusKey)} rows={retryRows} />}
+                            {hasRetryInfo && <ScanFailurePopover key={serverId} serverId={serverId} itemKey={it.key}
+                              error={it.last_error} finishedAt={it.updated_at} nextRetryAt={it.next_retry_at} />}
                           </div>
                         </td>,
                         capability: <td key="capability">
@@ -528,7 +511,7 @@ export function MediaExplorer({
         totalPages={totalPages}
         pageSize={pageSize}
         total={total}
-        unitLabel={viewMode === "grouped" ? t("pagination.groups") : t("pagination.items")}
+        unitLabel={t(viewMode === "grouped" ? "pagination.groups" : "pagination.items", { count: total })}
         fmtNum={fmtNum}
         onPageChange={setPage}
         onPageSizeChange={setPageSize}

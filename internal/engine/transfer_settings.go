@@ -1,0 +1,82 @@
+package engine
+
+import (
+	"encoding/json"
+	"errors"
+
+	"github.com/fabsau/sweeparr/internal/config"
+)
+
+// TransferTuning is the subset of transfer policy that can be changed without
+// granting access to a new host, credential file or filesystem path.
+type TransferTuning struct {
+	Mappings      []config.UploadMapping     `json:"mappings,omitempty"`
+	Maintenance   []config.UploadMaintenance `json:"maintenance,omitempty"`
+	MinAgeSeconds int                        `json:"minimum_age_seconds"`
+	MaxAttempts   int                        `json:"max_attempts"`
+	Hours         *config.UploadHours        `json:"active_hours"`
+	StreamLimits  []config.UploadRate        `json:"stream_limits"`
+}
+
+func (p TransferTuning) apply(base *config.UploadConfig) (*config.UploadConfig, error) {
+	if base == nil || !base.Enabled {
+		return nil, errors.New("transfer settings require an enabled deployment configuration")
+	}
+	if err := config.ValidateTransferLimits(p.MinAgeSeconds, p.MaxAttempts, p.Hours, p.StreamLimits); err != nil {
+		return nil, err
+	}
+	out := *base
+	out.MinAgeSeconds = p.MinAgeSeconds
+	out.MaxAttempts = p.MaxAttempts
+	out.Hours = p.Hours
+	out.StreamLimits = p.StreamLimits
+	if p.Mappings != nil {
+		out.Mappings = p.Mappings
+	}
+	if p.Maintenance != nil {
+		out.Maintenance = p.Maintenance
+	}
+	if err := out.Validate(); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (w *ServerWorker) TransferSettings() *config.UploadConfig {
+	cfg := w.getCfgSnapshot().Uploads
+	if cfg == nil {
+		return nil
+	}
+	out := *cfg
+	out.RcloneSecretFile = ""
+	out.DownloadClients = append([]config.DownloadClient(nil), cfg.DownloadClients...)
+	for i := range out.DownloadClients {
+		out.DownloadClients[i].SecretFile = ""
+	}
+	return &out
+}
+
+func (w *ServerWorker) transferTuningKey() string { return "transfer_tuning:" + w.rec.ID }
+
+func (w *ServerWorker) SetTransferTuning(policy TransferTuning) error {
+	w.mu.Lock()
+	if w.ctx.Err() != nil {
+		w.mu.Unlock()
+		return errors.New("server is stopping")
+	}
+	next, err := policy.apply(w.cfg.Uploads)
+	if err != nil {
+		w.mu.Unlock()
+		return err
+	}
+	content, _ := json.Marshal(policy)
+	if err := w.db.SetAppSetting(w.transferTuningKey(), string(content)); err != nil {
+		w.mu.Unlock()
+		return errors.New("could not save transfer settings")
+	}
+	w.cfg.Uploads = next
+	w.mu.Unlock()
+	w.NotifyUploads()
+	w.bumpVersion(false)
+	return nil
+}

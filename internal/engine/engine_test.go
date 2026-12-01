@@ -104,7 +104,7 @@ func (m *mockMediaAdapter) FetchThumb(context.Context, string) ([]byte, string, 
 	return nil, "", nil
 }
 
-func newTestWorker(t *testing.T, adapter *mockMediaAdapter, cfg config.ScannerConfig) (*ServerWorker, *db.DB) {
+func newTestWorker(t testing.TB, adapter media.Adapter, cfg config.ScannerConfig) (*ServerWorker, *db.DB) {
 	t.Helper()
 	database, err := db.Open(filepath.Join(t.TempDir(), "engine.db"))
 	if err != nil {
@@ -273,8 +273,8 @@ func TestArrAutoscanSeasonCoalescingAndPickup(t *testing.T) {
 	cfg.WebhookPickupWaitSeconds = 2
 	cfg.ArrPathMappings = []config.PathMapping{{Remote: "/data/tv", Local: "/0/series"}}
 	wk, database := newTestWorker(t, adapter, cfg)
-	go wk.arrLoop()
-	t.Cleanup(func() { close(wk.stopCh) })
+	wk.work.Go(wk.arrLoop)
+	t.Cleanup(wk.Stop)
 
 	// Two episodes arrive from Sonarr using /data/tv -> rewritten to /0/series -> coalesced into 1 trigger!
 	res1, err := wk.SubmitArrEvent(context.Background(), "Sonarr", "sonarr", "", []string{"/data/tv/Andor/Season 01/S01E01.mkv"}, []string{"Andor"})

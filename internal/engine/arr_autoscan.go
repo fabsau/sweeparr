@@ -13,7 +13,7 @@ import (
 	"github.com/fabsau/sweeparr/internal/media"
 )
 
-// PendingArrTrigger tracks a debounced/coalesced *arr directory refresh + capability scan batch.
+// PendingArrTrigger tracks a debounced/coalesced Arr directory refresh + capability scan batch.
 type PendingArrTrigger struct {
 	ID          string   `json:"id"`
 	Source      string   `json:"source"`
@@ -30,7 +30,7 @@ type PendingArrTrigger struct {
 	files map[string]struct{}
 }
 
-// ArrSubmitResult summarizes how an incoming *arr webhook batch was accepted/coalesced.
+// ArrSubmitResult summarizes how an incoming Arr webhook batch was accepted/coalesced.
 type ArrSubmitResult struct {
 	Accepted  bool                `json:"accepted"`
 	Coalesced bool                `json:"coalesced"`
@@ -54,7 +54,7 @@ func normalizeArrPath(raw string, mappings []config.PathMapping) string {
 	if p == "" {
 		return ""
 	}
-	// Apply longest-prefix *arr -> Plex mapping
+	// Apply longest-prefix Arr -> Plex mapping
 	bestLen := 0
 	mapped := p
 	for _, m := range mappings {
@@ -123,10 +123,10 @@ func (w *ServerWorker) getCfgSnapshot() config.ScannerConfig {
 // SubmitArrEvent coalesces incoming Sonarr/Radarr/Lidarr/script paths by (library, directory)
 // with a sliding debounce window so full season or album imports trigger ONE targeted Plex refresh
 // followed by automatic capability analysis of all picked-up items.
-func (w *ServerWorker) SubmitArrEvent(ctx context.Context, source, actor, libraryHint string, rawPaths []string, titles []string) (ArrSubmitResult, error) {
+func (w *ServerWorker) SubmitArrEvent(ctx context.Context, source, actor, libraryHint string, rawPaths []string, titles []string, libraryAccess ...func(string) bool) (ArrSubmitResult, error) {
 	cfg := w.getCfgSnapshot()
 	if !cfg.ArrAutoscanEnabled {
-		return ArrSubmitResult{Accepted: false}, fmt.Errorf("*arr auto-scan is disabled for this server")
+		return ArrSubmitResult{Accepted: false}, fmt.Errorf("Arr auto-scan is disabled for this server")
 	}
 	if strings.TrimSpace(source) == "" {
 		source = "Arr"
@@ -140,6 +140,10 @@ func (w *ServerWorker) SubmitArrEvent(ctx context.Context, source, actor, librar
 		return ArrSubmitResult{}, fmt.Errorf("fetch media server libraries: %w", err)
 	}
 
+	canAccess := func(section media.Section) bool {
+		return len(libraryAccess) == 0 || libraryAccess[0](section.Title)
+	}
+
 	// Group paths by (sectionKey, targetDir)
 	type groupKey struct {
 		sec media.Section
@@ -151,7 +155,7 @@ func (w *ServerWorker) SubmitArrEvent(ctx context.Context, source, actor, librar
 	}{}
 
 	if len(rawPaths) == 0 && strings.TrimSpace(libraryHint) != "" {
-		if sec, ok := matchSectionForPath(sections, "", libraryHint); ok {
+		if sec, ok := matchSectionForPath(sections, "", libraryHint); ok && canAccess(sec) {
 			id := sec.Key + "|"
 			grouped[id] = &struct {
 				key   groupKey
@@ -167,7 +171,7 @@ func (w *ServerWorker) SubmitArrEvent(ctx context.Context, source, actor, librar
 		}
 		dir := dirForArrPath(mapped)
 		sec, ok := matchSectionForPath(sections, dir, libraryHint)
-		if !ok {
+		if !ok || !canAccess(sec) {
 			continue
 		}
 		id := sec.Key + "|" + dir
@@ -280,7 +284,7 @@ func containsString(list []string, target string) bool {
 	return false
 }
 
-// ListPendingArrTriggers returns a sorted snapshot of active/debouncing *arr triggers.
+// ListPendingArrTriggers returns a sorted snapshot of active/debouncing Arr triggers.
 func (w *ServerWorker) ListPendingArrTriggers() []PendingArrTrigger {
 	w.arrMu.Lock()
 	defer w.arrMu.Unlock()
@@ -302,7 +306,7 @@ func (w *ServerWorker) ListPendingArrTriggers() []PendingArrTrigger {
 	return out
 }
 
-// FlushArrTriggers immediately fires all pending debounced *arr triggers without waiting for countdown.
+// FlushArrTriggers immediately fires all pending debounced Arr triggers without waiting for countdown.
 func (w *ServerWorker) FlushArrTriggers() int {
 	now := time.Now().Unix()
 	flushed := 0
@@ -357,12 +361,12 @@ func (w *ServerWorker) processReadyArrTriggers() {
 
 	for _, tr := range ready {
 		w.bumpVersion(false)
-		go w.executeArrTrigger(tr)
+		w.work.Go(func() { w.executeArrTrigger(tr) })
 	}
 }
 
 func (w *ServerWorker) executeArrTrigger(tr *PendingArrTrigger) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(w.ctx, 3*time.Minute)
 	defer cancel()
 
 	cfg := w.getCfgSnapshot()

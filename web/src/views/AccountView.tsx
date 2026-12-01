@@ -1,3 +1,4 @@
+import { ModalShell } from "../components/Modals";
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
@@ -20,10 +21,11 @@ export function AccountView({
   oidcEnabled?: boolean;
   onDirtyChange?: (dirty: boolean) => void;
   onUserRefresh: () => Promise<void>;
-  toast: (msg: string) => void;
+  toast: (msg: string, tone?: "success" | "error" | "info") => void;
 }) {
   const { t } = useTranslation();
   const { fmtDate, fmtNum } = useLocaleFormat();
+  const hasPassword = user.has_password ?? !user.password_login_disabled;
   const [curPw, setCurPw] = useState("");
   const [newPw, setNewPw] = useState("");
   const [pwMfaCode, setPwMfaCode] = useState("");
@@ -42,9 +44,21 @@ export function AccountView({
     title: string;
     message: string;
     needPassword?: boolean;
-    onConfirm: (pw: string) => Promise<void>;
+    needMfa?: boolean;
+    onConfirm: (pw: string, mfa: string) => Promise<void>;
   } | null>(null);
   const [confirmPw, setConfirmPw] = useState("");
+  const [confirmMfa, setConfirmMfa] = useState("");
+  const [confirmBusy, setConfirmBusy] = useState(false);
+  const [enablePassword, setEnablePassword] = useState(false);
+  const [passkeyMfa, setPasskeyMfa] = useState(Boolean(user.passkey_require_mfa));
+  const [directPasskey, setDirectPasskey] = useState(Boolean(user.allow_direct_passkey));
+  const [disablePassword, setDisablePassword] = useState(false);
+  const hasMfa = mfaKeys.length > 0 || user.totp_enabled;
+  const passkeyPolicyDirty = passkeyMfa !== Boolean(user.passkey_require_mfa) || directPasskey !== Boolean(user.allow_direct_passkey);
+  const policyDirty = disablePassword || passkeyPolicyDirty;
+  const lastPasskeyRequired = passkeys.length <= 1 && (user.password_login_disabled || user.require_passkey || (!hasPassword && !user.oidc_linked));
+  const lastMfaRequired = mfaKeys.length <= 1 && (user.require_mfa || user.passkey_require_mfa);
 
   async function load() {
     const [m, p] = await Promise.all([
@@ -72,9 +86,9 @@ export function AccountView({
   }, []);
 
   useEffect(() => {
-    onDirtyChange?.(Boolean(curPw || newPw || pwMfaCode || renameTarget || mfaSetup));
+    onDirtyChange?.(Boolean(curPw || newPw || pwMfaCode || renameTarget || mfaSetup || policyDirty || enablePassword));
     return () => onDirtyChange?.(false);
-  }, [curPw, newPw, pwMfaCode, renameTarget, mfaSetup, onDirtyChange]);
+  }, [curPw, newPw, pwMfaCode, renameTarget, mfaSetup, policyDirty, enablePassword, onDirtyChange]);
 
   async function getPasskeyStepUp() {
     const begin = await api<{
@@ -88,49 +102,46 @@ export function AccountView({
   async function handlePasswordChange(e: React.FormEvent) {
     e.preventDefault();
     try {
-      if ((mfaKeys.length > 0 || passkeys.length > 0) && !pwMfaCode.trim() && passkeys.length > 0) {
-        const step = await getPasskeyStepUp();
-        await api("/api/auth/password", "POST", {
-          current_password: curPw,
-          new_password: newPw,
-          mfa_code: pwMfaCode.trim(),
-          ...step,
+      if (disablePassword) {
+        setConfirmPw("");
+        setConfirmAction({
+          open: true,
+          title: t("security.disable_pw_title"),
+          message: t("security.disable_pw_irreversible"),
+          needPassword: true,
+          onConfirm: async (pw) => {
+            await api("/api/auth/password-login", "POST", { disabled: true, password: pw });
+            setDisablePassword(false);
+            if (passkeyPolicyDirty) {
+              await api("/api/auth/mfa-policy", "POST", { passkey_require_mfa: passkeyMfa, allow_direct_passkey: directPasskey });
+            }
+            await onUserRefresh();
+          },
         });
-      } else {
-        await api("/api/auth/password", "POST", {
-          current_password: curPw,
-          new_password: newPw,
-          mfa_code: pwMfaCode.trim(),
-        });
+        return;
       }
+      if (passkeyPolicyDirty && !newPw) {
+        await api("/api/auth/mfa-policy", "POST", { passkey_require_mfa: passkeyMfa, allow_direct_passkey: directPasskey });
+        await onUserRefresh();
+      }
+      if (!newPw) return;
+      const needsPasskey = passkeys.length > 0 && (!hasPassword || !pwMfaCode.trim());
+      const step = needsPasskey ? await getPasskeyStepUp() : {};
+      await api("/api/auth/password", "POST", {
+        current_password: curPw,
+        new_password: newPw,
+        mfa_code: pwMfaCode.trim(),
+        policy: passkeyPolicyDirty ? { passkey_require_mfa: passkeyMfa, allow_direct_passkey: directPasskey } : undefined,
+        ...step,
+      });
       setCurPw("");
       setNewPw("");
       setPwMfaCode("");
-      toast("Password updated — please sign in again");
+      setEnablePassword(false);
+      toast(t("security.password_saved"), "success");
       await onUserRefresh();
     } catch (err) {
       toast((err as Error).message);
-    }
-  }
-
-  async function togglePasswordLogin(disable: boolean) {
-    if (disable) {
-      setConfirmPw("");
-      setConfirmAction({
-        open: true,
-        title: t("security.disable_pw_title"),
-        message: t("security.disable_pw_msg"),
-        needPassword: true,
-        onConfirm: async (pw) => {
-          await api("/api/auth/password-login", "POST", { disabled: true, password: pw });
-          toast("Password login disabled");
-          await onUserRefresh();
-        },
-      });
-    } else {
-      await api("/api/auth/password-login", "POST", { disabled: false, password: "" });
-      toast("Password login enabled");
-      await onUserRefresh();
     }
   }
 
@@ -184,64 +195,53 @@ export function AccountView({
           <h3>{t("security.account_pw")}</h3>
           <InfoPopover title={t("security.account_pw")} text={t("account.password.tip")} />
         </div>
-        <form onSubmit={handlePasswordChange} style={{ display: "flex", flexDirection: "column", gap: 10, maxWidth: 460 }}>
-          {!user.password_login_disabled && (
-            <input
-              type="password"
-              aria-label={t("security.current_pw")}
-              placeholder={t("security.current_pw")}
-              value={curPw}
-              onChange={(e) => setCurPw(e.target.value)}
-              required
-            />
-          )}
-          <input
-            type="password"
-            aria-label={t("security.new_pw")}
-            placeholder={t("security.new_pw")}
-            value={newPw}
-            onChange={(e) => setNewPw(e.target.value)}
-            minLength={10}
-            required
-          />
-          <span className="small muted">{t("auth.password_hint", { min: fmtNum(10) })}</span>
-          {(mfaKeys.length > 0 || user.totp_enabled) && (
-            <input
-              aria-label={t("auth.mfa_code")}
-              placeholder={passkeys.length > 0 ? t("security.pw_mfa_or_passkey") : t("auth.mfa_code")}
-              value={pwMfaCode}
-              onChange={(e) => setPwMfaCode(e.target.value)}
-              maxLength={6}
-            />
-          )}
-          <button type="submit" className="btn btn-primary btn-sm" style={{ alignSelf: "flex-start" }}>
-            {t("security.update_pw")}
-          </button>
-        </form>
-        {passkeys.length > 0 && (
-          <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 8 }}>
+        <form onSubmit={handlePasswordChange} className="account-signin-policy">
+          <div className="field-label-row">
             <Checkbox
-              checked={Boolean(user.password_login_disabled)}
-              onChange={(checked) => void togglePasswordLogin(checked)}
+              checked={disablePassword || (Boolean(user.password_login_disabled) && !enablePassword)}
+              disabled={(!hasPassword && !user.password_login_disabled) || (hasPassword && passkeys.length === 0)}
+              onChange={(checked) => {
+                if (user.password_login_disabled) setEnablePassword(!checked);
+                else setDisablePassword(checked);
+                setCurPw("");
+                setNewPw("");
+                setPwMfaCode("");
+              }}
               label={t("security.disable_pw_login")}
             />
-            {(mfaKeys.length > 0 || user.totp_enabled) && (
-              <Checkbox
-                checked={Boolean(user.passkey_require_mfa)}
-                onChange={async (checked) => {
-                  try {
-                    await api("/api/auth/mfa-policy", "POST", { passkey_require_mfa: checked });
-                    toast(checked ? "MFA required after Passkey sign-in" : "Passkey-only sign-in enabled");
-                    await onUserRefresh();
-                  } catch (err) {
-                    toast((err as Error).message);
-                  }
-                }}
-                label={t("security.passkey_require_mfa")}
-              />
-            )}
+            <InfoPopover title={t("security.disable_pw_login")} text={t("security.disable_pw_irreversible")} />
           </div>
-        )}
+          <div className="field-label-row">
+            <Checkbox checked={passkeyMfa} disabled={!hasMfa || passkeys.length === 0}
+              onChange={setPasskeyMfa} label={t("security.passkey_require_mfa")} />
+            <InfoPopover title={t("security.passkey_require_mfa")} text={t("security.passkey_mfa_help")} />
+          </div>
+          <div className="field-label-row">
+            <Checkbox checked={directPasskey} disabled={!hasPassword || disablePassword || passkeys.length === 0}
+              onChange={setDirectPasskey} label={t("security.direct_passkey")} />
+            <InfoPopover title={t("security.direct_passkey")} text={t("security.direct_passkey_help")} />
+          </div>
+          {(!disablePassword && (hasPassword || enablePassword || !user.password_login_disabled)) && (
+            <div className="account-password-fields">
+              <input className="sr-only" tabIndex={-1} aria-hidden="true" name="username" autoComplete="username" value={user.username} readOnly />
+              {hasPassword && <input type="password" autoComplete="current-password" name="current_password"
+                aria-label={t("security.current_pw")} placeholder={t("security.current_pw")}
+                value={curPw} onChange={(e) => setCurPw(e.target.value)} required={Boolean(newPw)} />}
+              <input type="password" autoComplete="new-password" name="new_password"
+                aria-label={t("security.new_pw")} placeholder={t("security.new_pw")}
+                value={newPw} onChange={(e) => setNewPw(e.target.value)} minLength={10} required={enablePassword} />
+              <span className="small muted">{t("auth.password_hint", { min: fmtNum(10) })}</span>
+              {hasMfa && <input aria-label={t("auth.mfa_code")} placeholder={t("auth.mfa_code")}
+                name="one-time-code" autoComplete="one-time-code" inputMode="numeric"
+                value={pwMfaCode} onChange={(e) => setPwMfaCode(e.target.value)} maxLength={6} />}
+            </div>
+          )}
+          <div className="action-group" style={{ justifyContent: "flex-end" }}>
+            <button type="submit" className="btn btn-primary btn-sm" disabled={!policyDirty && !newPw}>
+              {t("settings.save")}
+            </button>
+          </div>
+        </form>
       </div>
 
       {/* Multi-MFA */}
@@ -293,17 +293,20 @@ export function AccountView({
                 type="button"
                 className="btn btn-xs btn-danger"
                 aria-label="Delete"
-                disabled={Boolean(user.require_mfa) && mfaKeys.length <= 1}
+                disabled={lastMfaRequired}
+                title={lastMfaRequired ? t("security.last_mfa_help") : undefined}
                 onClick={() => {
                   setConfirmPw("");
+                  setConfirmMfa("");
                   setConfirmAction({
                     open: true,
                     title: t("confirm.delete_mfa_title"),
                     message: t("confirm.delete_mfa_msg", { name: m.name }),
-                    needPassword: !user.password_login_disabled,
-                    onConfirm: async (pw) => {
-                      const extra = user.password_login_disabled && passkeys.length > 0 ? await getPasskeyStepUp() : {};
-                      await api(`/api/auth/mfa/${m.id}`, "DELETE", { password: pw, ...extra });
+                    needPassword: hasPassword,
+                    needMfa: hasMfa,
+                    onConfirm: async (pw, code) => {
+                      const extra = passkeys.length > 0 ? await getPasskeyStepUp() : {};
+                      await api(`/api/auth/mfa/${m.id}`, "DELETE", { password: pw, mfa_code: code, ...extra });
                       toast("Authenticator removed");
                       await load();
                       await onUserRefresh();
@@ -313,6 +316,7 @@ export function AccountView({
               >
                 <Trash2 size={12} aria-hidden="true" />
               </button>
+              {lastMfaRequired && <InfoPopover text={t("security.last_mfa_help")} />}
             </div>
           </div>
         ))}
@@ -455,17 +459,20 @@ export function AccountView({
                 type="button"
                 className="btn btn-xs btn-danger"
                 aria-label="Delete"
-                disabled={(Boolean(user.password_login_disabled) || Boolean(user.require_passkey)) && passkeys.length <= 1}
+                disabled={lastPasskeyRequired}
+                title={lastPasskeyRequired ? t("security.last_passkey_help") : undefined}
                 onClick={() => {
                   setConfirmPw("");
+                  setConfirmMfa("");
                   setConfirmAction({
                     open: true,
                     title: t("confirm.delete_passkey_title"),
                     message: t("confirm.delete_passkey_msg", { name: p.label }),
-                    needPassword: !user.password_login_disabled,
-                    onConfirm: async (pw) => {
-                      const extra = user.password_login_disabled && passkeys.length > 0 ? await getPasskeyStepUp() : {};
-                      await api(`/api/auth/passkeys/${p.id}`, "DELETE", { password: pw, ...extra });
+                    needPassword: hasPassword,
+                    needMfa: hasMfa,
+                    onConfirm: async (pw, code) => {
+                      const extra = passkeys.length > 0 ? await getPasskeyStepUp() : {};
+                      await api(`/api/auth/passkeys/${p.id}`, "DELETE", { password: pw, mfa_code: code, ...extra });
                       toast("Passkey removed");
                       await load();
                       await onUserRefresh();
@@ -475,6 +482,7 @@ export function AccountView({
               >
                 <Trash2 size={12} aria-hidden="true" />
               </button>
+              {lastPasskeyRequired && <InfoPopover text={t("security.last_passkey_help")} />}
             </div>
           </div>
         ))}
@@ -505,20 +513,23 @@ export function AccountView({
 
       {/* Confirmation Modal */}
       {confirmAction?.open && (
-        <div className="modal-backdrop" role="presentation" onClick={() => setConfirmAction(null)}>
-          <div className="modal" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
-            <h3 style={{ margin: 0 }}>{confirmAction.title}</h3>
+        <ModalShell open ariaLabel={confirmAction.title} onClose={() => setConfirmAction(null)} locked={confirmBusy}>
             <p className="small muted" style={{ margin: 0 }}>
               {confirmAction.message}
             </p>
             {confirmAction.needPassword && (
               <input
-                type="password"
-                placeholder={t("security.current_pw")}
+                type="password" autoComplete="current-password" name="current_password"
+                aria-label={t("security.current_pw")} placeholder={t("security.current_pw")}
                 value={confirmPw}
                 onChange={(e) => setConfirmPw(e.target.value)}
                 autoFocus
               />
+            )}
+            {confirmAction.needMfa && (
+              <input name="one-time-code" autoComplete="one-time-code" inputMode="numeric" maxLength={6}
+                aria-label={t("auth.mfa_code")} placeholder={t("auth.mfa_code")}
+                value={confirmMfa} onChange={(e) => setConfirmMfa(e.target.value)} />
             )}
             <div className="action-group" style={{ justifyContent: "flex-end" }}>
               <button type="button" className="btn btn-sm btn-ghost" onClick={() => setConfirmAction(null)}>
@@ -527,21 +538,24 @@ export function AccountView({
               <button
                 type="button"
                 className="btn btn-sm btn-danger"
+                disabled={confirmBusy || Boolean(confirmAction.needPassword && !confirmPw) || Boolean(confirmAction.needMfa && !confirmMfa)}
                 onClick={async () => {
+                  setConfirmBusy(true);
                   try {
-                    await confirmAction.onConfirm(confirmPw);
+                    await confirmAction.onConfirm(confirmPw, confirmMfa);
                     setConfirmAction(null);
                     setConfirmPw("");
                   } catch (err) {
                     toast((err as Error).message);
+                  } finally {
+                    setConfirmBusy(false);
                   }
                 }}
               >
                 {t("confirm.confirm_btn")}
               </button>
             </div>
-          </div>
-        </div>
+        </ModalShell>
       )}
     </div>
   );

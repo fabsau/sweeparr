@@ -37,9 +37,6 @@ func (r *UploadRemote) validate() bool {
 }
 
 func (c *UploadConfig) validateMaintenance() error {
-	if c.Hours != nil && (c.Hours.From < 0 || c.Hours.From > 23 || c.Hours.Until < 0 || c.Hours.Until > 23 || c.Hours.From == c.Hours.Until) {
-		return fmt.Errorf("uploads.active_hours requires distinct hours from 0 to 23")
-	}
 	if len(c.Maintenance) > 16 {
 		return fmt.Errorf("uploads.maintenance supports up to 16 jobs")
 	}

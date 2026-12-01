@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, ChevronDown, ChevronRight, Copy, ExternalLink, KeyRound, RefreshCw, ShieldAlert, Webhook } from "lucide-react";
-import { DataTableHead, TableColumnMenu, sortBy, useTableLayout } from "../components/DataTable";
-import { InfoPopover } from "../components/Controls";
+import { DataTableHead, TableTools, sortBy, useTableLayout } from "../components/DataTable";
+import { InfoPopover, SelectMenu } from "../components/Controls";
+import type { ServerSummary } from "../types";
 import { useLocaleFormat } from "../utils/format";
 
 interface OpenAPIOp {
@@ -20,7 +21,7 @@ const METHOD_COLORS: Record<string, string> = {
   DELETE: "st-exhausted",
 };
 
-export function ApiDocsView({ serverId = "" }: { serverId?: string }) {
+export function ApiDocsView({ serverId = "", servers = [] }: { serverId?: string; servers?: ServerSummary[] }) {
   const { t } = useTranslation();
   const { fmtNum } = useLocaleFormat();
   const [paths, setPaths] = useState<Record<string, Record<string, OpenAPIOp>>>({});
@@ -52,7 +53,8 @@ export function ApiDocsView({ serverId = "" }: { serverId?: string }) {
     window.setTimeout(() => setCopiedId((prev) => (prev === id ? "" : prev)), 1800);
   }
 
-  const activeServer = serverId || "{serverID}";
+  const [exampleServer, setExampleServer] = useState("");
+  const activeServer = exampleServer || serverId || "{serverID}";
   const [roleSort, setRoleSort] = useState("");
   const [mechanisms, setMechanisms] = useState<string[]>([]);
   const scopeRows = [
@@ -121,6 +123,11 @@ export function ApiDocsView({ serverId = "" }: { serverId?: string }) {
             <div className="small muted">{t("docs.subtitle")}</div>
           </div>
           <div className="action-group">
+            {servers.length > 0 && <div className="field-label-row">
+              <span className="small">{t("docs.example_server")}</span>
+              <SelectMenu compact ariaLabel={t("docs.example_server")} value={activeServer} onChange={setExampleServer}
+                options={servers.map((server) => ({ value: server.id, label: server.server_name || server.name || server.id }))} />
+            </div>}
             <span className="badge mono">{baseUrl}</span>
             <a
               className="btn btn-sm btn-blue"
@@ -142,7 +149,11 @@ export function ApiDocsView({ serverId = "" }: { serverId?: string }) {
           <KeyRound size={16} color="var(--accent)" aria-hidden="true" />
           <h3 style={{ margin: 0 }}>Authentication, Roles &amp; Rate Limiting</h3>
           <InfoPopover title="Authentication, Roles & Rate Limiting" text={t("docs.auth.tip")} />
-          <TableColumnMenu layout={roleLayout} />
+          <TableTools layout={roleLayout} reset={{ active: Boolean(roleSort || mechanisms.length), onReset: () => {
+                setRoleSort("");
+                setMechanisms([]);
+              } }} />
+
         </div>
         <div className="table-wrap">
           <table className="media-table data-table">
@@ -177,8 +188,8 @@ export function ApiDocsView({ serverId = "" }: { serverId?: string }) {
           <div className="section-head-row">
             <div className="action-group" style={{ gap: 8 }}>
               <Webhook size={15} color="var(--green)" aria-hidden="true" />
-              <h3 style={{ margin: 0 }}>*arr Auto-Scan Webhook (Sonarr / Radarr / Lidarr)</h3>
-              <InfoPopover title="*arr Auto-Scan Webhook" text={t("docs.arr_webhook.tip")} />
+              <h3 style={{ margin: 0 }}>Arr Auto-Scan Webhook (Sonarr / Radarr / Lidarr)</h3>
+              <InfoPopover title="Arr Auto-Scan Webhook" text={t("docs.arr_webhook.tip")} />
             </div>
             <button type="button" className="btn btn-xs btn-ghost" onClick={() => copyText("arr", arrWebhookUrl)}>
               {copiedId === "arr" ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}

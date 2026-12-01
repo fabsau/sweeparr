@@ -142,6 +142,8 @@ input[type="number"] {
   to { opacity: 1; transform: translateY(0); }
 }
 .info-popover-box {
+  max-height: 45vh;
+  overflow: auto;
   position: fixed;
   z-index: 140;
   width: min(300px, calc(100vw - 24px));
@@ -458,7 +460,8 @@ input[type="number"] {
 }
 
 .priority-row.dragging { opacity: 0.45; }
-.priority-row.drag-over {
+.priority-row.drop-before,
+.priority-row.drop-after {
   border-color: var(--accent);
   background: var(--accent-soft);
 }
@@ -469,8 +472,8 @@ tr.row-draggable:active { cursor: grabbing; }
 tr.dragging td { opacity: 0.4; }
 tr.drop-before td,
 tr.drop-after td { background: var(--accent-soft); }
-tr.drop-before td { box-shadow: inset 0 2px 0 0 var(--accent); }
-tr.drop-after td { box-shadow: inset 0 -2px 0 0 var(--accent); }
+tr.drop-before td, .priority-row.drop-before { box-shadow: inset 0 2px 0 0 var(--accent); }
+tr.drop-after td, .priority-row.drop-after { box-shadow: inset 0 -2px 0 0 var(--accent); }
 tr[draggable="true"] td * { pointer-events: none; }
 tr[draggable="true"] td button,
 tr[draggable="true"] td a { pointer-events: auto; }
@@ -535,3 +538,13 @@ tr.selectable-row:focus-visible {
     scroll-behavior: auto !important;
   }
 }
+
+.info-popover-row dd { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.pause-quick-row .pause-until-resume { margin-inline-start: auto; color: var(--accent-ink); background: var(--accent-soft); }
+
+.shared-action-menu { position: fixed; z-index: 125; overflow-y: auto; }
+.action-menu-trigger { white-space: nowrap; }
+.action-menu-context { display: grid; gap: 5px; padding: 8px; }
+.action-menu-context strong { min-width: 0; max-width: 100%; }
+.pause-quick-row .pause-until-resume { margin-inline-start: auto; color: var(--text); background: transparent; font-size: 19px; line-height: 1; }

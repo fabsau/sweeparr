@@ -149,6 +149,7 @@ func appendUploadLibraries(clauses *[]string, args *[]any, libraries []string) {
 type UploadFilters struct {
 	Title, Path, Status, Kind, Sort string
 	Finished                        bool
+	Since                           int64
 	Libraries                       []string
 }
 
@@ -159,6 +160,10 @@ func (d *DB) UploadJobs(serverID string, page, pageSize int, filters UploadFilte
 	appendUploadLibraries(&clauses, &args, filters.Libraries)
 	appendColumnText(&clauses, &args, "title", filters.Title)
 	appendColumnText(&clauses, &args, "source_path", filters.Path)
+	if filters.Since > 0 {
+		clauses = append(clauses, "created_at>=?")
+		args = append(args, filters.Since)
+	}
 	if filters.Finished {
 		clauses = append(clauses, "finished_at>0")
 	}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -25,6 +26,7 @@ var AllTriggers = []string{
 // EnvConfig holds process-level environment and security settings.
 type EnvConfig struct {
 	DemoMode           bool
+	DemoResetAt        time.Time
 	ConfigFile         string
 	ConfigManaged      bool
 	Servers            []ServerSpec
@@ -53,6 +55,7 @@ type EnvConfig struct {
 	RPOrigins          []string
 	PublicURL          string
 	DirectHTTP         bool
+	TrustedProxies     []netip.Prefix
 	SessionTTL         time.Duration
 	MasterKey          [32]byte
 }
@@ -61,8 +64,24 @@ func (e EnvConfig) OIDCEnabled() bool {
 	return e.OIDCIssuer != "" && e.OIDCClientID != "" && e.OIDCClientSecret != "" && e.OIDCRedirectURL != ""
 }
 
+var runtimeLogLevel slog.LevelVar
+
 // ConfigureLogger initializes the global log/slog logger from EnvConfig.
 func ConfigureLogger(levelStr, formatStr string) *slog.Logger {
+	SetDebugLogging(levelStr, false)
+	opts := &slog.HandlerOptions{Level: &runtimeLogLevel}
+	var handler slog.Handler
+	if strings.EqualFold(strings.TrimSpace(formatStr), "text") {
+		handler = slog.NewTextHandler(os.Stdout, opts)
+	} else {
+		handler = slog.NewJSONHandler(os.Stdout, opts)
+	}
+	logger := slog.New(handler)
+	slog.SetDefault(logger)
+	return logger
+}
+
+func SetDebugLogging(levelStr string, enabled bool) {
 	var lvl slog.Level
 	switch strings.ToUpper(strings.TrimSpace(levelStr)) {
 	case "DEBUG":
@@ -74,16 +93,14 @@ func ConfigureLogger(levelStr, formatStr string) *slog.Logger {
 	default:
 		lvl = slog.LevelInfo
 	}
-	opts := &slog.HandlerOptions{Level: lvl}
-	var handler slog.Handler
-	if strings.EqualFold(strings.TrimSpace(formatStr), "text") {
-		handler = slog.NewTextHandler(os.Stdout, opts)
-	} else {
-		handler = slog.NewJSONHandler(os.Stdout, opts)
+	if enabled {
+		lvl = slog.LevelDebug
 	}
-	logger := slog.New(handler)
-	slog.SetDefault(logger)
-	return logger
+	runtimeLogLevel.Set(lvl)
+}
+
+func DebugLoggingEnabled() bool {
+	return runtimeLogLevel.Level() == slog.LevelDebug
 }
 
 // EvaluateOIDCRole maps a user's OIDC groups to a Sweeparr role ("admin", "operator", or "viewer") based on configured group lists.
@@ -241,6 +258,12 @@ func LoadEnv() (EnvConfig, error) {
 		MasterKey:          masterKey,
 	}
 
+	var proxyErr error
+	env.TrustedProxies, proxyErr = ParseTrustedProxies(splitCSV(os.Getenv("SWEEPARR_TRUSTED_PROXIES")))
+	if proxyErr != nil {
+		return EnvConfig{}, fmt.Errorf("SWEEPARR_TRUSTED_PROXIES: %w", proxyErr)
+	}
+
 	cfgPath := strings.TrimSpace(os.Getenv("SWEEPARR_CONFIG_FILE"))
 	if cfgPath == "" {
 		if _, err := os.Stat("/config/config.yaml"); err == nil {
@@ -335,6 +358,12 @@ func isFalsy(v string) bool {
 	}
 }
 
+// IsBlockedPlexIP rejects local process, service discovery, and metadata endpoints.
+func IsBlockedPlexIP(ip net.IP) bool {
+	return !ip.IsGlobalUnicast() || ip.IsLoopback() ||
+		ip.Equal(net.ParseIP("100.100.100.200")) || ip.Equal(net.ParseIP("fd00:ec2::254"))
+}
+
 // ValidatePlexURL validates a media server URL, blocks SSRF metadata targets, and enforces SWEEPARR_ALLOWED_HOSTS if set.
 func ValidatePlexURL(raw string, allowedHosts ...string) (string, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
@@ -352,7 +381,7 @@ func ValidatePlexURL(raw string, allowedHosts ...string) (string, error) {
 		return "", fmt.Errorf("URL host is required")
 	}
 	if ip := net.ParseIP(host); ip != nil {
-		if ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsLoopback() || ip.IsUnspecified() {
+		if IsBlockedPlexIP(ip) {
 			return "", fmt.Errorf("loopback and link-local metadata addresses are blocked")
 		}
 	} else if strings.EqualFold(host, "localhost") || strings.HasSuffix(strings.ToLower(host), ".internal") {
@@ -497,6 +526,8 @@ func DefaultScannerConfig() ScannerConfig {
 }
 
 func SanitizeScannerConfig(c ScannerConfig) ScannerConfig {
+	// Always honor disabled library capabilities, including for legacy YAML.
+	c.RespectPlexLibrarySettings = true
 	c.EnabledLibraries = SanitizeStringSlice(c.EnabledLibraries, 256, 256)
 	c.LibraryPriority = SanitizeStringSlice(c.LibraryPriority, 256, 256)
 	validCaps := make(map[string]bool, len(AllCapabilities))
@@ -652,4 +683,20 @@ func clampFloat(v, minV, maxV, def float64) float64 {
 		return maxV
 	}
 	return v
+}
+
+func ParseTrustedProxies(values []string) ([]netip.Prefix, error) {
+	prefixes := make([]netip.Prefix, 0, len(values))
+	for _, value := range values {
+		value = strings.TrimSpace(value)
+		if ip, err := netip.ParseAddr(value); err == nil && ip.Zone() == "" {
+			ip = ip.Unmap()
+			prefixes = append(prefixes, netip.PrefixFrom(ip, ip.BitLen()))
+		} else if prefix, err := netip.ParsePrefix(value); err == nil && prefix.Bits() > 0 && !prefix.Addr().Is4In6() {
+			prefixes = append(prefixes, prefix.Masked())
+		} else {
+			return nil, fmt.Errorf("invalid proxy IP or CIDR %q", value)
+		}
+	}
+	return prefixes, nil
 }

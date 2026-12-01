@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"html"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -100,10 +99,14 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 	return true
 }
 
-func bodyLimitMiddleware(maxBytes int64) func(http.Handler) http.Handler {
+func bodyLimitMiddleware(maxBytes int64, deadline time.Duration) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Body != nil {
+			if r.Body != nil && r.Body != http.NoBody {
+				controller := http.NewResponseController(w)
+				if controller.SetReadDeadline(time.Now().Add(deadline)) == nil {
+					defer controller.SetReadDeadline(time.Time{})
+				}
 				r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
 			}
 			next.ServeHTTP(w, r)
@@ -130,26 +133,7 @@ func requestLoggerMiddleware(next http.Handler) http.Handler {
 	})
 }
 
-func clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		host = r.RemoteAddr
-	}
-	peerIP := net.ParseIP(host)
-	// Only trust X-Forwarded-For / X-Real-IP when immediate peer is loopback or private reverse-proxy network.
-	if peerIP != nil && (peerIP.IsLoopback() || peerIP.IsPrivate()) {
-		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			parts := strings.Split(xff, ",")
-			if candidate := strings.TrimSpace(parts[0]); net.ParseIP(candidate) != nil {
-				return candidate
-			}
-		}
-		if xrip := strings.TrimSpace(r.Header.Get("X-Real-IP")); net.ParseIP(xrip) != nil {
-			return xrip
-		}
-	}
-	return host
-}
+func clientIP(r *http.Request) string { return auth.RequestClientIP(r) }
 
 func csvSafe(s string) string {
 	if s == "" {

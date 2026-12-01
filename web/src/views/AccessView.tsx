@@ -1,21 +1,20 @@
+import { ModalShell } from "../components/Modals";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   CheckCircle2,
+  Copy,
   KeyRound,
-  Link2Off,
-  LockKeyhole,
-  LogOut,
   Pencil,
   Save,
   ShieldCheck,
-  ShieldOff,
   Trash2,
   UserPlus,
 } from "lucide-react";
 import { api } from "../api";
 import { useLocaleFormat } from "../utils/format";
 import { stripControlChars } from "../utils/sanitize";
+import { ActionMenu } from "../components/ActionMenu";
 import { Checkbox, ConfirmModal, InfoPopover, SelectMenu } from "../components/Controls";
 import type { APIKeyRecord, LibrarySummary, OIDCSettings, ServerSummary, User } from "../types";
 
@@ -65,19 +64,19 @@ const EMPTY_OIDC: OIDCSettings = {
 
 export function AccessView({
   user,
+  demoMode,
   servers,
-  libraries = [],
   onDirtyChange,
   toast,
 }: {
   user: User;
+  demoMode: boolean;
   servers: ServerSummary[];
-  libraries?: LibrarySummary[];
   onDirtyChange?: (dirty: boolean) => void;
   toast: (msg: string) => void;
 }) {
   const { t } = useTranslation();
-  const { fmtNum, fmtDate } = useLocaleFormat();
+  const { fmtNum, fmtDate, fmtDateTime } = useLocaleFormat();
 
   // API Keys state — least privilege: no scopes pre-checked
   const [apiKeys, setApiKeys] = useState<APIKeyRecord[]>([]);
@@ -85,11 +84,15 @@ export function AccessView({
   const [akScopes, setAkScopes] = useState<string[]>([]);
   const [akExpiry, setAkExpiry] = useState("0");
   const [akServers, setAkServers] = useState<string[]>([]);
-  const [akLibraries, setAkLibraries] = useState<string[]>([]);
+  const [akLibraries, setAkLibraries] = useState<{server_id: string; library: string}[]>([]);
+  const [librariesByServer, setLibrariesByServer] = useState<Record<string, LibrarySummary[]>>({});
+  const activeGrants = akLibraries.filter((grant) => akServers.length === 0 || akServers.includes(grant.server_id));
   const [newRawKey, setNewRawKey] = useState("");
   const [renameKey, setRenameKey] = useState<{ id: string; value: string } | null>(null);
 
   // Users state + per-user drafts
+  const [sessions, setSessions] = useState<{username: string; entries: {id: string; ip_address: string; user_agent: string; created_at: number; expires_at: number; mfa_pending: boolean}[]} | null>(null);
+
   const [users, setUsers] = useState<User[]>([]);
   const [userDrafts, setUserDrafts] = useState<Record<string, UserDraft>>({});
   const [savingUserId, setSavingUserId] = useState<string | null>(null);
@@ -137,13 +140,35 @@ export function AccessView({
 
   const canCreateKeys = user.role === "admin" || Boolean(user.can_create_api_keys);
 
+  const availableServerIds = servers.map((server) => server.id).join(",");
+  useEffect(() => {
+    let current = true;
+    const ids = availableServerIds.split(",").filter(Boolean);
+    void Promise.all(ids.map(async (id) => {
+      try {
+        const response = await api<{libraries: LibrarySummary[]}>(`/api/v1/servers/${encodeURIComponent(id)}/libraries`);
+        return [id, response.libraries || []] as const;
+      } catch {
+        return [id, [] as LibrarySummary[]] as const;
+      }
+    })).then((rows) => { if (current) setLibrariesByServer(Object.fromEntries(rows)); });
+    return () => { current = false; };
+  }, [availableServerIds]);
+
   async function load() {
     const k = await api<{ api_keys: APIKeyRecord[] }>("/api/api-keys");
     setApiKeys(k.api_keys || []);
     if (user.role === "admin") {
       const [u, o] = await Promise.all([
         api<{ users: User[] }>("/api/users"),
-        api<OIDCSettings>("/api/admin/oidc").catch(() => EMPTY_OIDC),
+        api<Omit<OIDCSettings, "admin_groups" | "operator_groups" | "viewer_groups"> & {
+          admin_groups: string[] | null; operator_groups: string[] | null; viewer_groups: string[] | null;
+        }>("/api/admin/oidc").then((value): OIDCSettings => ({
+          ...value,
+          admin_groups: value.admin_groups?.join(", ") || "",
+          operator_groups: value.operator_groups?.join(", ") || "",
+          viewer_groups: value.viewer_groups?.join(", ") || "",
+        })).catch(() => EMPTY_OIDC),
       ]);
       const list = u.users || [];
       setUsers(list);
@@ -220,251 +245,186 @@ export function AccessView({
 
   return (
     <div className="page-view unified-page">
-      {/* API Keys */}
-      <div className="card form-section">
-        <div className="field-label-row">
-          <h3>{t("security.apikeys_heading")}</h3>
-          <InfoPopover title={t("security.apikeys_heading")} text={t("access.apikeys.tip")} />
-        </div>
-        {canCreateKeys ? (
-          <div className="ro-info-card" style={{ gap: 12 }}>
-            <div className="action-group" style={{ flexWrap: "wrap", gap: 10 }}>
-              <input
-                aria-label={t("security.apikey_placeholder")}
-                placeholder={t("security.apikey_placeholder")}
-                maxLength={64}
-                value={akName}
-                onChange={(e) => setAkName(stripControlChars(e.target.value, 64))}
-              />
-              <div style={{ width: 150 }}>
-                <SelectMenu
-                  compact
-                  ariaLabel={t("access.expiry_label")}
-                  value={akExpiry}
-                  options={expiryOptions}
-                  onChange={setAkExpiry}
-                />
-              </div>
-              <button
-                type="button"
-                className="btn btn-sm btn-primary"
-                disabled={!akName.trim() || akScopes.length === 0}
-                onClick={async () => {
-                  try {
-                    const r = await api<{ api_key: string }>("/api/api-keys", "POST", {
-                      name: akName.trim(),
-                      scopes: akScopes,
-                      expires_in_days: Number(akExpiry) || 0,
-                      allowed_servers: akServers,
-                      allowed_libraries: akLibraries,
-                    });
-                    setNewRawKey(r.api_key);
-                    setAkName("");
-                    setAkScopes([]);
-                    setAkExpiry("0");
-                    setAkServers([]);
-                    setAkLibraries([]);
-                    toast(t("access.apikey_created"));
-                    await load();
-                  } catch (err) {
-                    toast((err as Error).message);
-                  }
-                }}
-              >
-                <KeyRound size={13} aria-hidden="true" />
-                <span>{t("security.apikey_generate")}</span>
-              </button>
-            </div>
-            <div className="action-group" style={{ flexWrap: "wrap", gap: 12 }}>
-              <h4 style={{ margin: 0 }}>{t("access.permissions_label")}</h4>
-              {["read", "scan", "webhook", ...(user.role === "admin" ? ["admin"] : [])].map((sc) => (
-                <span className="field-label-row" key={sc}>
-                  <Checkbox
-                    checked={akScopes.includes(sc)}
-                    onChange={(checked) => setAkScopes(checked ? [...akScopes, sc] : akScopes.filter((s) => s !== sc))}
-                    label={sc}
-                  />
-                  <InfoPopover title={sc} text={t(`access.scope.${sc}.tip`)} />
-                </span>
-              ))}
-            </div>
-            {servers.length > 0 && (
-              <div className="action-group" style={{ gap: 10, flexWrap: "wrap" }}>
-                <span className="small muted field-label-row">
-                  <span>{t("security.server_access")}:</span>
-                  <InfoPopover title={t("security.server_access")} text={t("access.server_scope.tip")} />
-                </span>
-                <Checkbox
-                  checked={akServers.length === 0}
-                  onChange={(checked) => {
-                    if (checked) setAkServers([]);
-                  }}
-                  label={t("security.all_servers")}
-                />
-                {servers.map((s) => {
-                  const checked = akServers.includes(s.id);
-                  return (
-                    <Checkbox
-                      key={s.id}
-                      checked={checked}
-                      onChange={(next) => {
-                        setAkServers(next ? [...akServers, s.id] : akServers.filter((id) => id !== s.id));
-                      }}
-                      label={s.server_name || s.name || s.id}
-                    />
-                  );
-                })}
-              </div>
-            )}
-            {libraries.length > 0 && (
-              <div className="action-group" style={{ gap: 10, flexWrap: "wrap" }}>
-                <span className="small muted field-label-row">
-                  <span>{t("access.library_access")}:</span>
-                  <InfoPopover title={t("access.library_access")} text={t("access.library_scope.tip")} />
-                </span>
-                <Checkbox
-                  checked={akLibraries.length === 0}
-                  onChange={(checked) => {
-                    if (checked) setAkLibraries([]);
-                  }}
-                  label={t("access.all_libraries")}
-                />
-                {libraries.map((lib) => {
-                  const checked = akLibraries.includes(lib.title);
-                  return (
-                    <Checkbox
-                      key={lib.title}
-                      checked={checked}
-                      onChange={(next) => {
-                        setAkLibraries(next ? [...akLibraries, lib.title] : akLibraries.filter((x) => x !== lib.title));
-                      }}
-                      label={lib.title}
-                    />
-                  );
-                })}
-              </div>
-            )}
+      {/* Existing Users (Admin only) */}
+      {user.role === "admin" && (
+        <div className="card form-section">
+          <div className="field-label-row">
+            <h3>
+              {t("access.user_management")}
+            </h3>
+            <InfoPopover title={t("access.user_management")} text={t("access.users.tip")} />
           </div>
-        ) : (
-          <div className="small muted">{t("access.apikey_creation_disabled")}</div>
-        )}
-        {newRawKey && (
-          <div className="ro-info-card">
-            {t("security.apikey_copy_once")} <code className="mono">{newRawKey}</code>
-          </div>
-        )}
 
-        <div className="section-head-row" style={{ marginTop: 4 }}>
-          <span className="small muted strong">
-            {t("access.active_api_keys")} ({fmtNum(apiKeys.length)})
-          </span>
-        </div>
-
-        {apiKeys.length === 0 ? (
-          <div className="small muted">{t("access.no_api_keys")}</div>
-        ) : (
-          apiKeys.map((k) => {
-            const keySrvs = k.allowed_servers || [];
-            const isAllSrvs = keySrvs.length === 0 || keySrvs.includes("*");
-            const keyLibs = k.allowed_libraries || [];
-            const isAllLibs = keyLibs.length === 0 || keyLibs.includes("*");
-            const isExpired = Boolean(k.expires_at && k.expires_at > 0 && k.expires_at < Math.floor(Date.now() / 1000));
+          <h4>{t("access.active_users")} ({fmtNum(users.length)})</h4>
+          {users.map((u) => {
+            const draft = userDrafts[u.id] || userToDraft(u);
+            const isDirty = !draftsEqual(draft, userToDraft(u));
+            const allowed = draft.allowed_servers;
+            const isAll = draft.role === "admin" || allowed.length === 0;
+            const mfaCount = u.mfa_count ?? (u.totp_enabled ? 1 : 0);
+            const pkCount = u.passkey_count ?? 0;
+            const sessCount = u.session_count ?? 0;
+            const userKeyCount = apiKeys.filter((k) => k.user_id === u.id || k.username === u.username).length;
             return (
-              <div key={k.id} className="priority-row">
-                <div className="action-group" style={{ gap: 8, flexWrap: "wrap" }}>
-                  {renameKey?.id === k.id ? (
-                    <div className="action-group" style={{ gap: 6 }}>
-                      <input
-                        maxLength={64}
-                        value={renameKey.value}
-                        onChange={(e) => setRenameKey({ ...renameKey, value: stripControlChars(e.target.value, 64) })}
-                      />
-                      <button
-                        type="button"
-                        className="btn btn-xs btn-primary"
-                        disabled={!renameKey.value.trim()}
-                        onClick={async () => {
-                          try {
-                            await api(`/api/api-keys/${k.id}`, "PATCH", { name: renameKey.value.trim() });
-                            setRenameKey(null);
-                            toast(t("access.apikey_renamed"));
-                            await load();
-                          } catch (err) {
-                            toast((err as Error).message);
-                          }
-                        }}
-                      >
-                        {t("settings.save")}
-                      </button>
-                      <button type="button" className="btn btn-xs btn-ghost" onClick={() => setRenameKey(null)}>
-                        {t("modal.cancel")}
-                      </button>
-                    </div>
-                  ) : (
-                    <strong>{k.name}</strong>
-                  )}
-                  <span className="mono small muted">{k.prefix}…</span>
-                  {k.username && (
-                    <span className="badge st-pending">{k.username}</span>
-                  )}
-                  <span className="small muted">
-                    ({t("security.scopes")} {k.scopes.join(", ")})
-                  </span>
-                  <span className="badge st-complete">
-                    {isAllSrvs
-                      ? t("security.all_servers")
-                      : keySrvs.map((id) => servers.find((s) => s.id === id)?.name || id).join(", ")}
-                  </span>
-                  <span className="badge st-queued">
-                    {isAllLibs ? t("access.all_libraries") : keyLibs.join(", ")}
-                  </span>
-                  {k.expires_at && k.expires_at > 0 ? (
-                    <span className={`badge ${isExpired ? "st-exhausted" : "st-paused"}`}>
-                      {isExpired ? t("access.expired") : t("access.expires_on", { date: fmtDate(k.expires_at) })}
+              <div key={u.id} className="priority-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 10 }}>
+                <div className="section-head-row" style={{ flexWrap: "wrap", gap: 8 }}>
+                  <div className="action-group" style={{ gap: 8, flexWrap: "wrap" }}>
+                    <strong>{u.username}</strong>
+                    <span className="badge st-paused">{t(`role.${u.role}`)}</span>
+                    {u.must_change_password && <span className="badge st-retry">{t("access.pw_change_pending")}</span>}
+                    {u.oidc_linked && <span className="badge st-active">OIDC</span>}
+                    <span className="badge st-complete">
+                      {isAll
+                        ? t("security.all_servers")
+                        : allowed.map((id) => servers.find((s) => s.id === id)?.name || id).join(", ")}
                     </span>
-                  ) : null}
+                    <span className={`badge ${mfaCount > 0 ? "st-complete" : "st-pending"}`}>
+                      <ShieldCheck size={11} style={{ marginRight: 3, verticalAlign: "-1px" }} aria-hidden="true" />
+                      {mfaCount > 0
+                        ? t("access.mfa_active", { count: fmtNum(mfaCount) as unknown as number })
+                        : t("access.mfa_inactive")}
+                    </span>
+                    <span className={`badge ${pkCount > 0 ? "st-complete" : "st-pending"}`}>
+                      <KeyRound size={11} style={{ marginRight: 3, verticalAlign: "-1px" }} aria-hidden="true" />
+                      {pkCount > 0
+                        ? t(pkCount === 1 ? "access.passkey_active" : "access.passkeys_active", { count: fmtNum(pkCount) as unknown as number })
+                        : t("access.passkey_inactive")}
+                    </span>
+                    <button type="button" className="badge st-pending" disabled={sessCount === 0} onClick={async () => {
+                      try {
+                        const result = await api<{sessions: NonNullable<typeof sessions>["entries"]}>(`/api/users/${u.id}/sessions`);
+                        setSessions({ username: u.username, entries: result.sessions });
+                      } catch (error) {
+                        if (error instanceof Error) toast(error.message);
+                      }
+                    }}>
+                      {t(sessCount === 1 ? "access.sessions_one" : "access.sessions_many", { count: fmtNum(sessCount) })}
+                    </button>
+                  </div>
+                  <div className="action-group">
+                    {u.id !== user.id && (
+                      <SelectMenu compact ariaLabel={t("role.heading", { defaultValue: "Role" })}
+                        value={draft.role} options={roleOptions}
+                        onChange={(role) => patchDraft(u.id, { role: role as UserDraft["role"] })} />
+                    )}
+                    <ActionMenu label={`${t("overview.actions_btn")} · ${u.username}`}>{(close) => [
+                        { value: "password", label: t("access.set_password") },
+                        { value: "mfa", label: t("access.reset_mfa"), disabled: mfaCount === 0 },
+                        { value: "passkeys", label: t("access.reset_passkey"), disabled: pkCount === 0 || (!u.has_password && !u.oidc_linked) },
+                        { value: "oidc", label: t("access.revoke_oidc"), disabled: !u.oidc_linked || (!u.has_password && pkCount === 0) },
+                        { value: "keys", label: t("access.revoke_user_keys"), disabled: userKeyCount === 0 },
+                        { value: "sessions", label: t("access.kill_sessions"), disabled: sessCount === 0 },
+                        ...(u.id !== user.id ? [{ value: "delete", label: t("queue.remove") }] : []),
+                      ].map((option) => (
+                      <button key={option.value} type="button" role="menuitem" className="dropdown-item"
+                        disabled={"disabled" in option && option.disabled} onClick={() => {
+                        close();
+                        const command = option.value;
+                        if (command === "password") {
+                          setPwModal({ user: u, password: "", mustChange: true });
+                          return;
+                        }
+                        const endpoint = `/api/users/${u.id}`;
+                        const actions = {
+                          mfa: { label: "access.reset_mfa", title: "access.reset_mfa_title", text: "access.reset_mfa_msg",
+                            run: () => api(endpoint + "/reset-auth", "POST", { mfa: true, passkeys: false }), done: "access.mfa_reset_done" },
+                          passkeys: { label: "access.reset_passkey", title: "access.reset_passkey_title", text: "access.reset_passkey_msg",
+                            run: () => api(endpoint + "/reset-auth", "POST", { mfa: false, passkeys: true }), done: "access.passkey_reset_done" },
+                          oidc: { label: "access.revoke_oidc", title: "access.revoke_oidc_title", text: "access.revoke_oidc_msg",
+                            run: () => api(endpoint + "/revoke-oidc", "POST"), done: "access.oidc_revoked" },
+                          keys: { label: "access.revoke_user_keys", title: "access.revoke_user_keys_title", text: "access.revoke_user_keys_msg",
+                            run: () => api(endpoint + "/api-keys", "DELETE"), done: "access.user_keys_revoked" },
+                          sessions: { label: "access.kill_sessions", title: "access.kill_sessions_title", text: "access.kill_sessions_msg",
+                            run: () => api(endpoint + "/kill-sessions", "POST"), done: "access.sessions_killed" },
+                          delete: { label: "queue.remove", title: "confirm.delete_user_title", text: "confirm.delete_user_msg",
+                            run: () => api(endpoint, "DELETE"), done: "access.user_deleted" },
+                        };
+                        const action = actions[command as keyof typeof actions];
+                        if (!action) return;
+                        setConfirmAction({ open: true, title: t(action.title), message: t(action.text, { username: u.username }),
+                          confirmLabel: t(action.label), onConfirm: async () => {
+                            await action.run();
+                            toast(t(action.done));
+                            await load();
+                          },
+                        });
+                      }}>{option.label}</button>
+                    ))}</ActionMenu>
+                  </div>
                 </div>
-                <div className="action-group" style={{ gap: 6 }}>
-                  <button
-                    type="button"
-                    className="btn btn-xs btn-ghost"
-                    aria-label={t("access.rename")}
-                    title={t("access.rename")}
-                    onClick={() => setRenameKey({ id: k.id, value: k.name })}
-                  >
-                    <Pencil size={12} aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-xs btn-danger"
-                    aria-label={t("access.revoke")}
-                    title={t("access.revoke")}
-                    onClick={() => {
-                      setConfirmAction({
-                        open: true,
-                        title: t("confirm.revoke_key_title"),
-                        message: t("confirm.revoke_key_msg", { name: k.name }),
-                        confirmLabel: t("access.revoke"),
-                        onConfirm: async () => {
-                          await api(`/api/api-keys/${k.id}`, "DELETE");
-                          toast(t("access.apikey_revoked"));
-                          await load();
-                        },
-                      });
-                    }}
-                  >
-                    <Trash2 size={12} aria-hidden="true" />
+
+                {/* Per-User RBAC & Security Policy Controls */}
+                <div className="action-group" style={{ gap: 14, flexWrap: "wrap", paddingLeft: 4 }}>
+                  <Checkbox
+                    checked={draft.role === "admin" || draft.can_create_api_keys}
+                    disabled={draft.role === "admin"}
+                    onChange={(checked) => patchDraft(u.id, { can_create_api_keys: checked })}
+                    label={t("access.can_create_keys")}
+                  />
+                  <span className="field-label-row">
+                    <Checkbox
+                      checked={draft.require_mfa}
+                      onChange={(checked) => patchDraft(u.id, { require_mfa: checked })}
+                      label={t("access.require_mfa")}
+                    />
+                    <InfoPopover title={t("access.require_mfa")} text={t("access.require_mfa.tip")} />
+                  </span>
+                  <span className="field-label-row">
+                    <Checkbox
+                      checked={draft.require_passkey}
+                      onChange={(checked) => patchDraft(u.id, { require_passkey: checked })}
+                      label={t("access.require_passkey")}
+                    />
+                    <InfoPopover title={t("access.require_passkey")} text={t("access.require_passkey.tip")} />
+                  </span>
+                  <span className="field-label-row">
+                    <Checkbox
+                      checked={draft.password_login_disabled}
+                      disabled={pkCount === 0 || u.password_login_disabled}
+                      onChange={(checked) => patchDraft(u.id, { password_login_disabled: checked })}
+                      label={t("security.disable_pw_login")}
+                    />
+                    <InfoPopover title={t("security.disable_pw_login")}
+                      text={pkCount === 0 ? t("access.disable_pw_requires_passkey") : t("security.disable_pw_irreversible")} />
+                  </span>
+                </div>
+
+                {draft.role !== "admin" && servers.length > 0 && (
+                  <div className="action-group" style={{ gap: 10, flexWrap: "wrap", paddingLeft: 4 }}>
+                    <span className="small muted">{t("security.server_access")}:</span>
+                    <Checkbox
+                      checked={allowed.length === 0}
+                      onChange={(checked) => {
+                        if (checked) patchDraft(u.id, { allowed_servers: [] });
+                      }}
+                      label={t("security.all_servers")}
+                    />
+                    {servers.map((s) => {
+                      const has = allowed.includes(s.id);
+                      return (
+                        <Checkbox
+                          key={s.id}
+                          checked={has}
+                          onChange={(next) => {
+                            const nextList = next
+                              ? [...allowed, s.id].sort()
+                              : allowed.filter((id) => id !== s.id);
+                            patchDraft(u.id, { allowed_servers: nextList });
+                          }}
+                          label={s.server_name || s.name || s.id}
+                        />
+                      );
+                    })}
+                  </div>
+                )}
+                <div className="action-group" style={{ justifyContent: "flex-end" }}>
+                  <button type="button" className="btn btn-xs btn-primary" disabled={!isDirty || savingUserId === u.id} onClick={() => void saveUser(u)}>
+                    <Save size={12} aria-hidden="true" />{t("settings.save")}
                   </button>
                 </div>
               </div>
             );
-          })
-        )}
-      </div>
-
-      {/* Create User (Admin only) */}
-      {user.role === "admin" && (
-        <div className="card form-section">
+          })}
           <div className="field-label-row">
             <h3>{t("security.create_user")}</h3>
             <InfoPopover title={t("security.create_user")} text={t("access.create_user.tip")} />
@@ -523,16 +483,22 @@ export function AccessView({
                 onChange={(checked) => setNewUser({ ...newUser, can_create_api_keys: checked })}
                 label={t("access.can_create_keys")}
               />
-              <Checkbox
-                checked={newUser.require_mfa}
-                onChange={(checked) => setNewUser({ ...newUser, require_mfa: checked })}
-                label={t("access.require_mfa")}
-              />
-              <Checkbox
-                checked={newUser.require_passkey}
-                onChange={(checked) => setNewUser({ ...newUser, require_passkey: checked })}
-                label={t("access.require_passkey")}
-              />
+              <span className="field-label-row">
+                <Checkbox
+                  checked={newUser.require_mfa}
+                  onChange={(checked) => setNewUser({ ...newUser, require_mfa: checked })}
+                  label={t("access.require_mfa")}
+                />
+                <InfoPopover title={t("access.require_mfa")} text={t("access.require_mfa.tip")} />
+              </span>
+              <span className="field-label-row">
+                <Checkbox
+                  checked={newUser.require_passkey}
+                  onChange={(checked) => setNewUser({ ...newUser, require_passkey: checked })}
+                  label={t("access.require_passkey")}
+                />
+                <InfoPopover title={t("access.require_passkey")} text={t("access.require_passkey.tip")} />
+              </span>
             </div>
             {servers.length > 0 && (
               <div className="action-group" style={{ gap: 10, flexWrap: "wrap", paddingTop: 4, borderTop: "1px solid var(--border)" }}>
@@ -599,286 +565,254 @@ export function AccessView({
         </div>
       )}
 
-      {/* Existing Users (Admin only) */}
-      {user.role === "admin" && (
-        <div className="card form-section">
-          <div className="field-label-row">
-            <h3>
-              {t("security.users_heading")} ({fmtNum(users.length)})
-            </h3>
-            <InfoPopover title={t("security.users_heading")} text={t("access.users.tip")} />
-          </div>
+      {/* API Keys */}
+      <div className="card form-section">
+        <div className="field-label-row">
+          <h3>{t("access.key_management")}</h3>
+          <InfoPopover title={t("access.key_management")} text={t("access.apikeys.tip")} />
+        </div>
+        <div className="section-head-row" style={{ marginTop: 4 }}>
+          <h4>
+            {t("access.active_api_keys")} ({fmtNum(apiKeys.length)})
+          </h4>
+        </div>
 
-          {users.map((u) => {
-            const draft = userDrafts[u.id] || userToDraft(u);
-            const isDirty = !draftsEqual(draft, userToDraft(u));
-            const allowed = draft.allowed_servers;
-            const isAll = draft.role === "admin" || allowed.length === 0;
-            const mfaCount = u.mfa_count ?? (u.totp_enabled ? 1 : 0);
-            const pkCount = u.passkey_count ?? 0;
-            const sessCount = u.session_count ?? 0;
-            const userKeyCount = apiKeys.filter((k) => k.user_id === u.id || k.username === u.username).length;
+        {apiKeys.length === 0 ? (
+          <div className="small muted">{t("access.no_api_keys")}</div>
+        ) : (
+          apiKeys.map((k) => {
+            const keySrvs = k.allowed_servers || [];
+            const isAllSrvs = keySrvs.length === 0 || keySrvs.includes("*");
+            const keyLibs = k.allowed_libraries || [];
+            const isAllLibs = keyLibs.length === 0 || keyLibs.includes("*");
+            const isExpired = Boolean(k.expires_at && k.expires_at > 0 && k.expires_at < Math.floor(Date.now() / 1000));
             return (
-              <div key={u.id} className="priority-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 10 }}>
-                <div className="section-head-row" style={{ flexWrap: "wrap", gap: 8 }}>
-                  <div className="action-group" style={{ gap: 8, flexWrap: "wrap" }}>
-                    <strong>{u.username}</strong>
-                    <span className="badge st-paused">{t(`role.${u.role}`)}</span>
-                    {u.must_change_password && <span className="badge st-retry">{t("access.pw_change_pending")}</span>}
-                    {u.oidc_linked && <span className="badge st-active">OIDC</span>}
-                    <span className="badge st-complete">
-                      {isAll
-                        ? t("security.all_servers")
-                        : allowed.map((id) => servers.find((s) => s.id === id)?.name || id).join(", ")}
-                    </span>
-                    <span className={`badge ${mfaCount > 0 ? "st-complete" : "st-pending"}`}>
-                      <ShieldCheck size={11} style={{ marginRight: 3, verticalAlign: "-1px" }} aria-hidden="true" />
-                      {mfaCount > 0
-                        ? t("access.mfa_active", { count: fmtNum(mfaCount) as unknown as number })
-                        : t("access.mfa_inactive")}
-                    </span>
-                    <span className={`badge ${pkCount > 0 ? "st-complete" : "st-pending"}`}>
-                      <KeyRound size={11} style={{ marginRight: 3, verticalAlign: "-1px" }} aria-hidden="true" />
-                      {pkCount > 0
-                        ? t("access.passkey_active", { count: fmtNum(pkCount) as unknown as number })
-                        : t("access.passkey_inactive")}
-                    </span>
-                    <span className="badge st-queued">
-                      {sessCount === 1
-                        ? t("access.sessions_one", { count: fmtNum(1) as unknown as number })
-                        : t("access.sessions_many", { count: fmtNum(sessCount) as unknown as number })}
-                    </span>
-                  </div>
-                  <div className="action-group" style={{ gap: 6, flexWrap: "wrap" }}>
-                    <button
-                      type="button"
-                      className="btn btn-xs btn-primary"
-                      disabled={!isDirty || savingUserId === u.id}
-                      onClick={() => void saveUser(u)}
-                    >
-                      <Save size={12} aria-hidden="true" />
-                      <span>{t("settings.save")}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-xs btn-primary"
-                      onClick={() => setPwModal({ user: u, password: "", mustChange: true })}
-                    >
-                      <LockKeyhole size={12} aria-hidden="true" />
-                      <span>{t("access.set_password")}</span>
-                    </button>
-                    {mfaCount > 0 && (
-                      <button
-                        type="button"
-                        className="btn btn-xs btn-ghost"
-                        onClick={() => {
-                          setConfirmAction({
-                            open: true,
-                            title: t("access.reset_mfa_title"),
-                            message: t("access.reset_mfa_msg", { username: u.username }),
-                            confirmLabel: t("access.reset_mfa"),
-                            onConfirm: async () => {
-                              await api(`/api/users/${u.id}/reset-auth`, "POST", { mfa: true, passkeys: false });
-                              toast(t("access.mfa_reset_done"));
-                              await load();
-                            },
-                          });
-                        }}
-                      >
-                        <ShieldOff size={12} aria-hidden="true" />
-                        <span>{t("access.reset_mfa")}</span>
-                      </button>
-                    )}
-                    {pkCount > 0 && (
-                      <button
-                        type="button"
-                        className="btn btn-xs btn-ghost"
-                        onClick={() => {
-                          setConfirmAction({
-                            open: true,
-                            title: t("access.reset_passkey_title"),
-                            message: t("access.reset_passkey_msg", { username: u.username }),
-                            confirmLabel: t("access.reset_passkey"),
-                            onConfirm: async () => {
-                              await api(`/api/users/${u.id}/reset-auth`, "POST", { mfa: false, passkeys: true });
-                              toast(t("access.passkey_reset_done"));
-                              await load();
-                            },
-                          });
-                        }}
-                      >
-                        <KeyRound size={12} aria-hidden="true" />
-                        <span>{t("access.reset_passkey")}</span>
-                      </button>
-                    )}
-                    {u.oidc_linked && (
-                      <button
-                        type="button"
-                        className="btn btn-xs btn-danger"
-                        onClick={() => {
-                          setConfirmAction({
-                            open: true,
-                            title: t("access.revoke_oidc_title"),
-                            message: t("access.revoke_oidc_msg", { username: u.username }),
-                            confirmLabel: t("access.revoke_oidc"),
-                            onConfirm: async () => {
-                              await api(`/api/users/${u.id}/revoke-oidc`, "POST");
-                              toast(t("access.oidc_revoked"));
-                              await load();
-                            },
-                          });
-                        }}
-                      >
-                        <Link2Off size={12} aria-hidden="true" />
-                        <span>{t("access.revoke_oidc")}</span>
-                      </button>
-                    )}
-                    {userKeyCount > 0 && (
-                      <button
-                        type="button"
-                        className="btn btn-xs btn-danger"
-                        onClick={() => {
-                          setConfirmAction({
-                            open: true,
-                            title: t("access.revoke_user_keys_title"),
-                            message: t("access.revoke_user_keys_msg", { username: u.username }),
-                            confirmLabel: t("access.revoke_user_keys"),
-                            onConfirm: async () => {
-                              await api(`/api/users/${u.id}/api-keys`, "DELETE");
-                              toast(t("access.user_keys_revoked"));
-                              await load();
-                            },
-                          });
-                        }}
-                      >
-                        <KeyRound size={12} aria-hidden="true" />
-                        <span>{t("access.revoke_user_keys")}</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="btn btn-xs btn-danger"
-                      disabled={sessCount === 0}
-                      onClick={() => {
-                        setConfirmAction({
-                          open: true,
-                          title: t("access.kill_sessions_title"),
-                          message: t("access.kill_sessions_msg", { username: u.username }),
-                          confirmLabel: t("access.kill_sessions"),
-                          onConfirm: async () => {
-                            await api(`/api/users/${u.id}/kill-sessions`, "POST");
-                            toast(t("access.sessions_killed"));
-                            await load();
-                          },
-                        });
-                      }}
-                    >
-                      <LogOut size={12} aria-hidden="true" />
-                      <span>{t("access.kill_sessions")}</span>
-                    </button>
-                    {u.id !== user.id && (
-                      <>
-                        <div style={{ width: 136 }}>
-                          <SelectMenu
-                            compact
-                            ariaLabel={`Role for ${u.username}`}
-                            value={draft.role}
-                            options={roleOptions}
-                            onChange={(role) => patchDraft(u.id, { role: role as UserDraft["role"] })}
-                          />
-                        </div>
-                        <button
-                          type="button"
-                          className="btn btn-xs btn-danger"
-                          aria-label={t("queue.remove")}
-                          onClick={() => {
-                            setConfirmAction({
-                              open: true,
-                              title: t("confirm.delete_user_title"),
-                              message: t("confirm.delete_user_msg", { username: u.username }),
-                              confirmLabel: t("queue.remove"),
-                              onConfirm: async () => {
-                                await api(`/api/users/${u.id}`, "DELETE");
-                                toast("User deleted");
-                                await load();
-                              },
-                            });
-                          }}
-                        >
-                          <Trash2 size={12} aria-hidden="true" />
-                        </button>
-                      </>
-                    )}
-                  </div>
-                </div>
-
-                {/* Per-User RBAC & Security Policy Controls */}
-                <div className="action-group" style={{ gap: 14, flexWrap: "wrap", paddingLeft: 4 }}>
-                  <Checkbox
-                    checked={draft.role === "admin" || draft.can_create_api_keys}
-                    disabled={draft.role === "admin"}
-                    onChange={(checked) => patchDraft(u.id, { can_create_api_keys: checked })}
-                    label={t("access.can_create_keys")}
-                  />
-                  <Checkbox
-                    checked={draft.require_mfa}
-                    onChange={(checked) => patchDraft(u.id, { require_mfa: checked })}
-                    label={t("access.require_mfa")}
-                  />
-                  <Checkbox
-                    checked={draft.require_passkey}
-                    onChange={(checked) => patchDraft(u.id, { require_passkey: checked })}
-                    label={t("access.require_passkey")}
-                  />
-                  <span className="field-label-row">
-                    <Checkbox
-                      checked={draft.password_login_disabled}
-                      disabled={pkCount === 0}
-                      onChange={(checked) => patchDraft(u.id, { password_login_disabled: checked })}
-                      label={t("security.disable_pw_login")}
-                    />
-                    {pkCount === 0 && (
-                      <InfoPopover
-                        title={t("security.disable_pw_login")}
-                        text={t("access.disable_pw_requires_passkey")}
+              <div key={k.id} className="priority-row">
+                <div className="action-group" style={{ gap: 8, flexWrap: "wrap" }}>
+                  {renameKey?.id === k.id ? (
+                    <div className="action-group" style={{ gap: 6 }}>
+                      <input
+                        maxLength={64}
+                        value={renameKey.value}
+                        onChange={(e) => setRenameKey({ ...renameKey, value: stripControlChars(e.target.value, 64) })}
                       />
-                    )}
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-primary"
+                        disabled={!renameKey.value.trim()}
+                        onClick={async () => {
+                          try {
+                            await api(`/api/api-keys/${k.id}`, "PATCH", { name: renameKey.value.trim() });
+                            setRenameKey(null);
+                            toast(t("access.apikey_renamed"));
+                            await load();
+                          } catch (err) {
+                            toast((err as Error).message);
+                          }
+                        }}
+                      >
+                        {t("settings.save")}
+                      </button>
+                      <button type="button" className="btn btn-xs btn-ghost" onClick={() => setRenameKey(null)}>
+                        {t("modal.cancel")}
+                      </button>
+                    </div>
+                  ) : (
+                    <strong>{k.name}</strong>
+                  )}
+                  <span className="mono small muted">{k.prefix}…</span>
+                  {k.username && (
+                    <span className="badge st-pending">{k.username}</span>
+                  )}
+                  <span className="small muted">
+                    ({t("security.scopes")} {k.scopes.join(", ")})
                   </span>
+                  <span className="badge st-complete">
+                    {isAllSrvs
+                      ? t("security.all_servers")
+                      : keySrvs.map((id) => servers.find((s) => s.id === id)?.name || id).join(", ")}
+                  </span>
+                  <span className="badge st-queued">
+                    {isAllLibs ? t("access.all_libraries") : keyLibs.map((entry) => {
+                      if (!entry.startsWith("\x1f")) return entry;
+                      const [, id, title] = entry.split("\x1f");
+                      const server = servers.find((item) => item.id === id);
+                      return `${server?.server_name || server?.name || id} · ${title}`;
+                    }).join(", ")}
+                  </span>
+                  {k.expires_at && k.expires_at > 0 ? (
+                    <span className={`badge ${isExpired ? "st-exhausted" : "st-paused"}`}>
+                      {isExpired ? t("access.expired") : t("access.expires_on", { date: fmtDate(k.expires_at) })}
+                    </span>
+                  ) : null}
                 </div>
-
-                {draft.role !== "admin" && servers.length > 0 && (
-                  <div className="action-group" style={{ gap: 10, flexWrap: "wrap", paddingLeft: 4 }}>
-                    <span className="small muted">{t("security.server_access")}:</span>
-                    <Checkbox
-                      checked={allowed.length === 0}
-                      onChange={(checked) => {
-                        if (checked) patchDraft(u.id, { allowed_servers: [] });
-                      }}
-                      label={t("security.all_servers")}
-                    />
-                    {servers.map((s) => {
-                      const has = allowed.includes(s.id);
-                      return (
-                        <Checkbox
-                          key={s.id}
-                          checked={has}
-                          onChange={(next) => {
-                            const nextList = next
-                              ? [...allowed, s.id].sort()
-                              : allowed.filter((id) => id !== s.id);
-                            patchDraft(u.id, { allowed_servers: nextList });
-                          }}
-                          label={s.server_name || s.name || s.id}
-                        />
-                      );
-                    })}
-                  </div>
-                )}
+                <div className="action-group" style={{ gap: 6 }}>
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-ghost"
+                    aria-label={t("access.rename")}
+                    title={t("access.rename")}
+                    onClick={() => setRenameKey({ id: k.id, value: k.name })}
+                  >
+                    <Pencil size={12} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-danger"
+                    aria-label={t("access.revoke")}
+                    title={t("access.revoke")}
+                    onClick={() => {
+                      setConfirmAction({
+                        open: true,
+                        title: t("confirm.revoke_key_title"),
+                        message: t("confirm.revoke_key_msg", { name: k.name }),
+                        confirmLabel: t("access.revoke"),
+                        onConfirm: async () => {
+                          await api(`/api/api-keys/${k.id}`, "DELETE");
+                          toast(t("access.apikey_revoked"));
+                          await load();
+                        },
+                      });
+                    }}
+                  >
+                    <Trash2 size={12} aria-hidden="true" />
+                  </button>
+                </div>
               </div>
             );
-          })}
-        </div>
-      )}
+          })
+        )}
+        {canCreateKeys ? (
+          <div className="ro-info-card" style={{ gap: 12 }}>
+            <h4>{t("access.create_key")}</h4>
+            <div className="action-group" style={{ flexWrap: "wrap", gap: 10 }}>
+              <input
+                aria-label={t("security.apikey_placeholder")}
+                placeholder={t("security.apikey_placeholder")}
+                maxLength={64}
+                value={akName}
+                onChange={(e) => setAkName(stripControlChars(e.target.value, 64))}
+              />
+              <div style={{ width: 150 }}>
+                <SelectMenu
+                  compact
+                  ariaLabel={t("access.expiry_label")}
+                  value={akExpiry}
+                  options={expiryOptions}
+                  onChange={setAkExpiry}
+                />
+              </div>
+
+            </div>
+            <div className="action-group" style={{ flexWrap: "wrap", gap: 12 }}>
+              <h4 style={{ margin: 0 }}>{t("access.permissions_label")}</h4>
+              {["read", "scan", "webhook", ...(user.role === "admin" ? ["admin"] : [])].map((sc) => (
+                <span className="field-label-row" key={sc}>
+                  <Checkbox
+                    checked={akScopes.includes(sc)}
+                    onChange={(checked) => setAkScopes(checked ? [...akScopes, sc] : akScopes.filter((s) => s !== sc))}
+                    label={sc}
+                  />
+                  <InfoPopover title={sc} text={t(`access.scope.${sc}.tip`)} />
+                </span>
+              ))}
+            </div>
+            {servers.length > 0 && (
+              <div className="action-group" style={{ gap: 10, flexWrap: "wrap" }}>
+                <span className="small muted field-label-row">
+                  <span>{t("security.server_access")}:</span>
+                  <InfoPopover title={t("security.server_access")} text={t("access.server_scope.tip")} />
+                </span>
+                <Checkbox
+                  checked={akServers.length === 0}
+                  onChange={(checked) => {
+                    if (checked) setAkServers([]);
+                  }}
+                  label={t("security.all_servers")}
+                />
+                {servers.map((s) => {
+                  const checked = akServers.includes(s.id);
+                  return (
+                    <Checkbox
+                      key={s.id}
+                      checked={checked}
+                      onChange={(next) => {
+                        setAkServers(next ? [...akServers, s.id] : akServers.filter((id) => id !== s.id));
+                      }}
+                      label={s.server_name || s.name || s.id}
+                    />
+                  );
+                })}
+              </div>
+            )}
+            {servers.length > 0 && (
+              <div className="form-section">
+                <div className="field-label-row">
+                  <h4>{t("access.library_access")}</h4>
+                  <InfoPopover title={t("access.library_access")} text={t("access.library_scope.tip")} />
+                  <Checkbox checked={akLibraries.length === 0}
+                    onChange={(checked) => { if (checked) setAkLibraries([]); }} label={t("access.all_libraries")} />
+                </div>
+                {servers.map((server) => {
+                  const allowed = akServers.length === 0 || akServers.includes(server.id);
+                  return <div key={server.id} className="priority-row" title={allowed ? undefined : t("access.library_server_disabled")}>
+                    <strong>{server.server_name || server.name || server.id}</strong>
+                    <div className="action-group" style={{ flexWrap: "wrap" }}>
+                      {(librariesByServer[server.id] || []).map((library) => {
+                        const checked = akLibraries.some((grant) => grant.server_id === server.id && grant.library === library.title);
+                        return <Checkbox key={library.title} checked={checked} disabled={!allowed} label={library.title}
+                          onChange={(next) => setAkLibraries(next
+                            ? [...akLibraries, {server_id: server.id, library: library.title}]
+                            : akLibraries.filter((grant) => grant.server_id !== server.id || grant.library !== library.title))} />;
+                      })}
+                      {!allowed && <InfoPopover text={t("access.library_server_disabled")} />}
+                    </div>
+                  </div>;
+                })}
+              </div>
+            )}
+            <div className="action-group" style={{ justifyContent: "flex-end" }}>
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                disabled={!akName.trim() || akScopes.length === 0 || (akLibraries.length > 0 && activeGrants.length === 0)}
+                onClick={async () => {
+                  try {
+                    const r = await api<{ api_key: string }>("/api/api-keys", "POST", {
+                      name: akName.trim(),
+                      scopes: akScopes,
+                      expires_in_days: Number(akExpiry) || 0,
+                      allowed_servers: akServers,
+                      library_grants: activeGrants,
+                    });
+                    setNewRawKey(r.api_key);
+                    setAkName("");
+                    setAkScopes([]);
+                    setAkExpiry("0");
+                    setAkServers([]);
+                    setAkLibraries([]);
+                    toast(t("access.apikey_created"));
+                    await load();
+                  } catch (err) {
+                    toast((err as Error).message);
+                  }
+                }}
+              >
+                <KeyRound size={13} aria-hidden="true" />
+                <span>{t("security.apikey_generate")}</span>
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="small muted">{t("access.apikey_creation_disabled")}</div>
+        )}
+        {newRawKey && (
+          <div className="ro-info-card">
+            {t("security.apikey_copy_once")} <code className="mono">{newRawKey}</code>
+          </div>
+        )}
+
+      </div>
 
       {/* OIDC / SSO Configuration (Admin only) */}
       {user.role === "admin" && (
@@ -888,11 +822,142 @@ export function AccessView({
               <h3>{t("access.oidc_heading")}</h3>
               <InfoPopover title={t("access.oidc_heading")} text={t("access.oidc.tip")} />
             </div>
-            <div className="action-group">
+
+          </div>
+
+          <div className="action-group" style={{ gap: 16, flexWrap: "wrap" }}>
+            <span className="field-label-row">
+              <Checkbox
+                checked={oidcDraft.enabled}
+                disabled={oidcDraft.env_managed || demoMode}
+                onChange={(checked) => setOidcDraft({ ...oidcDraft, enabled: checked })}
+                label={t("access.oidc_enable")}
+              />
+              <InfoPopover title={t("access.oidc_enable")} text={t("access.oidc_enable.tip")} />
+            </span>
+            <span className="field-label-row">
+              <Checkbox
+                checked={oidcDraft.auto_create}
+                disabled={oidcDraft.env_managed || demoMode}
+                onChange={(checked) => setOidcDraft({ ...oidcDraft, auto_create: checked })}
+                label={t("access.oidc_auto_create")}
+              />
+              <InfoPopover title={t("access.oidc_auto_create")} text={t("access.oidc_auto_create.tip")} />
+            </span>
+          </div>
+
+          {oidcDraft.env_managed && <p className="small muted">{t("access.oidc_managed.tip")}</p>}
+          <div className="field-grid">
+            <div className="field">
+              <div className="field-label-row">
+                <label className="small muted" htmlFor="oidc-issuer">{t("access.oidc_issuer")}</label>
+                <InfoPopover title={t("access.oidc_issuer")} text={t("access.oidc_issuer.tip")} />
+              </div>
+              <input
+                id="oidc-issuer"
+                readOnly={oidcDraft.env_managed || demoMode}
+                placeholder="https://auth.example.com/application/o/sweeparr/"
+                value={oidcDraft.issuer}
+                onChange={(e) => setOidcDraft({ ...oidcDraft, issuer: e.target.value })}
+              />
+            </div>
+            <div className="field">
+              <div className="field-label-row">
+                <label className="small muted" htmlFor="oidc-redirect">{t("access.oidc_redirect")}</label>
+                <InfoPopover title={t("access.oidc_redirect")} text={t("access.oidc_redirect.tip")} />
+              </div>
+              <div className="action-group">
+                <input id="oidc-redirect" className="readonly-field" value={oidcDraft.redirect_url} readOnly />
+                <button type="button" className="btn btn-xs" aria-label={t("access.copy_callback")}
+                  onClick={() => void navigator.clipboard.writeText(oidcDraft.redirect_url).catch((error: Error) => toast(error.message))}>
+                  <Copy size={14} aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+            <div className="field">
+              <div className="field-label-row">
+                <label className="small muted" htmlFor="oidc-client-id">{t("access.oidc_client_id")}</label>
+                <InfoPopover title={t("access.oidc_client_id")} text={t("access.oidc_client_id.tip")} />
+              </div>
+              <input
+                id="oidc-client-id"
+                readOnly={oidcDraft.env_managed || demoMode}
+                value={oidcDraft.client_id}
+                onChange={(e) => setOidcDraft({ ...oidcDraft, client_id: e.target.value })}
+              />
+            </div>
+            <div className="field">
+              <div className="field-label-row">
+                <label className="small muted" htmlFor="oidc-client-secret">{t("access.oidc_client_secret")}</label>
+                <InfoPopover title={t("access.oidc_client_secret")} text={t("access.oidc_client_secret.tip")} />
+              </div>
+              <input
+                id="oidc-client-secret"
+                readOnly={oidcDraft.env_managed || demoMode}
+                autoComplete="off" type="password"
+                placeholder={oidcDraft.has_client_secret ? t("access.oidc_secret_saved") : ""}
+                value={oidcSecret}
+                onChange={(e) => setOidcSecret(e.target.value)}
+              />
+            </div>
+            <div className="field">
+              <div className="field-label-row">
+                <label className="small muted" htmlFor="oidc-groups-claim">{t("access.oidc_groups_claim")}</label>
+                <InfoPopover title={t("access.oidc_groups_claim")} text={t("access.oidc_groups_claim.tip")} />
+              </div>
+              <input
+                id="oidc-groups-claim"
+                readOnly={oidcDraft.env_managed || demoMode}
+                placeholder="groups"
+                value={oidcDraft.groups_claim}
+                onChange={(e) => setOidcDraft({ ...oidcDraft, groups_claim: e.target.value })}
+              />
+            </div>
+            <div className="field">
+              <div className="field-label-row">
+                <label className="small muted" htmlFor="oidc-admin-groups">{t("access.oidc_admin_groups")}</label>
+                <InfoPopover title={t("access.oidc_admin_groups")} text={t("access.oidc_role_groups.tip")} />
+              </div>
+              <input
+                id="oidc-admin-groups"
+                readOnly={oidcDraft.env_managed || demoMode}
+                placeholder="sweeparr-admins"
+                value={oidcDraft.admin_groups}
+                onChange={(e) => setOidcDraft({ ...oidcDraft, admin_groups: e.target.value })}
+              />
+            </div>
+            <div className="field">
+              <div className="field-label-row">
+                <label className="small muted" htmlFor="oidc-op-groups">{t("access.oidc_operator_groups")}</label>
+                <InfoPopover title={t("access.oidc_operator_groups")} text={t("access.oidc_role_groups.tip")} />
+              </div>
+              <input
+                id="oidc-op-groups"
+                readOnly={oidcDraft.env_managed || demoMode}
+                placeholder="sweeparr-operators"
+                value={oidcDraft.operator_groups}
+                onChange={(e) => setOidcDraft({ ...oidcDraft, operator_groups: e.target.value })}
+              />
+            </div>
+            <div className="field">
+              <div className="field-label-row">
+                <label className="small muted" htmlFor="oidc-viewer-groups">{t("access.oidc_viewer_groups")}</label>
+                <InfoPopover title={t("access.oidc_viewer_groups")} text={t("access.oidc_role_groups.tip")} />
+              </div>
+              <input
+                id="oidc-viewer-groups"
+                readOnly={oidcDraft.env_managed || demoMode}
+                placeholder="sweeparr-viewers"
+                value={oidcDraft.viewer_groups}
+                onChange={(e) => setOidcDraft({ ...oidcDraft, viewer_groups: e.target.value })}
+              />
+            </div>
+          </div>
+            <div className="action-group" style={{ justifyContent: "flex-end" }}>
               <button
                 type="button"
                 className="btn btn-sm btn-ghost"
-                disabled={oidcTesting || !oidcDraft.issuer.trim()}
+                disabled={demoMode || oidcTesting || !oidcDraft.issuer.trim()}
                 onClick={async () => {
                   setOidcTesting(true);
                   try {
@@ -911,13 +976,16 @@ export function AccessView({
               <button
                 type="button"
                 className="btn btn-sm btn-primary"
-                disabled={oidcSaving || !oidcDirty}
+                disabled={demoMode || oidcDraft.env_managed || oidcSaving || !oidcDirty}
                 onClick={async () => {
                   setOidcSaving(true);
                   try {
                     await api("/api/admin/oidc", "PUT", {
                       ...oidcDraft,
                       client_secret: oidcSecret,
+                      admin_groups: oidcDraft.admin_groups.split(",").map((group) => group.trim()).filter(Boolean),
+                      operator_groups: oidcDraft.operator_groups.split(",").map((group) => group.trim()).filter(Boolean),
+                      viewer_groups: oidcDraft.viewer_groups.split(",").map((group) => group.trim()).filter(Boolean),
                     });
                     toast(t("access.oidc_saved"));
                     await load();
@@ -932,108 +1000,35 @@ export function AccessView({
                 <span>{t("settings.save")}</span>
               </button>
             </div>
-          </div>
-
-          <div className="action-group" style={{ gap: 16, flexWrap: "wrap" }}>
-            <Checkbox
-              checked={oidcDraft.enabled}
-              onChange={(checked) => setOidcDraft({ ...oidcDraft, enabled: checked })}
-              label={t("access.oidc_enable")}
-            />
-            <Checkbox
-              checked={oidcDraft.auto_create}
-              onChange={(checked) => setOidcDraft({ ...oidcDraft, auto_create: checked })}
-              label={t("access.oidc_auto_create")}
-            />
-          </div>
-
-          <div className="field-grid">
-            <div className="field">
-              <label className="small muted" htmlFor="oidc-issuer">{t("access.oidc_issuer")}</label>
-              <input
-                id="oidc-issuer"
-                placeholder="https://auth.example.com/application/o/sweeparr/"
-                value={oidcDraft.issuer}
-                onChange={(e) => setOidcDraft({ ...oidcDraft, issuer: e.target.value })}
-              />
-            </div>
-            <div className="field">
-              <label className="small muted" htmlFor="oidc-redirect">{t("access.oidc_redirect")}</label>
-              <input
-                id="oidc-redirect"
-                placeholder="https://sweeparr.example.com/api/auth/oidc/callback"
-                value={oidcDraft.redirect_url}
-                onChange={(e) => setOidcDraft({ ...oidcDraft, redirect_url: e.target.value })}
-              />
-            </div>
-            <div className="field">
-              <label className="small muted" htmlFor="oidc-client-id">{t("access.oidc_client_id")}</label>
-              <input
-                id="oidc-client-id"
-                value={oidcDraft.client_id}
-                onChange={(e) => setOidcDraft({ ...oidcDraft, client_id: e.target.value })}
-              />
-            </div>
-            <div className="field">
-              <label className="small muted" htmlFor="oidc-client-secret">{t("access.oidc_client_secret")}</label>
-              <input
-                id="oidc-client-secret"
-                type="password"
-                placeholder={oidcDraft.has_client_secret ? t("access.oidc_secret_saved") : ""}
-                value={oidcSecret}
-                onChange={(e) => setOidcSecret(e.target.value)}
-              />
-            </div>
-            <div className="field">
-              <label className="small muted" htmlFor="oidc-groups-claim">{t("access.oidc_groups_claim")}</label>
-              <input
-                id="oidc-groups-claim"
-                placeholder="groups"
-                value={oidcDraft.groups_claim}
-                onChange={(e) => setOidcDraft({ ...oidcDraft, groups_claim: e.target.value })}
-              />
-            </div>
-            <div className="field">
-              <label className="small muted" htmlFor="oidc-admin-groups">{t("access.oidc_admin_groups")}</label>
-              <input
-                id="oidc-admin-groups"
-                placeholder="sweeparr-admins"
-                value={oidcDraft.admin_groups}
-                onChange={(e) => setOidcDraft({ ...oidcDraft, admin_groups: e.target.value })}
-              />
-            </div>
-            <div className="field">
-              <label className="small muted" htmlFor="oidc-op-groups">{t("access.oidc_operator_groups")}</label>
-              <input
-                id="oidc-op-groups"
-                placeholder="sweeparr-operators"
-                value={oidcDraft.operator_groups}
-                onChange={(e) => setOidcDraft({ ...oidcDraft, operator_groups: e.target.value })}
-              />
-            </div>
-            <div className="field">
-              <label className="small muted" htmlFor="oidc-viewer-groups">{t("access.oidc_viewer_groups")}</label>
-              <input
-                id="oidc-viewer-groups"
-                placeholder="sweeparr-viewers"
-                value={oidcDraft.viewer_groups}
-                onChange={(e) => setOidcDraft({ ...oidcDraft, viewer_groups: e.target.value })}
-              />
-            </div>
-          </div>
         </div>
+      )}
+
+      {sessions && (
+        <ModalShell open wide ariaLabel={`${t("access.session_details")} · ${sessions.username}`} onClose={() => setSessions(null)}>
+            {sessions.entries.length === 0 && <p className="muted">{t("access.sessions_many", { count: 0 })}</p>}
+            {sessions.entries.map((entry) => (
+              <div key={entry.id} className="ro-info-card">
+                <strong className="mono">{entry.ip_address || "—"}</strong>
+                <span className="small" style={{ overflowWrap: "anywhere" }}>{entry.user_agent || "—"}</span>
+                <span className="small">{t("access.session_started")} · {fmtDateTime(entry.created_at)}</span>
+                <span className="small">{t("access.session_expires")} · {fmtDateTime(entry.expires_at)}</span>
+                {entry.mfa_pending && <span className="badge st-pending">{t("auth.mfa_title")}</span>}
+              </div>
+            ))}
+            <div className="modal-actions">
+              <button type="button" className="btn btn-ghost" onClick={() => setSessions(null)}>{t("modal.cancel")}</button>
+            </div>
+        </ModalShell>
       )}
 
       {/* Admin Set Password Modal */}
       {pwModal && (
-        <div className="modal-backdrop" role="presentation" onClick={() => setPwModal(null)}>
-          <div className="modal" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
-            <h3 style={{ margin: 0 }}>{t("access.set_password_title", { username: pwModal.user.username })}</h3>
+        <ModalShell open ariaLabel={t("access.set_password_title", { username: pwModal.user.username })} onClose={() => setPwModal(null)}>
             <p className="small muted" style={{ margin: 0 }}>
               {t("auth.password_hint", { min: fmtNum(10) })}
             </p>
             <input
-              type="password"
+              type="password" name="new_password" autoComplete="new-password"
               aria-label={t("security.new_pw")}
               placeholder={t("security.new_pw")}
               maxLength={256}
@@ -1070,8 +1065,7 @@ export function AccessView({
                 {t("confirm.confirm_btn")}
               </button>
             </div>
-          </div>
-        </div>
+        </ModalShell>
       )}
 
       <ConfirmModal

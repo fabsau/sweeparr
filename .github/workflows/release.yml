@@ -16,7 +16,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ startsWith(github.ref, 'refs/tags/') && github.ref || 'nightly' }}
+  group: release-${{ startsWith(github.ref, 'refs/tags/') && github.ref || startsWith(github.ref, 'refs/heads/codex/') && 'dev' || 'nightly' }}
   cancel-in-progress: false
 
 jobs:
@@ -114,11 +114,20 @@ jobs:
       - name: Extract metadata for the exact version
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        env:
+          DOCKER_METADATA_ANNOTATIONS_LEVELS: index,manifest
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           flavor: latest=false
           tags: type=raw,value=${{ needs.plan.outputs.version }}
-          labels: ${{ needs.plan.outputs.channel == 'nightly' && 'io.github.fabsau.sweeparr.nightly=true' || '' }}
+          labels: |
+            org.opencontainers.image.title=Sweeparr
+            org.opencontainers.image.description=Self-hosted Plex media analysis, Arr webhooks, and verified uploads
+            io.github.fabsau.sweeparr.channel=${{ needs.plan.outputs.channel }}
+            ${{ needs.plan.outputs.channel == 'nightly' && 'io.github.fabsau.sweeparr.nightly=true' || '' }}
+          annotations: |
+            org.opencontainers.image.title=Sweeparr
+            org.opencontainers.image.description=Self-hosted Plex media analysis, Arr webhooks, and verified uploads
 
       - name: Build local image for Trivy vulnerability scan
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -156,7 +165,7 @@ jobs:
       - name: Upload Trivy SARIF
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         if: ${{ !cancelled() && steps.scan-ref.outputs.found == 'true' }}
-        continue-on-error: ${{ needs.plan.outputs.channel == 'nightly' }}
+        continue-on-error: ${{ needs.plan.outputs.channel != 'stable' }}
         with:
           sarif_file: trivy-image.sarif
 
@@ -169,6 +178,7 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          annotations: ${{ steps.meta.outputs.annotations }}
           provenance: true
           sbom: true
           cache-from: type=gha
@@ -294,10 +304,13 @@ jobs:
             IFS=. read -r major minor _ <<< "$VERSION"
             docker buildx imagetools create -t "$IMAGE:latest" -t "$IMAGE:$major" -t "$IMAGE:$major.$minor" "$IMAGE@$DIGEST"
           else
-            newest=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '
-              .[] | select(.prerelease and (.draft | not)) | .tag_name |
-              capture("^[0-9]+\\.[0-9]+\\.[0-9]+-nightly\\.(?<number>[0-9]+)$").number
-            ' | sort -n | tail -1)
+            [[ "$CHANNEL" == nightly || "$CHANNEL" == dev ]]
+            newest=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.prerelease and (.draft | not)) | .tag_name' |
+              awk -v channel="$CHANNEL" '
+                $0 ~ ("^[0-9]+[.][0-9]+[.][0-9]+-" channel "[.][0-9]+$") {
+                  sub(/^.*[.]/, ""); print
+                }
+              ' | sort -n | tail -1)
             [[ "$newest" == "${VERSION##*.}" ]] || exit 0
-            docker buildx imagetools create -t "$IMAGE:nightly" "$IMAGE@$DIGEST"
+            docker buildx imagetools create -t "$IMAGE:$CHANNEL" "$IMAGE@$DIGEST"
           fi

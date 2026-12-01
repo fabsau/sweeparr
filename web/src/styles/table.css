@@ -27,6 +27,9 @@
 /* Signature Detail: Quiet Live Status Dot (No Glow) */
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex-shrink: 0; }
 .dot.live { background: var(--green); }
+.dot.offline { background: var(--rose); }
+.offline-text { color: var(--rose); }
+.info-trigger.info-trigger-warning { color: var(--accent-ink); }
 .dot.warn { background: var(--accent); }
 
 /* Buttons & Inputs */
@@ -196,7 +199,6 @@ input:focus, select:focus { outline: none; border-color: var(--accent); }
 .data-table th, .data-table td { padding: 8px; overflow-wrap: anywhere; }
 .history-title-cell { white-space: normal; }
 .history-status-cell .info-popover-wrap { margin-left: 4px; vertical-align: middle; }
-.history-status-cell .scan-detail { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; margin-top: 5px; line-height: 1.4; }
 .info-popover-body { white-space: pre-line; overflow-wrap: anywhere; }
 @media (max-width: 640px) {
   .table-column-move button { width: 38px; height: 38px; }
@@ -568,3 +570,27 @@ input:focus, select:focus { outline: none; border-color: var(--accent); }
 }
 
 .upload-table .badge { white-space: normal; }
+
+.account-signin-policy, .account-password-fields { display: flex; flex-direction: column; gap: 10px; }
+.account-password-fields { max-width: 460px; }
+
+.readonly-field { background: var(--surface-2); color: var(--muted); }
+
+.toast-item { position: relative; overflow: hidden; padding-bottom: 14px; }
+.toast-progress {
+  position: absolute; inset: auto 0 0; height: 3px; background: var(--accent);
+  transform-origin: left center; animation: toast-progress linear forwards;
+}
+.toast-error .toast-progress { background: var(--rose); }
+.toast-success .toast-progress { background: var(--green); }
+@keyframes toast-progress { to { transform: scaleX(0); } }
+@media (prefers-reduced-motion: reduce) { .toast-progress { display: none; } }
+
+.table-tools { flex-wrap: wrap; }
+.table-tools a { text-decoration: none; }
+.time-range-control { min-width: 90px; }
+.time-range-column .select-menu-value,
+.time-range-column .select-menu-chevron { display: none; }
+.time-range-column .select-menu-btn { padding: 3px 4px; min-height: 0; }
+th[data-column="select"] .data-table-heading { flex-wrap: nowrap; justify-content: center; gap: 2px; }
+th[data-column="select"] .table-drag-handle { width: 12px; }

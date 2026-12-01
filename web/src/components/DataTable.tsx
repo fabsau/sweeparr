@@ -1,8 +1,43 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ArrowDown, ArrowUp, ArrowUpDown, GripVertical, ListFilter, SlidersHorizontal } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, Clock, Download, GripVertical, ListFilter, RotateCcw, SlidersHorizontal } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { Checkbox, MultiSelectFilter } from "./Controls";
+import { Checkbox, MultiSelectFilter, SelectMenu } from "./Controls";
+
+export function ResetTableButton({ active, onReset }: { active: boolean; onReset: () => void }) {
+  const { t } = useTranslation();
+  return <button type="button" className={`btn btn-sm ${active ? "btn-primary" : "btn-ghost"}`}
+    disabled={!active} onClick={onReset}><RotateCcw size={13} aria-hidden="true" />{t("explorer.reset_filters")}</button>;
+}
+
+type TimeRange = { value: string; onChange: (value: string) => void };
+
+function TimeRangeFilter({ value, onChange, iconOnly = false }: TimeRange & { iconOnly?: boolean }) {
+  const { t } = useTranslation();
+  const options = ["1h", "24h", "7d", "30d"].map((range) => ({ value: range, label: t(`filter.time_${range}`) }));
+  options.push({ value: "", label: t("filter.all") });
+  return <SelectMenu compact ariaLabel={t("filter.time_range")} value={value}
+    className={iconOnly ? "time-range-column" : "time-range-control"}
+    icon={<Clock size={14} aria-hidden="true" />} options={options} onChange={onChange} />;
+}
+
+export function TableTools({ layout, reset, time, exportURL }: {
+  layout: TableLayout;
+  reset: { active: boolean; onReset: () => void };
+  time?: TimeRange;
+  exportURL?: (format: "csv" | "json") => string;
+}) {
+  return <div className="action-group table-tools">
+    <ResetTableButton {...reset} />
+    {time && <TimeRangeFilter {...time} />}
+    {exportURL && (["csv", "json"] as const).map((format) => (
+      <a key={format} className="btn btn-sm btn-ghost" href={exportURL(format)}>
+        <Download size={13} aria-hidden="true" />{format.toUpperCase()}
+      </a>
+    ))}
+    <TableColumnMenu key={layout.key} layout={layout} />
+  </div>;
+}
 
 export interface TableFilter {
   options: { value: string; label: string }[];
@@ -17,6 +52,7 @@ export interface TableColumn {
   width: number;
   sort?: { asc: string; desc: string; first?: "asc" | "desc" };
   filter?: TableFilter;
+  time?: TimeRange;
   textFilter?: { value: string; onChange: (value: string) => void };
   header?: ReactNode;
   mobile?: boolean;
@@ -61,7 +97,7 @@ export function useTableText(onChange?: () => void) {
   };
 }
 
-function useMediaMatch(query: string) {
+export function useMediaMatch(query: string) {
   const [matches, setMatches] = useState(() => window.matchMedia?.(query).matches ?? false);
   useEffect(() => {
     const media = window.matchMedia?.(query);
@@ -317,6 +353,7 @@ export function DataTableHead({ layout, sort, onSort, defaultSort }: {
                       <Arrow size={12} className="col-sort-icon" aria-hidden="true" />
                     </button>
                   ) : <span>{col.label}</span>)}
+                  {col.time && <TimeRangeFilter {...col.time} iconOnly />}
                   {col.textFilter && <ColumnTextFilter label={t("table.filter", { column: col.label })} {...col.textFilter} />}
                   {col.filter && <MultiSelectFilter compact align="right" label={t("table.filter", { column: col.label })} {...col.filter} />}
                 </div>

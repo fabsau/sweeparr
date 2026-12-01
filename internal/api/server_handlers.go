@@ -18,15 +18,21 @@ import (
 	"github.com/fabsau/sweeparr/internal/auth"
 	"github.com/fabsau/sweeparr/internal/config"
 	"github.com/fabsau/sweeparr/internal/db"
+	"github.com/fabsau/sweeparr/internal/demo"
 	"github.com/fabsau/sweeparr/internal/engine"
 )
 
 func statusForRequest(r *http.Request, wk *engine.ServerWorker) map[string]any {
-	status := wk.GetStatus()
 	if auth.LibraryRestricted(r.Context()) {
-		delete(status, "uploads")
+		summary := wk.Summary()
+		return map[string]any{"server": map[string]any{"id": summary.ID, "name": summary.Name, "connected": summary.Connected}}
 	}
-	return status
+	return wk.GetStatus()
+}
+
+func setExportFilename(w http.ResponseWriter, name, extension string) {
+	stamp := time.Now().UTC().Format("20060102T150405Z")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s-%s.%s"`, name, stamp, extension))
 }
 
 func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mgr *engine.Manager) {
@@ -116,7 +122,7 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 			}
 			if strings.EqualFold(r.URL.Query().Get("format"), "json") {
 				w.Header().Set("Content-Type", "application/json; charset=utf-8")
-				w.Header().Set("Content-Disposition", `attachment; filename="sweeparr-export.json"`)
+				setExportFilename(w, "sweeparr-export", "json")
 				w.WriteHeader(http.StatusOK)
 				enc := json.NewEncoder(w)
 				enc.SetEscapeHTML(false)
@@ -139,7 +145,7 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 			}
 			cw.Flush()
 			w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-			w.Header().Set("Content-Disposition", `attachment; filename="sweeparr-export.csv"`)
+			setExportFilename(w, "sweeparr-export", "csv")
 			_, _ = w.Write(buf.Bytes())
 		})
 
@@ -207,6 +213,34 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 			}
 		}
 
+		r.Get("/api/servers/{serverID}/activity/counts", func(w http.ResponseWriter, r *http.Request) {
+			wk, ok := requireWorker(w, r, mgr)
+			if !ok {
+				return
+			}
+			counts, err := database.ActivityCounts(wk.Summary().ID)
+			if err != nil {
+				writeErr(w, http.StatusInternalServerError, "Could not read activity totals")
+				return
+			}
+			writeJSON(w, http.StatusOK, counts)
+		})
+
+		r.Get("/api/servers/{serverID}/uploads/settings", func(w http.ResponseWriter, r *http.Request) {
+			wk, ok := requireWorker(w, r, mgr)
+			if !ok {
+				return
+			}
+			if !auth.HasScope(r.Context(), "admin") {
+				writeErr(w, http.StatusForbidden, "transfer settings require administrator access")
+				return
+			}
+			out := wk.TransferSettings()
+			if authSvc.Env().DemoMode {
+				out = demo.TransferSettings()
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"settings": out, "editable": out != nil && out.Enabled && !authSvc.Env().DemoMode})
+		})
 		r.Get("/api/servers/{serverID}/uploads/maintenance", func(w http.ResponseWriter, r *http.Request) {
 			wk, ok := requireWorker(w, r, mgr)
 			if !ok {
@@ -216,10 +250,17 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 				writeErr(w, http.StatusForbidden, "viewing maintenance tasks requires administrator access")
 				return
 			}
-			writeJSON(w, http.StatusOK, map[string]any{"names": wk.UploadMaintenanceNames()})
+			names := wk.UploadMaintenanceNames()
+			if authSvc.Env().DemoMode {
+				for _, task := range demo.TransferSettings().Maintenance {
+					names = append(names, task.Name)
+				}
+			}
+
+			writeJSON(w, http.StatusOK, map[string]any{"names": names})
 		})
 
-		r.Get("/api/servers/{serverID}/uploads", func(w http.ResponseWriter, r *http.Request) {
+		uploadJobs := func(w http.ResponseWriter, r *http.Request, export bool) {
 			wk, ok := requireWorker(w, r, mgr)
 			if !ok {
 				return
@@ -227,6 +268,9 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 			q := r.URL.Query()
 			page, _ := strconv.Atoi(q.Get("page"))
 			pageSize, _ := strconv.Atoi(q.Get("page_size"))
+			if export {
+				page, pageSize = 1, 250
+			}
 			items, total, err := database.UploadJobs(wk.Summary().ID, page, pageSize, db.UploadFilters{
 				Title:     config.SanitizeText(q.Get("column_title"), 128),
 				Path:      config.SanitizeText(q.Get("column_path"), 128),
@@ -234,13 +278,51 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 				Kind:      config.SanitizeText(q.Get("kind"), 80),
 				Sort:      config.SanitizeText(q.Get("sort"), 48),
 				Finished:  q.Get("finished") == "true",
+				Since:     parseSince(q.Get("since")),
 				Libraries: auth.KeyAllowedLibrariesFromContext(r.Context()),
 			})
 			if err != nil {
 				writeErr(w, http.StatusInternalServerError, "could not read upload history")
 				return
 			}
-			writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total})
+			if !export {
+				writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total})
+				return
+			}
+			if q.Get("format") == "json" {
+				setExportFilename(w, "sweeparr-uploads", "json")
+				writeJSON(w, http.StatusOK, items)
+				return
+			}
+			setExportFilename(w, "sweeparr-uploads", "csv")
+			w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+			out := csv.NewWriter(w)
+			_ = out.Write([]string{"Received", "Title", "Operation", "Library", "Status", "Bytes", "Error"})
+			for _, job := range items {
+				_ = out.Write([]string{time.Unix(job.CreatedAt, 0).UTC().Format(time.RFC3339), csvSafe(job.Title),
+					csvSafe(job.Kind), csvSafe(job.Library), csvSafe(job.Status), strconv.FormatInt(job.Bytes, 10), csvSafe(job.Error)})
+			}
+			out.Flush()
+		}
+		r.Get("/api/servers/{serverID}/uploads", func(w http.ResponseWriter, r *http.Request) { uploadJobs(w, r, false) })
+		r.Get("/api/servers/{serverID}/uploads/export", func(w http.ResponseWriter, r *http.Request) { uploadJobs(w, r, true) })
+
+		r.Get("/api/servers/{serverID}/scan-failures", func(w http.ResponseWriter, r *http.Request) {
+			wk, ok := requireWorker(w, r, mgr)
+			if !ok {
+				return
+			}
+			itemKey := config.SanitizeText(r.URL.Query().Get("item_key"), 512)
+			if itemKey == "" {
+				writeErr(w, http.StatusBadRequest, "An item key is required")
+				return
+			}
+			failures, err := database.RecentScanFailures(wk.Summary().ID, itemKey)
+			if err != nil {
+				writeErr(w, http.StatusInternalServerError, "Could not read scan failures")
+				return
+			}
+			writeJSON(w, http.StatusOK, failures)
 		})
 
 		r.Get("/api/servers/{serverID}/history", func(w http.ResponseWriter, r *http.Request) {
@@ -300,12 +382,12 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 				return
 			}
 			if q.Get("format") == "json" {
-				w.Header().Set("Content-Disposition", `attachment; filename="sweeparr-history.json"`)
+				setExportFilename(w, "sweeparr-history", "json")
 				writeJSON(w, http.StatusOK, res.Items)
 				return
 			}
 			w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-			w.Header().Set("Content-Disposition", `attachment; filename="sweeparr-history.csv"`)
+			setExportFilename(w, "sweeparr-history", "csv")
 			cw := csv.NewWriter(w)
 			_ = cw.Write([]string{"Time", "Title", "Library", "Status", "Added", "Missing", "DurationMs", "Bytes", "Actor", "Detail"})
 			for _, h := range res.Items {
@@ -376,12 +458,12 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 				return
 			}
 			if q.Get("format") == "json" {
-				w.Header().Set("Content-Disposition", `attachment; filename="sweeparr-blocklist.json"`)
+				setExportFilename(w, "sweeparr-blocklist", "json")
 				writeJSON(w, http.StatusOK, res.Items)
 				return
 			}
 			w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-			w.Header().Set("Content-Disposition", `attachment; filename="sweeparr-blocklist.csv"`)
+			setExportFilename(w, "sweeparr-blocklist", "csv")
 			cw := csv.NewWriter(w)
 			_ = cw.Write([]string{"BlocklistedAt", "Title", "Library", "MissingCapabilities", "BlocklistedBy"})
 			for _, it := range res.Items {
@@ -452,12 +534,12 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 				return
 			}
 			if q.Get("format") == "json" {
-				w.Header().Set("Content-Disposition", `attachment; filename="sweeparr-logs.json"`)
+				setExportFilename(w, "sweeparr-logs", "json")
 				writeJSON(w, http.StatusOK, res.Events)
 				return
 			}
 			w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-			w.Header().Set("Content-Disposition", `attachment; filename="sweeparr-logs.csv"`)
+			setExportFilename(w, "sweeparr-logs", "csv")
 			cw := csv.NewWriter(w)
 			_ = cw.Write([]string{"Time", "Level", "Category", "Actor", "Message"})
 			for _, ev := range res.Events {
@@ -564,6 +646,26 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 			writeJSON(w, http.StatusOK, map[string]any{"cleared": n})
 		})
 
+		r.Put("/api/servers/{serverID}/uploads/settings", func(w http.ResponseWriter, r *http.Request) {
+			wk, ok := requireWorker(w, r, mgr)
+			if !ok {
+				return
+			}
+			if !auth.HasScope(r.Context(), "admin") || authSvc.Env().DemoMode {
+				writeErr(w, http.StatusForbidden, "changing transfer settings requires administrator access outside demo mode")
+				return
+			}
+			var policy engine.TransferTuning
+			if !decodeJSON(w, r, &policy) {
+				return
+			}
+			if err := wk.SetTransferTuning(policy); err != nil {
+				writeErr(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			database.AddEventUser(wk.Summary().ID, "info", "config", auth.UserFromContext(r.Context()).Username, "Updated transfer settings")
+			writeJSON(w, http.StatusOK, map[string]any{"settings": wk.TransferSettings(), "editable": true})
+		})
 		r.Post("/api/servers/{serverID}/uploads/maintenance/{name}", func(w http.ResponseWriter, r *http.Request) {
 			wk, ok := requireWorker(w, r, mgr)
 			if !ok {
@@ -1106,23 +1208,17 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 
 			triggered := make([]string, 0, len(targets))
 			queuedCount := 0
-			if libTitle != "" && !auth.CanAccessLibraryForRequest(r.Context(), libTitle) {
-				writeJSON(w, http.StatusOK, map[string]any{
-					"accepted": true,
-					"ignored":  true,
-					"reason":   "library_not_permitted",
-					"library":  libTitle,
-				})
-				return
-			}
 			if libTitle == "" && auth.LibraryRestricted(r.Context()) {
 				writeJSON(w, http.StatusOK, map[string]any{"accepted": true, "ignored": true, "reason": "library_not_permitted"})
 				return
 			}
 			for _, wk := range targets {
 				sid := wk.Summary().ID
+				if !auth.CanAccessLibraryForRequest(r.Context(), libTitle, sid) {
+					continue
+				}
 				if directItem {
-					if _, queued, err := wk.IngestItem(r.Context(), rk, libTitle, func(l string) bool { return auth.CanAccessLibraryForRequest(r.Context(), l) }); err == nil {
+					if _, queued, err := wk.IngestItem(r.Context(), rk, libTitle, func(l string) bool { return auth.CanAccessLibraryForRequest(r.Context(), l, sid) }); err == nil {
 						triggered = append(triggered, sid)
 						if queued {
 							queuedCount++
@@ -1131,6 +1227,9 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 					}
 				}
 				// Container-level addition (show/season/album) or fallback: trigger fast delta sync.
+				if auth.LibraryRestricted(r.Context()) {
+					continue
+				}
 				wk.TriggerRefresh(false)
 				triggered = append(triggered, sid)
 			}
@@ -1153,7 +1252,7 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 		r.With(authSvc.RequireSessionOrAPIKey("webhook")).Post("/webhooks/plex", handlePlexWebhook)
 		r.With(authSvc.RequireSessionOrAPIKey("webhook")).Post("/servers/{serverID}/webhooks/plex", handlePlexWebhook)
 
-		// Native *arr webhook handler (Sonarr, Radarr, Lidarr, scripts) — full Autopulse/Autoscan replacement.
+		// Native Arr webhook handler (Sonarr, Radarr, Lidarr, scripts) — full Autopulse/Autoscan replacement.
 		// Coalesces season/album bursts per directory, triggers targeted Plex library refresh, waits for pickup,
 		// and automatically queues all newly imported/incomplete items for capability analysis.
 		handleArrWebhook := func(w http.ResponseWriter, r *http.Request) {
@@ -1332,10 +1431,6 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 			if libHint == "" {
 				libHint = config.SanitizeText(r.URL.Query().Get("library"), 128)
 			}
-			if libHint != "" && !auth.CanAccessLibraryForRequest(r.Context(), libHint) {
-				writeErr(w, http.StatusForbidden, "Access to this library is denied")
-				return
-			}
 
 			actor := source
 			if u := auth.UserFromContext(r.Context()); u != nil && u.Username != "" {
@@ -1346,7 +1441,9 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 			var allTriggers []engine.PendingArrTrigger
 			coalesced := false
 			for _, wk := range targets {
-				res, err := wk.SubmitArrEvent(r.Context(), source, actor, libHint, paths, titles)
+				res, err := wk.SubmitArrEvent(r.Context(), source, actor, libHint, paths, titles, func(library string) bool {
+					return auth.CanAccessLibraryForRequest(r.Context(), library, wk.Summary().ID)
+				})
 				if err != nil || !res.Accepted {
 					continue
 				}
@@ -1386,7 +1483,7 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 				if auth.LibraryRestricted(r.Context()) {
 					filtered := libs[:0:0]
 					for _, l := range libs {
-						if auth.CanAccessLibraryForRequest(r.Context(), l.Title) {
+						if auth.CanAccessLibraryForRequest(r.Context(), l.Title, wk.Summary().ID) {
 							filtered = append(filtered, l)
 						}
 					}
@@ -1437,14 +1534,14 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 				targets = []string{lib}
 			}
 			for _, lib := range targets {
-				if !auth.CanAccessLibraryForRequest(r.Context(), lib) {
+				if !auth.CanAccessLibraryForRequest(r.Context(), lib, wk.Summary().ID) {
 					writeErr(w, http.StatusForbidden, "Library access denied for this API key: "+lib)
 					return
 				}
 			}
 			if len(targets) == 0 {
-				if restricted := auth.KeyAllowedLibrariesFromContext(r.Context()); len(restricted) > 0 {
-					targets = restricted
+				if auth.LibraryRestricted(r.Context()) {
+					targets = auth.KeyAllowedLibrariesForServer(r.Context(), wk.Summary().ID)
 				} else {
 					targets = []string{""}
 				}
@@ -1472,7 +1569,7 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 				writeErr(w, http.StatusBadRequest, "Library name is required")
 				return
 			}
-			if !auth.CanAccessLibraryForRequest(r.Context(), lib) {
+			if !auth.CanAccessLibraryForRequest(r.Context(), lib, wk.Summary().ID) {
 				writeErr(w, http.StatusForbidden, "Library access denied for this API key")
 				return
 			}
@@ -1491,7 +1588,7 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 				return
 			}
 			lib := config.SanitizeText(r.URL.Query().Get("library"), 256)
-			it, queued, err := wk.IngestItem(r.Context(), rk, lib, func(l string) bool { return auth.CanAccessLibraryForRequest(r.Context(), l) })
+			it, queued, err := wk.IngestItem(r.Context(), rk, lib, func(l string) bool { return auth.CanAccessLibraryForRequest(r.Context(), l, wk.Summary().ID) })
 			if errors.Is(err, engine.ErrLibraryDenied) {
 				writeErr(w, http.StatusForbidden, "Library access denied for this API key")
 				return

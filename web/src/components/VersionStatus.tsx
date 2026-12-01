@@ -1,12 +1,19 @@
-import { useCallback, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { BookOpen, ExternalLink, RefreshCw, X } from "lucide-react";
+import { ExternalLink, RefreshCw } from "lucide-react";
 import { api } from "../api";
 import type { VersionInfo } from "../types";
 import { useLocaleFormat } from "../utils/format";
 import { safeExternalURL } from "../utils/sanitize";
+import { SelectMenu } from "./Controls";
 import { ModalShell } from "./Modals";
+
+type ReleaseNotesEntry = {
+  version: string;
+  published_at?: string;
+  changelog?: string;
+  release_url?: string;
+};
 
 function inlineNotes(text: string): ReactNode[] {
   return text.split(/(\[[^\]\n]+\]\([^)\n]+\)|\*\*[^*]+\*\*|`[^`]+`|https:\/\/[^\s)]+)/g).map((part, i) => {
@@ -64,10 +71,15 @@ export function VersionStatus({
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [history, setHistory] = useState<ReleaseNotesEntry[]>([]);
+  const [historyError, setHistoryError] = useState(false);
+  const [selectedVersion, setSelectedVersion] = useState("");
+  const [historyRevision, refreshHistory] = useState(0);
   const close = useCallback(() => setOpen(false), []);
   const enabled = Boolean(info.update_check_enabled);
   const verified = enabled && info.update_check_verified;
-  const isNightly = info.current_version.includes("-nightly") || info.current_version.includes("-dev");
+  const isNightly = info.current_version.includes("-nightly");
+  const isDev = info.current_version.includes("-dev");
   const shortVersion = info.current_version.split("-")[0];
   const summary = demo ? t("updates.demo") : !canManage
     ? t("updates.admin_only")
@@ -78,9 +90,25 @@ export function VersionStatus({
         : info.update_available
           ? t("sidebar.update_available", { version: info.latest_version })
           : isNightly ? t("updates.nightly") : t("sidebar.version_current", { version: info.current_version });
-  const published = info.published_at ? fmtDateTime(Date.parse(info.published_at) / 1000) : "";
+  useEffect(() => {
+    if (!open || !verified || !canManage) return;
+    let active = true;
+    setHistoryError(false);
+    void api<ReleaseNotesEntry[]>("/api/admin/update-check/history").then((entries) => {
+      if (active) setHistory(entries.slice(0, 10));
+    }).catch(() => {
+      if (active) setHistoryError(true);
+    });
+    return () => { active = false; };
+  }, [open, verified, canManage, historyRevision]);
+  const latest: ReleaseNotesEntry = { ...info, version: info.latest_version };
+  const entry = history.find((release) => release.version === selectedVersion && release.version !== latest.version) ?? latest;
+  const published = entry.published_at && !entry.published_at.startsWith("0001")
+    ? fmtDateTime(Date.parse(entry.published_at) / 1000) : "";
   const checked = info.checked_at ? fmtDateTime(Date.parse(info.checked_at) / 1000) : "";
-  const link = safeExternalURL(info.release_url);
+  const repoURL = safeExternalURL(info.release_url)?.replace(/\/releases(?:\/tag\/[^/]+)?$/, "") ?? "https://github.com/fabsau/sweeparr";
+  const releaseLink = (version: string) => `${repoURL}/releases/tag/${encodeURIComponent(version)}`;
+  const link = safeExternalURL(entry.release_url) ?? releaseLink(entry.version);
 
   async function change(enabledNext?: boolean) {
     setBusy(true);
@@ -90,6 +118,9 @@ export function VersionStatus({
         ? await api<VersionInfo>("/api/admin/update-check/refresh", "POST")
         : await api<VersionInfo>("/api/admin/update-check", "PUT", { enabled: enabledNext });
       onUpdate(next);
+      setSelectedVersion("");
+      if (!next.update_check_enabled) setHistory([]);
+      refreshHistory((revision) => revision + 1);
       window.dispatchEvent(new CustomEvent("sweeparr:update-preference", { detail: next.update_check_enabled }));
     } catch (e) {
       setError((e as Error).message);
@@ -109,28 +140,18 @@ export function VersionStatus({
         onClick={() => { setOpen(true); setError(""); }}
       >
         <span className={`dot ${!verified ? "" : info.update_available ? "warn" : "live"}`} aria-hidden="true" />
-        {showText && <span className="tabular-nums">v{shortVersion}{isNightly && ` · ${t("updates.nightly_badge")}`}</span>}
+        {showText && <span className="tabular-nums">v{shortVersion}{isNightly ? ` · ${t("updates.nightly_badge")}` : isDev ? ` · ${t("updates.dev_badge")}` : ""}</span>}
       </button>
-      {open && createPortal(
-        <ModalShell open={open} wide ariaLabel={t("updates.title")} onClose={close}>
-          <div className="modal-head">
-            <div className="field-label-row">
-              <BookOpen size={17} aria-hidden="true" />
-              <h3>{t("updates.title")}</h3>
-            </div>
-            <button type="button" className="btn btn-ghost btn-sm" aria-label={t("modal.cancel")} onClick={close}>
-              <X size={15} aria-hidden="true" />
-            </button>
-          </div>
+      <ModalShell open={open} wide ariaLabel={t("updates.title")} onClose={close}>
           <div className="updates-summary">
             <div>
               <span className="small muted">{t("updates.installed")}</span>
-              <strong>{info.current_version}</strong>
+              <a href={releaseLink(info.current_version)} title={t("updates.open_installed")} target="_blank" rel="noopener noreferrer">{info.current_version} ↗</a>
             </div>
             {verified && (
               <div>
                 <span className="small muted">{t("updates.latest")}</span>
-                <strong>{info.latest_version}</strong>
+                <a href={releaseLink(info.latest_version)} title={t("updates.open_latest")} target="_blank" rel="noopener noreferrer">{info.latest_version} ↗</a>
               </div>
             )}
           </div>
@@ -153,15 +174,17 @@ export function VersionStatus({
                 <h4>{t("updates.changelog")}</h4>
                 {published && <span className="small muted">{published}</span>}
               </div>
-              {info.changelog ? <ReleaseNotes text={info.changelog} /> : <p className="muted small">{t("updates.no_notes")}</p>}
+              {history.length > 1 && <SelectMenu ariaLabel={t("updates.history")} value={entry.version}
+                onChange={setSelectedVersion} options={[latest, ...history.filter((release) => release.version !== latest.version)]
+                  .map((release) => ({ value: release.version, label: release.version }))} />}
+              {historyError && <p className="muted small" role="status">{t("updates.history_unavailable")}</p>}
+              {entry.changelog ? <ReleaseNotes text={entry.changelog} /> : <p className="muted small">{t("updates.no_notes")}</p>}
               {link && <a className="btn btn-sm btn-ghost" href={link} target="_blank" rel="noopener noreferrer">
                 <ExternalLink size={14} aria-hidden="true" /> {t("updates.github")}
               </a>}
             </section>
           )}
-        </ModalShell>,
-        document.body,
-      )}
+      </ModalShell>
     </>
   );
 }

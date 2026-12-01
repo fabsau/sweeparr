@@ -216,12 +216,16 @@ func (d *DB) migrate() error {
 	}
 	// Idempotent column additions for existing installations
 	_, _ = d.sql.Exec(`ALTER TABLE users ADD COLUMN password_login_disabled INTEGER NOT NULL DEFAULT 0`)
+	_, _ = d.sql.Exec(`ALTER TABLE users ADD COLUMN allow_direct_passkey INTEGER NOT NULL DEFAULT 0`)
+	_, _ = d.sql.Exec(`ALTER TABLE sessions ADD COLUMN mfa_stage TEXT NOT NULL DEFAULT ''`)
+	_, _ = d.sql.Exec(`ALTER TABLE sessions ADD COLUMN user_agent TEXT NOT NULL DEFAULT ''`)
 	_, _ = d.sql.Exec(`ALTER TABLE users ADD COLUMN passkey_require_mfa INTEGER NOT NULL DEFAULT 0`)
 	_, _ = d.sql.Exec(`ALTER TABLE users ADD COLUMN allowed_servers_json TEXT NOT NULL DEFAULT '[]'`)
 	_, _ = d.sql.Exec(`ALTER TABLE users ADD COLUMN can_create_api_keys INTEGER NOT NULL DEFAULT 1`)
 	_, _ = d.sql.Exec(`ALTER TABLE users ADD COLUMN require_mfa INTEGER NOT NULL DEFAULT 0`)
 	_, _ = d.sql.Exec(`ALTER TABLE users ADD COLUMN require_passkey INTEGER NOT NULL DEFAULT 0`)
 	_, _ = d.sql.Exec(`ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0`)
+	_, _ = d.sql.Exec(`UPDATE users SET password_hash='', must_change_password=0 WHERE password_login_disabled=1 AND password_hash<>''`)
 	_, _ = d.sql.Exec(`ALTER TABLE sessions ADD COLUMN ip_address TEXT NOT NULL DEFAULT ''`)
 	_, _ = d.sql.Exec(`ALTER TABLE api_keys ADD COLUMN allowed_servers_json TEXT NOT NULL DEFAULT '[]'`)
 	_, _ = d.sql.Exec(`ALTER TABLE api_keys ADD COLUMN allowed_libraries_json TEXT NOT NULL DEFAULT '[]'`)

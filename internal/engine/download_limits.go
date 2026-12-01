@@ -10,17 +10,18 @@ import (
 	"github.com/fabsau/sweeparr/internal/upload"
 )
 
-func (w *ServerWorker) reconcileDownloadLimits(cfg *config.UploadConfig) {
+func (w *ServerWorker) reconcileDownloadLimits() {
+	clients := w.getCfgSnapshot().Uploads.DownloadClients
 	ticker := time.NewTicker(20 * time.Second)
 	defer ticker.Stop()
 	wasFailing := map[string]bool{}
 	for {
 		select {
 		case <-w.stopCh:
-			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-			for _, client := range cfg.DownloadClients {
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(w.ctx), 8*time.Second)
+			for _, client := range clients {
 				_ = w.reconcileClientLimit(ctx, client, "download", 0)
-				if client.Kind == "qbittorrent" {
+				if supportsTorrentUploadLimit(client.Kind) {
 					_ = w.reconcileClientLimit(ctx, client, "upload", 0)
 				}
 			}
@@ -28,18 +29,18 @@ func (w *ServerWorker) reconcileDownloadLimits(cfg *config.UploadConfig) {
 			return
 		case <-ticker.C:
 		}
-		tier := w.activeStreamLimits(cfg)
+		tier := w.activeStreamLimits(w.getCfgSnapshot().Uploads)
 		if w.getCfgSnapshot().DryRun {
 			tier = config.UploadRate{}
 		}
-		for _, client := range cfg.DownloadClients {
-			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		for _, client := range clients {
+			ctx, cancel := context.WithTimeout(w.ctx, 8*time.Second)
 			requested := tier.DownloadKiBps * 1024
 			if client.Kind == "rdtclient" {
 				requested = tier.RDTDownloadMiBps * 1024 * 1024
 			}
 			err := w.reconcileClientLimit(ctx, client, "download", requested)
-			if client.Kind == "qbittorrent" {
+			if supportsTorrentUploadLimit(client.Kind) {
 				if e := w.reconcileClientLimit(ctx, client, "upload", tier.TorrentUploadKiBps*1024); err == nil {
 					err = e
 				}
@@ -51,6 +52,10 @@ func (w *ServerWorker) reconcileDownloadLimits(cfg *config.UploadConfig) {
 			wasFailing[client.Name] = err != nil
 		}
 	}
+}
+
+func supportsTorrentUploadLimit(kind string) bool {
+	return kind == "qbittorrent" || kind == "transmission" || kind == "deluge"
 }
 
 func (w *ServerWorker) reconcileClientLimit(ctx context.Context, client config.DownloadClient, direction string, requested int64) error {
@@ -77,6 +82,9 @@ func (w *ServerWorker) reconcileClientLimit(ctx context.Context, client config.D
 	}
 	if base > 0 {
 		requested = min(base, requested)
+	}
+	if client.Kind == "transmission" {
+		requested = max(1000, (requested/1000)*1000)
 	}
 	if lease != nil && lease.Baseline == base && current == requested && lease.Applied == requested && lease.Pending == requested {
 		return nil

@@ -112,7 +112,7 @@ func (w *ServerWorker) performUploadMaintenance(ctx context.Context, cfg *config
 				return err
 			}
 		}
-		status, err := w.waitUpload(ctx, client, cfg, remote, group, job.ID, rate)
+		status, err := w.waitUpload(ctx, client, remote, group, job.ID, rate)
 		if err != nil {
 			return err
 		}

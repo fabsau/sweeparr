@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -21,15 +22,20 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 	r.Get("/api/auth/status", func(w http.ResponseWriter, r *http.Request) {
 		needsSetup, _ := authSvc.NeedsSetup()
 		u, _, _, _, mfaPending, _ := authSvc.Authenticate(r)
-		var credentials map[string]string
-		if authSvc.Env().DemoMode {
-			credentials = map[string]string{"username": demo.Username, "password": demo.Password}
+		var credentials map[string]any
+		if env := authSvc.Env(); env.DemoMode {
+			credentials = map[string]any{"username": demo.Username, "password": demo.Password}
+			if !env.DemoResetAt.IsZero() {
+				credentials["reset_at"] = env.DemoResetAt.Unix()
+			}
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"demo_credentials": credentials,
 			"needs_setup":      needsSetup,
 			"authenticated":    u != nil && !mfaPending,
 			"mfa_pending":      mfaPending,
+			"mfa_passkey":      mfaPending && authSvc.CanVerifyLoginPasskey(r),
+			"mfa_totp":         mfaPending && authSvc.CanVerifyLoginTOTP(r),
 			"oidc_enabled":     authSvc.OIDCConfigured(),
 			"user":             u,
 		})
@@ -57,7 +63,7 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 			writeErr(w, http.StatusBadRequest, "Password exceeds maximum length")
 			return
 		}
-		u, tok, err := authSvc.SetupAdmin(req.Username, req.Password, req.DisplayName, clientIP(r))
+		u, tok, err := authSvc.SetupAdmin(req.Username, req.Password, req.DisplayName, clientIP(r), r.UserAgent())
 		if err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
@@ -97,7 +103,7 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 			writeErr(w, http.StatusUnauthorized, "Authentication failed")
 			return
 		}
-		u, tok, mfaPending, err := authSvc.LoginPassword(req.Username, req.Password, clientIP(r))
+		u, tok, mfaPending, err := authSvc.LoginPassword(req.Username, req.Password, clientIP(r), r.UserAgent())
 		if err != nil {
 			writeErr(w, http.StatusUnauthorized, "Authentication failed")
 			return
@@ -119,6 +125,30 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "user": u})
+	})
+
+	r.With(authLimiter.Middleware).Post("/api/auth/passkey/mfa/begin", func(w http.ResponseWriter, r *http.Request) {
+		options, id, err := authSvc.BeginLoginPasskeyMFA(r)
+		if err != nil {
+			writeErr(w, http.StatusUnauthorized, "Authentication failed")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"options": options, "challenge_id": id})
+	})
+
+	r.With(authLimiter.Middleware).Post("/api/auth/passkey/mfa/finish", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ChallengeID string          `json:"challenge_id"`
+			Assertion   json.RawMessage `json:"assertion"`
+		}
+		if !decodeJSON(w, r, &req) {
+			return
+		}
+		if err := authSvc.FinishLoginPasskeyMFA(r, req.ChallengeID, req.Assertion); err != nil {
+			writeErr(w, http.StatusUnauthorized, "Authentication failed")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	})
 
 	r.With(authLimiter.Middleware).Post("/api/auth/passkey/login/begin", func(w http.ResponseWriter, r *http.Request) {
@@ -155,7 +185,7 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 	})
 
 	r.With(authLimiter.Middleware).Get("/api/auth/oidc/callback", func(w http.ResponseWriter, r *http.Request) {
-		_, tok, linked, remember, err := authSvc.HandleOIDCCallback(r.Context(), r.URL.Query().Get("state"), r.URL.Query().Get("code"), clientIP(r))
+		_, tok, linked, remember, err := authSvc.HandleOIDCCallback(r.Context(), r.URL.Query().Get("state"), r.URL.Query().Get("code"), clientIP(r), r.UserAgent())
 		if err != nil {
 			slog.Warn("oidc callback authentication failed", "error", err, "remote_ip", clientIP(r))
 			if linked {
@@ -180,7 +210,7 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 
 	// --- Authenticated Account & Security Routes ---
 	r.Group(func(r chi.Router) {
-		r.Use(authSvc.RequireSessionOrAPIKey(""))
+		r.Use(authSvc.RequireSession)
 
 		r.Get("/api/auth/me", func(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, map[string]any{"user": auth.UserFromContext(r.Context())})
@@ -199,11 +229,12 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 		r.With(authLimiter.Middleware).Post("/api/auth/password", func(w http.ResponseWriter, r *http.Request) {
 			u := auth.UserFromContext(r.Context())
 			var req struct {
-				CurrentPassword    string          `json:"current_password"`
-				NewPassword        string          `json:"new_password"`
-				MFACode            string          `json:"mfa_code"`
-				PasskeyChallengeID string          `json:"passkey_challenge_id"`
-				PasskeyAssertion   json.RawMessage `json:"passkey_assertion"`
+				CurrentPassword    string            `json:"current_password"`
+				NewPassword        string            `json:"new_password"`
+				MFACode            string            `json:"mfa_code"`
+				PasskeyChallengeID string            `json:"passkey_challenge_id"`
+				PasskeyAssertion   json.RawMessage   `json:"passkey_assertion"`
+				Policy             *db.PasskeyPolicy `json:"policy"`
 			}
 			if !decodeJSON(w, r, &req) {
 				return
@@ -212,7 +243,7 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 				writeErr(w, http.StatusBadRequest, "Password exceeds maximum length")
 				return
 			}
-			if err := authSvc.ChangePassword(u.ID, req.CurrentPassword, req.NewPassword, config.SanitizeText(req.MFACode, 16), config.SanitizeText(req.PasskeyChallengeID, 128), req.PasskeyAssertion, r); err != nil {
+			if err := authSvc.ChangePassword(u.ID, req.CurrentPassword, req.NewPassword, config.SanitizeText(req.MFACode, 16), config.SanitizeText(req.PasskeyChallengeID, 128), req.PasskeyAssertion, r, req.Policy); err != nil {
 				writeErr(w, http.StatusBadRequest, err.Error())
 				return
 			}
@@ -228,45 +259,43 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 			if !decodeJSON(w, r, &req) {
 				return
 			}
-			if req.Disabled {
-				pks, _ := database.ListPasskeysByUser(u.ID)
-				if len(pks) == 0 {
-					writeErr(w, http.StatusBadRequest, "Register at least one Passkey before disabling password login")
-					return
-				}
-				if err := authSvc.VerifyUserPassword(u, req.Password); err != nil {
-					writeErr(w, http.StatusForbidden, "Current password is required to disable password login")
-					return
-				}
-			}
-			if err := database.SetPasswordLoginDisabled(u.ID, req.Disabled); err != nil {
-				writeErr(w, http.StatusInternalServerError, err.Error())
+			if !req.Disabled {
+				writeErr(w, http.StatusBadRequest, db.ErrNewPasswordRequired.Error())
 				return
 			}
+			if err := authSvc.VerifyUserPassword(u, req.Password); err != nil {
+				writeErr(w, http.StatusForbidden, "Current password is required to disable password login")
+				return
+			}
+			if err := database.SetPasswordLoginDisabled(u.ID, true); err != nil {
+				writeErr(w, http.StatusBadRequest, err.Error())
+				return
+			}
+
 			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "password_login_disabled": req.Disabled})
 		})
 
 		r.Post("/api/auth/mfa-policy", func(w http.ResponseWriter, r *http.Request) {
 			u := auth.UserFromContext(r.Context())
 			var req struct {
-				PasskeyRequireMFA bool `json:"passkey_require_mfa"`
+				PasskeyRequireMFA  *bool `json:"passkey_require_mfa"`
+				AllowDirectPasskey *bool `json:"allow_direct_passkey"`
 			}
 			if !decodeJSON(w, r, &req) {
 				return
 			}
-			if req.PasskeyRequireMFA {
-				pks, _ := database.ListPasskeysByUser(u.ID)
-				mfas, _ := database.ListUserMFA(u.ID)
-				if len(pks) == 0 || (!u.TOTPEnabled && len(mfas) == 0) {
-					writeErr(w, http.StatusBadRequest, "Register both a Passkey and an MFA key before requiring Passkey + MFA")
-					return
-				}
+			requireMFA, allowDirect := u.PasskeyRequireMFA, u.AllowDirectPasskey
+			if req.PasskeyRequireMFA != nil {
+				requireMFA = *req.PasskeyRequireMFA
 			}
-			if err := database.SetPasskeyRequireMFA(u.ID, req.PasskeyRequireMFA); err != nil {
-				writeErr(w, http.StatusInternalServerError, err.Error())
+			if req.AllowDirectPasskey != nil {
+				allowDirect = *req.AllowDirectPasskey
+			}
+			if err := database.SetPasskeyPolicy(u.ID, requireMFA, allowDirect); err != nil {
+				writeErr(w, http.StatusBadRequest, err.Error())
 				return
 			}
-			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "passkey_require_mfa": req.PasskeyRequireMFA})
+			writeJSON(w, http.StatusOK, map[string]bool{"ok": true, "passkey_require_mfa": requireMFA, "allow_direct_passkey": allowDirect})
 		})
 
 		r.Get("/api/auth/mfa", func(w http.ResponseWriter, r *http.Request) {
@@ -319,26 +348,24 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 			writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 		})
 
-		r.Delete("/api/auth/mfa/{id}", func(w http.ResponseWriter, r *http.Request) {
+		r.With(authLimiter.Middleware).Delete("/api/auth/mfa/{id}", func(w http.ResponseWriter, r *http.Request) {
 			u := auth.UserFromContext(r.Context())
 			mfas, _ := database.ListUserMFA(u.ID)
-			if u.RequireMFA && len(mfas) <= 1 {
+			if (u.RequireMFA || u.PasskeyRequireMFA) && len(mfas) <= 1 {
 				writeErr(w, http.StatusBadRequest, "MFA is required by your administrator and cannot be removed")
 				return
 			}
 			var req struct {
+				MFACode            string          `json:"mfa_code"`
 				Password           string          `json:"password"`
 				PasskeyChallengeID string          `json:"passkey_challenge_id"`
 				PasskeyAssertion   json.RawMessage `json:"passkey_assertion"`
 			}
-			_ = json.NewDecoder(r.Body).Decode(&req)
-			if u.PasswordLoginDisabled {
-				if err := authSvc.FinishPasskeyStepUp(u, req.PasskeyChallengeID, req.PasskeyAssertion, r); err != nil {
-					writeErr(w, http.StatusForbidden, "Passkey verification required")
-					return
-				}
-			} else if err := authSvc.VerifyUserPassword(u, req.Password); err != nil {
-				writeErr(w, http.StatusForbidden, "Password confirmation required")
+			if !decodeJSON(w, r, &req) {
+				return
+			}
+			if err := authSvc.VerifyCredentialRemoval(u, req.Password, config.SanitizeText(req.MFACode, 16), req.PasskeyChallengeID, req.PasskeyAssertion, r); err != nil {
+				writeErr(w, http.StatusForbidden, err.Error())
 				return
 			}
 			if err := database.DeleteUserMFA(u.ID, chi.URLParam(r, "id")); err != nil {
@@ -350,15 +377,24 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 
 		r.With(authLimiter.Middleware).Post("/api/auth/mfa/disable", func(w http.ResponseWriter, r *http.Request) {
 			u := auth.UserFromContext(r.Context())
-			if u.RequireMFA {
-				writeErr(w, http.StatusBadRequest, "MFA is required by your administrator and cannot be disabled")
+			if u.RequireMFA || u.PasskeyRequireMFA {
+				writeErr(w, http.StatusBadRequest, "MFA is required for this account")
 				return
 			}
 			var req struct {
-				Code string `json:"code"`
+				Code               string          `json:"code"`
+				Password           string          `json:"password"`
+				PasskeyChallengeID string          `json:"passkey_challenge_id"`
+				PasskeyAssertion   json.RawMessage `json:"passkey_assertion"`
 			}
-			_ = json.NewDecoder(r.Body).Decode(&req)
-			if err := authSvc.DisableTOTP(u, req.Code); err != nil {
+			if !decodeJSON(w, r, &req) {
+				return
+			}
+			if err := authSvc.VerifyCredentialRemoval(u, req.Password, config.SanitizeText(req.Code, 16), req.PasskeyChallengeID, req.PasskeyAssertion, r); err != nil {
+				writeErr(w, http.StatusForbidden, err.Error())
+				return
+			}
+			if err := database.DisableUserMFA(u.ID); err != nil {
 				writeErr(w, http.StatusBadRequest, err.Error())
 				return
 			}
@@ -424,7 +460,7 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 			writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 		})
 
-		r.Delete("/api/auth/passkeys/{id}", func(w http.ResponseWriter, r *http.Request) {
+		r.With(authLimiter.Middleware).Delete("/api/auth/passkeys/{id}", func(w http.ResponseWriter, r *http.Request) {
 			u := auth.UserFromContext(r.Context())
 			pks, _ := database.ListPasskeysByUser(u.ID)
 			if u.PasswordLoginDisabled && len(pks) <= 1 {
@@ -436,21 +472,22 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 				return
 			}
 			var req struct {
+				MFACode            string          `json:"mfa_code"`
 				Password           string          `json:"password"`
 				PasskeyChallengeID string          `json:"passkey_challenge_id"`
 				PasskeyAssertion   json.RawMessage `json:"passkey_assertion"`
 			}
-			_ = json.NewDecoder(r.Body).Decode(&req)
-			if u.PasswordLoginDisabled {
-				if err := authSvc.FinishPasskeyStepUp(u, req.PasskeyChallengeID, req.PasskeyAssertion, r); err != nil {
-					writeErr(w, http.StatusForbidden, "Passkey verification required")
-					return
-				}
-			} else if err := authSvc.VerifyUserPassword(u, req.Password); err != nil {
-				writeErr(w, http.StatusForbidden, "Password confirmation required")
+			if !decodeJSON(w, r, &req) {
 				return
 			}
-			_ = database.DeletePasskey(u.ID, chi.URLParam(r, "id"))
+			if err := authSvc.VerifyCredentialRemoval(u, req.Password, config.SanitizeText(req.MFACode, 16), req.PasskeyChallengeID, req.PasskeyAssertion, r); err != nil {
+				writeErr(w, http.StatusForbidden, err.Error())
+				return
+			}
+			if err := database.DeletePasskey(u.ID, chi.URLParam(r, "id")); err != nil {
+				writeErr(w, http.StatusConflict, err.Error())
+				return
+			}
 			writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 		})
 
@@ -478,33 +515,23 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 				return
 			}
 			var req struct {
-				Name             string   `json:"name"`
-				Scopes           []string `json:"scopes"`
-				AllowedServers   []string `json:"allowed_servers"`
-				AllowedLibraries []string `json:"allowed_libraries"`
-				ExpiresInDays    int      `json:"expires_in_days"`
+				Name             string              `json:"name"`
+				Scopes           []string            `json:"scopes"`
+				AllowedServers   []string            `json:"allowed_servers"`
+				AllowedLibraries []string            `json:"allowed_libraries"`
+				LibraryGrants    []auth.LibraryGrant `json:"library_grants"`
+				ExpiresInDays    int                 `json:"expires_in_days"`
 			}
 			if !decodeJSON(w, r, &req) {
 				return
 			}
-			if u.Role != auth.RoleAdmin {
-				if u.Role == auth.RoleOperator {
-					filtered := make([]string, 0, len(req.Scopes))
-					for _, sc := range req.Scopes {
-						if sc != "admin" {
-							filtered = append(filtered, sc)
-						}
-					}
-					req.Scopes = filtered
-				} else {
-					filtered := make([]string, 0, len(req.Scopes))
-					for _, sc := range req.Scopes {
-						if sc == "read" {
-							filtered = append(filtered, sc)
-						}
-					}
-					req.Scopes = filtered
+			for i, scope := range req.Scopes {
+				scope = strings.ToLower(strings.TrimSpace(scope))
+				if !auth.HasScope(r.Context(), scope) {
+					writeErr(w, http.StatusForbidden, "Cannot grant API key access beyond your permissions")
+					return
 				}
+				req.Scopes[i] = scope
 			}
 			cleanServers := make([]string, 0, len(req.AllowedServers))
 			seen := map[string]bool{}
@@ -524,6 +551,19 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 				seen[s] = true
 				cleanServers = append(cleanServers, s)
 			}
+			if len(req.LibraryGrants) > 256 || (len(req.LibraryGrants) > 0 && len(req.AllowedLibraries) > 0) {
+				writeErr(w, http.StatusBadRequest, "Use either library grants or legacy library scopes")
+				return
+			}
+			for i := range req.LibraryGrants {
+				grant := &req.LibraryGrants[i]
+				grant.Library = config.SanitizeText(grant.Library, 128)
+				if grant.Library == "" || grant.Library == "*" || config.ValidateServerID(grant.ServerID) != nil ||
+					!auth.CanAccessServer(u, grant.ServerID) || (len(cleanServers) > 0 && !seen[grant.ServerID]) {
+					writeErr(w, http.StatusBadRequest, "A library grant must refer to an allowed server and a library name")
+					return
+				}
+			}
 			var expiresAt int64
 			if req.ExpiresInDays > 0 {
 				if req.ExpiresInDays > 3650 {
@@ -531,7 +571,7 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 				}
 				expiresAt = time.Now().Add(time.Duration(req.ExpiresInDays) * 24 * time.Hour).Unix()
 			}
-			raw, rec, err := authSvc.CreateAPIKey(u.ID, config.SanitizeText(req.Name, 64), req.Scopes, cleanServers, config.SanitizeStringSlice(req.AllowedLibraries, 256, 128), expiresAt)
+			raw, rec, err := authSvc.CreateScopedAPIKey(u.ID, config.SanitizeText(req.Name, 64), req.Scopes, cleanServers, req.AllowedLibraries, req.LibraryGrants, expiresAt)
 			if err != nil {
 				writeErr(w, http.StatusBadRequest, err.Error())
 				return
@@ -712,6 +752,15 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 			writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 		})
 
+		r.Get("/api/users/{id}/sessions", func(w http.ResponseWriter, r *http.Request) {
+			sessions, err := database.ListActiveUserSessions(chi.URLParam(r, "id"))
+			if err != nil {
+				writeErr(w, http.StatusInternalServerError, "Could not read active sessions")
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"sessions": sessions})
+		})
+
 		r.Post("/api/users/{id}/kill-sessions", func(w http.ResponseWriter, r *http.Request) {
 			me := auth.UserFromContext(r.Context())
 			target := chi.URLParam(r, "id")
@@ -755,7 +804,7 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 				CanCreateAPIKeys      bool     `json:"can_create_api_keys"`
 				RequireMFA            bool     `json:"require_mfa"`
 				RequirePasskey        bool     `json:"require_passkey"`
-				PasswordLoginDisabled bool     `json:"password_login_disabled"`
+				PasswordLoginDisabled *bool    `json:"password_login_disabled"`
 			}
 			if !decodeJSON(w, r, &req) {
 				return
@@ -780,13 +829,11 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 				}
 				u.Role = req.Role
 			}
-			if req.PasswordLoginDisabled && u.PasskeyCount == 0 {
-				writeErr(w, http.StatusBadRequest, "User must have at least one Passkey registered before disabling password login")
-				return
-			}
-			if err := database.SetPasswordLoginDisabled(target, req.PasswordLoginDisabled); err != nil {
-				writeErr(w, http.StatusInternalServerError, err.Error())
-				return
+			if req.PasswordLoginDisabled != nil && *req.PasswordLoginDisabled != u.PasswordLoginDisabled {
+				if err := database.SetPasswordLoginDisabled(target, *req.PasswordLoginDisabled); err != nil {
+					writeErr(w, http.StatusBadRequest, err.Error())
+					return
+				}
 			}
 			clean := make([]string, 0, len(req.AllowedServers))
 			seen := map[string]bool{}
@@ -822,16 +869,20 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 		})
 
 		r.Get("/api/admin/oidc", func(w http.ResponseWriter, r *http.Request) {
-			writeJSON(w, http.StatusOK, authSvc.GetOIDCSettings())
+			settings := authSvc.GetOIDCSettings()
+			if base := resolvePublicBaseURL(r, authSvc.Env()); settings.RedirectURL == "" && base != "" {
+				settings.RedirectURL = base + "/api/auth/oidc/callback"
+			}
+			writeJSON(w, http.StatusOK, settings)
 		})
 
 		r.Put("/api/admin/oidc", func(w http.ResponseWriter, r *http.Request) {
 			me := auth.UserFromContext(r.Context())
 			var req struct {
+				Enabled        *bool    `json:"enabled"`
 				Issuer         string   `json:"issuer"`
 				ClientID       string   `json:"client_id"`
 				ClientSecret   string   `json:"client_secret"`
-				RedirectURL    string   `json:"redirect_url"`
 				AutoCreate     bool     `json:"auto_create"`
 				GroupsClaim    string   `json:"groups_claim"`
 				AdminGroups    []string `json:"admin_groups"`
@@ -841,7 +892,15 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 			if !decodeJSON(w, r, &req) {
 				return
 			}
-			if err := authSvc.UpdateOIDCSettings(req.Issuer, req.ClientID, req.ClientSecret, req.RedirectURL, req.AutoCreate, req.GroupsClaim, req.AdminGroups, req.OperatorGroups, req.ViewerGroups); err != nil {
+			enabled := req.Issuer != "" && req.ClientID != ""
+			if req.Enabled != nil {
+				enabled = *req.Enabled
+			}
+			redirectURL := authSvc.GetOIDCSettings().RedirectURL
+			if redirectURL == "" {
+				redirectURL = resolvePublicBaseURL(r, authSvc.Env()) + "/api/auth/oidc/callback"
+			}
+			if err := authSvc.UpdateOIDCSettings(enabled, req.Issuer, req.ClientID, req.ClientSecret, redirectURL, req.AutoCreate, req.GroupsClaim, req.AdminGroups, req.OperatorGroups, req.ViewerGroups); err != nil {
 				writeErr(w, http.StatusBadRequest, err.Error())
 				return
 			}
@@ -858,7 +917,7 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 			}
 			res, err := authSvc.TestOIDCDiscovery(r.Context(), req.Issuer)
 			if err != nil {
-				writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+				writeErr(w, http.StatusBadRequest, err.Error())
 				return
 			}
 			writeJSON(w, http.StatusOK, res)
@@ -869,22 +928,24 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 				"session_ip_binding":   authSvc.IsSessionIPBindingEnabled(),
 				"session_ttl_hours":    int(authSvc.SessionTTL().Hours()),
 				"update_check_enabled": isUpdateCheckEnabled(database),
+				"debug_logging":        config.DebugLoggingEnabled(),
 			})
 		})
 
 		r.Put("/api/admin/security-settings", func(w http.ResponseWriter, r *http.Request) {
 			me := auth.UserFromContext(r.Context())
 			var req struct {
-				SessionIPBinding   bool `json:"session_ip_binding"`
-				SessionTTLHours    *int `json:"session_ttl_hours"`
-				UpdateCheckEnabled bool `json:"update_check_enabled"`
+				SessionIPBinding   bool  `json:"session_ip_binding"`
+				SessionTTLHours    *int  `json:"session_ttl_hours"`
+				UpdateCheckEnabled bool  `json:"update_check_enabled"`
+				DebugLogging       *bool `json:"debug_logging"`
 			}
 			if !decodeJSON(w, r, &req) {
 				return
 			}
 			settings := map[string]string{
 				"session_ip_binding":   strconv.FormatBool(req.SessionIPBinding),
-				"update_check_enabled": strconv.FormatBool(req.UpdateCheckEnabled && !authSvc.Env().DemoMode),
+				"update_check_enabled": strconv.FormatBool(req.UpdateCheckEnabled),
 			}
 			if req.SessionTTLHours != nil {
 				if *req.SessionTTLHours < 1 || *req.SessionTTLHours > 8760 {
@@ -893,9 +954,15 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 				}
 				settings["session_ttl_hours"] = strconv.Itoa(*req.SessionTTLHours)
 			}
+			if req.DebugLogging != nil {
+				settings["debug_logging"] = strconv.FormatBool(*req.DebugLogging)
+			}
 			if err := database.SetAppSettings(settings); err != nil {
 				writeErr(w, http.StatusInternalServerError, err.Error())
 				return
+			}
+			if req.DebugLogging != nil {
+				config.SetDebugLogging(authSvc.Env().LogLevel, *req.DebugLogging)
 			}
 			clearUpdateCache()
 			database.AddEventUser("", "info", "config", me.Username, "Updated security settings")
@@ -904,6 +971,7 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 				"session_ip_binding":   req.SessionIPBinding,
 				"session_ttl_hours":    int(authSvc.SessionTTL().Hours()),
 				"update_check_enabled": isUpdateCheckEnabled(database),
+				"debug_logging":        config.DebugLoggingEnabled(),
 			})
 		})
 
@@ -976,7 +1044,7 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 				Kind      string `json:"kind"`
 				URL       string `json:"url"`
 				Token     string `json:"token"`
-				SSLVerify bool   `json:"ssl_verify"`
+				SSLVerify *bool  `json:"ssl_verify"`
 			}
 			if !decodeJSON(w, r, &req) {
 				return
@@ -985,11 +1053,11 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 				req.Kind = "plex"
 			}
 			cleanTok, err := config.ValidateSecretValue(req.Token, "token")
-			if err != nil {
-				writeErr(w, http.StatusBadRequest, err.Error())
+			if err != nil || cleanTok == "" {
+				writeErr(w, http.StatusBadRequest, "Plex token is required")
 				return
 			}
-			srv, err := mgr.AddServer(config.SanitizeText(req.Name, 128), config.SanitizeText(req.Kind, 32), req.URL, cleanTok, req.SSLVerify)
+			srv, err := mgr.AddServer(config.SanitizeText(req.Name, 128), config.SanitizeText(req.Kind, 32), req.URL, cleanTok, req.SSLVerify == nil || *req.SSLVerify)
 			if err != nil {
 				writeErr(w, http.StatusBadRequest, err.Error())
 				return

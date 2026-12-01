@@ -3,6 +3,7 @@ package db
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"time"
 )
 
@@ -14,6 +15,7 @@ type User struct {
 	DisplayName           string   `json:"display_name"`
 	Email                 string   `json:"email"`
 	PasswordHash          string   `json:"-"`
+	HasPassword           bool     `json:"has_password"`
 	Role                  string   `json:"role"`
 	AllowedServers        []string `json:"allowed_servers"`
 	OIDCSubject           string   `json:"oidc_subject,omitempty"`
@@ -22,6 +24,7 @@ type User struct {
 	TOTPEnabled           bool     `json:"totp_enabled"`
 	PasswordLoginDisabled bool     `json:"password_login_disabled"`
 	PasskeyRequireMFA     bool     `json:"passkey_require_mfa"`
+	AllowDirectPasskey    bool     `json:"allow_direct_passkey"`
 	CanCreateAPIKeys      bool     `json:"can_create_api_keys"`
 	RequireMFA            bool     `json:"require_mfa"`
 	RequirePasskey        bool     `json:"require_passkey"`
@@ -32,7 +35,7 @@ type User struct {
 	CreatedAt             int64    `json:"created_at"`
 }
 
-const userSelectCols = `u.id, u.username, u.display_name, u.email, u.password_hash, u.role, u.allowed_servers_json, u.oidc_subject, u.oidc_issuer, u.totp_secret_enc, u.totp_enabled, u.password_login_disabled, u.passkey_require_mfa, u.can_create_api_keys, u.require_mfa, u.require_passkey, u.must_change_password, u.created_at,
+const userSelectCols = `u.id, u.username, u.display_name, u.email, u.password_hash, u.role, u.allowed_servers_json, u.oidc_subject, u.oidc_issuer, u.totp_secret_enc, u.totp_enabled, u.password_login_disabled, u.passkey_require_mfa, u.allow_direct_passkey, u.can_create_api_keys, u.require_mfa, u.require_passkey, u.must_change_password, u.created_at,
 	(SELECT COUNT(*) FROM user_mfa m WHERE m.user_id = u.id) AS mfa_count,
 	(SELECT COUNT(*) FROM webauthn_credentials w WHERE w.user_id = u.id) AS passkey_count,
 	(SELECT COUNT(*) FROM sessions s WHERE s.user_id = u.id AND s.expires_at > CAST(strftime('%s','now') AS INTEGER)) AS session_count`
@@ -110,9 +113,34 @@ func (d *DB) DeleteUser(id string) error {
 	return err
 }
 
-func (d *DB) UpdateUserPassword(id, hash string) error {
-	_, err := d.sql.Exec(`UPDATE users SET password_hash=?, must_change_password=0 WHERE id=?`, hash, id)
-	return err
+type PasskeyPolicy struct {
+	RequireMFA  bool `json:"passkey_require_mfa"`
+	AllowDirect bool `json:"allow_direct_passkey"`
+}
+
+func (d *DB) UpdateUserPassword(id, previousHash, hash string, policy *PasskeyPolicy) error {
+	tx, err := d.sql.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.Exec(`UPDATE users SET password_hash=?, password_login_disabled=0, must_change_password=0
+  WHERE id=? AND password_hash=?`, hash, id, previousHash)
+	if err != nil {
+		return err
+	}
+	if rows, err := result.RowsAffected(); err != nil || rows == 0 {
+		return errors.Join(err, errors.New("The account password changed, please try again"))
+	}
+	if policy != nil {
+		if err := setPasskeyPolicy(tx.Exec, id, policy.RequireMFA, policy.AllowDirect); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(`DELETE FROM sessions WHERE user_id=?`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // AdminSetUserPassword sets a new password, re-enables password login, and optionally forces a change at next sign-in.
@@ -130,23 +158,61 @@ func (d *DB) ResetUserMFA(id string) error {
 	return err
 }
 
-// ResetUserPasskeys removes all passkeys and restores password sign-in so the user cannot be locked out.
+var ErrLastSignInMethod = errors.New("This change would remove the last usable sign-in method")
+var ErrNewPasswordRequired = errors.New("Set a new password to enable password sign-in")
+
+// ResetUserPasskeys leaves password or OIDC sign-in available for recovery.
 func (d *DB) ResetUserPasskeys(id string) error {
-	if _, err := d.sql.Exec(`DELETE FROM webauthn_credentials WHERE user_id=?`, id); err != nil {
+	tx, err := d.sql.Begin()
+	if err != nil {
 		return err
 	}
-	_, err := d.sql.Exec(`UPDATE users SET password_login_disabled=0, passkey_require_mfa=0 WHERE id=?`, id)
-	return err
+	defer tx.Rollback()
+	result, err := tx.Exec(`UPDATE users SET passkey_require_mfa=0, allow_direct_passkey=0
+		WHERE id=? AND password_login_disabled=0 AND (password_hash<>'' OR oidc_subject<>'')`, id)
+	if err != nil {
+		return err
+	}
+	if rows, err := result.RowsAffected(); err != nil || rows == 0 {
+		return errors.Join(err, ErrLastSignInMethod)
+	}
+	if _, err := tx.Exec(`DELETE FROM webauthn_credentials WHERE user_id=?`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (d *DB) SetPasswordLoginDisabled(id string, disabled bool) error {
-	_, err := d.sql.Exec(`UPDATE users SET password_login_disabled=? WHERE id=?`, boolInt(disabled), id)
-	return err
+	if !disabled {
+		return ErrNewPasswordRequired
+	}
+	result, err := d.sql.Exec(`UPDATE users SET password_login_disabled=1, password_hash='', must_change_password=0
+		WHERE id=? AND EXISTS (SELECT 1 FROM webauthn_credentials WHERE user_id=users.id)`, id)
+	if err != nil {
+		return err
+	}
+	if rows, err := result.RowsAffected(); err != nil || rows == 0 {
+		return errors.Join(err, ErrLastSignInMethod)
+	}
+	return nil
 }
 
-func (d *DB) SetPasskeyRequireMFA(id string, req bool) error {
-	_, err := d.sql.Exec(`UPDATE users SET passkey_require_mfa=? WHERE id=?`, boolInt(req), id)
-	return err
+func (d *DB) SetPasskeyPolicy(id string, requireMFA, allowDirect bool) error {
+	return setPasskeyPolicy(d.sql.Exec, id, requireMFA, allowDirect)
+}
+
+func setPasskeyPolicy(exec func(string, ...any) (sql.Result, error), id string, requireMFA, allowDirect bool) error {
+	result, err := exec(`UPDATE users SET passkey_require_mfa=?, allow_direct_passkey=?
+		WHERE id=? AND (?=0 OR (totp_enabled=1 AND EXISTS (SELECT 1 FROM webauthn_credentials WHERE user_id=users.id)))
+		AND (?=0 OR EXISTS (SELECT 1 FROM webauthn_credentials WHERE user_id=users.id))`,
+		boolInt(requireMFA), boolInt(allowDirect), id, boolInt(requireMFA), boolInt(allowDirect))
+	if err != nil {
+		return err
+	}
+	if rows, err := result.RowsAffected(); err != nil || rows == 0 {
+		return errors.Join(err, errors.New("Register the required credentials before changing sign-in policy"))
+	}
+	return nil
 }
 
 func (d *DB) SetUserTOTP(id, secretEnc string, enabled bool) error {
@@ -156,11 +222,11 @@ func (d *DB) SetUserTOTP(id, secretEnc string, enabled bool) error {
 
 func (d *DB) scanUser(row scannerRow) (*User, error) {
 	var u User
-	var totpInt, pwDisInt, pkMfaInt, canKeyInt, reqMfaInt, reqPkInt, mustPwInt int
+	var totpInt, pwDisInt, pkMfaInt, directPasskeyInt, canKeyInt, reqMfaInt, reqPkInt, mustPwInt int
 	var allowedRaw string
 	err := row.Scan(
 		&u.ID, &u.Username, &u.DisplayName, &u.Email, &u.PasswordHash, &u.Role, &allowedRaw,
-		&u.OIDCSubject, &u.OIDCIssuer, &u.TOTPSecretEnc, &totpInt, &pwDisInt, &pkMfaInt,
+		&u.OIDCSubject, &u.OIDCIssuer, &u.TOTPSecretEnc, &totpInt, &pwDisInt, &pkMfaInt, &directPasskeyInt,
 		&canKeyInt, &reqMfaInt, &reqPkInt, &mustPwInt, &u.CreatedAt,
 		&u.MFACount, &u.PasskeyCount, &u.SessionCount,
 	)
@@ -176,7 +242,9 @@ func (d *DB) scanUser(row scannerRow) (*User, error) {
 	}
 	u.TOTPEnabled = totpInt != 0
 	u.PasswordLoginDisabled = pwDisInt != 0
+	u.HasPassword = u.PasswordHash != "" && !u.PasswordLoginDisabled
 	u.PasskeyRequireMFA = pkMfaInt != 0
+	u.AllowDirectPasskey = directPasskeyInt != 0
 	u.CanCreateAPIKeys = canKeyInt != 0
 	u.RequireMFA = reqMfaInt != 0
 	u.RequirePasskey = reqPkInt != 0
@@ -191,6 +259,8 @@ type Session struct {
 	UserID     string
 	TokenHash  string
 	IPAddress  string
+	UserAgent  string
+	MFAStage   string
 	MFAPending bool
 	ExpiresAt  int64
 	CreatedAt  int64
@@ -198,8 +268,8 @@ type Session struct {
 
 func (d *DB) CreateSession(s Session) error {
 	_, err := d.sql.Exec(
-		`INSERT INTO sessions(id, user_id, token_hash, ip_address, mfa_pending, expires_at, created_at) VALUES(?,?,?,?,?,?,?)`,
-		s.ID, s.UserID, s.TokenHash, s.IPAddress, boolInt(s.MFAPending), s.ExpiresAt, s.CreatedAt,
+		`INSERT INTO sessions(id, user_id, token_hash, ip_address, user_agent, mfa_stage, mfa_pending, expires_at, created_at) VALUES(?,?,?,?,?,?,?,?,?)`,
+		s.ID, s.UserID, s.TokenHash, s.IPAddress, s.UserAgent, s.MFAStage, boolInt(s.MFAPending), s.ExpiresAt, s.CreatedAt,
 	)
 	return err
 }
@@ -207,8 +277,8 @@ func (d *DB) CreateSession(s Session) error {
 func (d *DB) GetSessionByTokenHash(hash string) (*Session, error) {
 	var s Session
 	var mfaInt int
-	err := d.sql.QueryRow(`SELECT id, user_id, token_hash, ip_address, mfa_pending, expires_at, created_at FROM sessions WHERE token_hash=?`, hash).
-		Scan(&s.ID, &s.UserID, &s.TokenHash, &s.IPAddress, &mfaInt, &s.ExpiresAt, &s.CreatedAt)
+	err := d.sql.QueryRow(`SELECT id, user_id, token_hash, ip_address, user_agent, mfa_stage, mfa_pending, expires_at, created_at FROM sessions WHERE token_hash=?`, hash).
+		Scan(&s.ID, &s.UserID, &s.TokenHash, &s.IPAddress, &s.UserAgent, &s.MFAStage, &mfaInt, &s.ExpiresAt, &s.CreatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -220,8 +290,40 @@ func (d *DB) GetSessionByTokenHash(hash string) (*Session, error) {
 }
 
 func (d *DB) CompleteSessionMFA(id string) error {
-	_, err := d.sql.Exec(`UPDATE sessions SET mfa_pending=0 WHERE id=?`, id)
+	_, err := d.sql.Exec(`UPDATE sessions SET mfa_pending=0,mfa_stage='' WHERE id=? AND mfa_pending=1`, id)
 	return err
+}
+
+func (d *DB) MarkSessionPasskeyVerified(id string) error {
+	_, err := d.sql.Exec(`UPDATE sessions SET mfa_stage='passkey' WHERE id=? AND mfa_pending=1 AND mfa_stage='password'`, id)
+	return err
+}
+
+type SessionDetails struct {
+	ID         string `json:"id"`
+	IPAddress  string `json:"ip_address"`
+	UserAgent  string `json:"user_agent"`
+	CreatedAt  int64  `json:"created_at"`
+	ExpiresAt  int64  `json:"expires_at"`
+	MFAPending bool   `json:"mfa_pending"`
+}
+
+func (d *DB) ListActiveUserSessions(userID string) ([]SessionDetails, error) {
+	rows, err := d.sql.Query(`SELECT id,ip_address,user_agent,created_at,expires_at,mfa_pending FROM sessions
+		WHERE user_id=? AND expires_at>? ORDER BY created_at DESC LIMIT 200`, userID, time.Now().Unix())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	sessions := []SessionDetails{}
+	for rows.Next() {
+		var session SessionDetails
+		if err := rows.Scan(&session.ID, &session.IPAddress, &session.UserAgent, &session.CreatedAt, &session.ExpiresAt, &session.MFAPending); err != nil {
+			return nil, err
+		}
+		sessions = append(sessions, session)
+	}
+	return sessions, rows.Err()
 }
 
 func (d *DB) DeleteSessionByTokenHash(hash string) error {
@@ -282,8 +384,47 @@ func (d *DB) RenamePasskey(userID, id, label string) error {
 }
 
 func (d *DB) DeletePasskey(userID, id string) error {
-	_, err := d.sql.Exec(`DELETE FROM webauthn_credentials WHERE id=? AND user_id=?`, id, userID)
-	return err
+	tx, err := d.sql.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.Exec(`DELETE FROM webauthn_credentials WHERE id=? AND user_id=?
+		AND EXISTS (SELECT 1 FROM users WHERE id=?
+			AND ((password_hash<>'' AND password_login_disabled=0 AND require_passkey=0)
+				OR (password_login_disabled=0 AND oidc_subject<>'' AND require_passkey=0)
+				OR (SELECT COUNT(*) FROM webauthn_credentials WHERE user_id=users.id)>1))`, id, userID, userID)
+	if err != nil {
+		return err
+	}
+	if rows, err := result.RowsAffected(); err != nil || rows == 0 {
+		return errors.Join(err, ErrLastSignInMethod)
+	}
+	if _, err := tx.Exec(`UPDATE users SET passkey_require_mfa=0, allow_direct_passkey=0
+  WHERE id=? AND NOT EXISTS (SELECT 1 FROM webauthn_credentials WHERE user_id=users.id)`, userID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (d *DB) DisableUserMFA(userID string) error {
+	tx, err := d.sql.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.Exec(`UPDATE users SET totp_enabled=0, totp_secret_enc=''
+  WHERE id=? AND require_mfa=0 AND passkey_require_mfa=0`, userID)
+	if err != nil {
+		return err
+	}
+	if rows, err := result.RowsAffected(); err != nil || rows == 0 {
+		return errors.Join(err, ErrLastSignInMethod)
+	}
+	if _, err := tx.Exec(`DELETE FROM user_mfa WHERE user_id=?`, userID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // --- Multi-TOTP MFA Authenticators ---
@@ -328,15 +469,26 @@ func (d *DB) RenameUserMFA(userID, id, name string) error {
 }
 
 func (d *DB) DeleteUserMFA(userID, id string) error {
-	if _, err := d.sql.Exec(`DELETE FROM user_mfa WHERE id=? AND user_id=?`, id, userID); err != nil {
+	tx, err := d.sql.Begin()
+	if err != nil {
 		return err
 	}
-	var cnt int
-	_ = d.sql.QueryRow(`SELECT COUNT(*) FROM user_mfa WHERE user_id=?`, userID).Scan(&cnt)
-	if cnt == 0 {
-		_, _ = d.sql.Exec(`UPDATE users SET totp_enabled=0, totp_secret_enc='' WHERE id=?`, userID)
+	defer tx.Rollback()
+	result, err := tx.Exec(`DELETE FROM user_mfa WHERE id=? AND user_id=?
+		AND EXISTS (SELECT 1 FROM users WHERE id=?
+			AND ((require_mfa=0 AND passkey_require_mfa=0)
+				OR (SELECT COUNT(*) FROM user_mfa WHERE user_id=users.id)>1))`, id, userID, userID)
+	if err != nil {
+		return err
 	}
-	return nil
+	if rows, err := result.RowsAffected(); err != nil || rows == 0 {
+		return errors.Join(err, ErrLastSignInMethod)
+	}
+	if _, err := tx.Exec(`UPDATE users SET totp_enabled=0, totp_secret_enc=''
+		WHERE id=? AND NOT EXISTS (SELECT 1 FROM user_mfa WHERE user_id=users.id)`, userID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // --- API Keys ---
@@ -470,8 +622,16 @@ func (d *DB) LinkUserOIDC(userID, issuer, subject string) error {
 }
 
 func (d *DB) RevokeUserOIDC(userID string) error {
-	_, err := d.sql.Exec(`UPDATE users SET oidc_issuer='', oidc_subject='' WHERE id=?`, userID)
-	return err
+	result, err := d.sql.Exec(`UPDATE users SET oidc_issuer='', oidc_subject='' WHERE id=?
+		AND ((password_hash<>'' AND password_login_disabled=0)
+			OR EXISTS (SELECT 1 FROM webauthn_credentials WHERE user_id=users.id))`, userID)
+	if err != nil {
+		return err
+	}
+	if rows, err := result.RowsAffected(); err != nil || rows == 0 {
+		return errors.Join(err, ErrLastSignInMethod)
+	}
+	return nil
 }
 
 func (d *DB) GetAppSetting(key string) string {

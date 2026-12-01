@@ -17,17 +17,19 @@ import {
 } from "lucide-react";
 import { formatItemTitle, serverApi, serverPath, useDebouncedValue } from "../api";
 import { ConfirmModal, InfoPopover, PaginationBar, SelectMenu } from "../components/Controls";
-import { DataTableHead, TableColumnMenu, moveEntry, sortBy, useTableLayout, useTableText, type TableFilter } from "../components/DataTable";
+import { ScanFailurePopover } from "../components/ScanFailurePopover";
+import { DataTableHead, TableTools, moveEntry, sortBy, useTableLayout, useTableText, type TableFilter } from "../components/DataTable";
 import { runItemSelectionAction, TableSelectionBar, useTableSelection } from "../components/TableSelection";
+import { ScanStats, type ScanSummary } from "../components/ScanStats";
 import { CAP_DEFS } from "../components/MediaExplorer";
 import { useLocaleFormat } from "../utils/format";
 import type { EventRow, HistoryRow, LibrarySummary, MediaItem, PendingArrTrigger } from "../types";
 
-export type ActivityTab = "queue" | "history" | "blocklist" | "logs";
+export type ActivityTab = "queue" | "history" | "blocklist" | "logs" | "uploads";
 
 const canRetryHistory = (status: string) => ["exhausted", "retry", "incomplete"].includes(status);
-const historySelectionRow = (row: Pick<HistoryRow, "id" | "item_key" | "status">) =>
-  ({ id: String(row.id), key: row.item_key, retry: canRetryHistory(row.status) });
+const historySelectionRow = (row: Pick<HistoryRow, "id" | "item_key" | "status" | "blocklisted">) =>
+  ({ id: String(row.id), key: row.item_key, retry: !row.blocklisted && canRetryHistory(row.status) });
 
 function sinceRangeToUnix(range: string): string {
   if (!range) return "";
@@ -72,6 +74,8 @@ export function QueueView({
   catalogVersion = 0,
   canScan,
   activeTab,
+  uploads,
+  scanSummary,
   onTabChange,
   initialHistoryStatus = "",
   onConsumeHistoryStatus,
@@ -87,6 +91,8 @@ export function QueueView({
   dateLocale: string;
   timeFormat?: string;
   activeTab: ActivityTab;
+  uploads?: ReactNode;
+  scanSummary?: ScanSummary;
   onTabChange: (tab: ActivityTab) => void;
   initialHistoryStatus?: string;
   onConsumeHistoryStatus?: () => void;
@@ -96,6 +102,7 @@ export function QueueView({
   toast: (msg: string) => void;
 }) {
   const { t } = useTranslation();
+  const [lastAction, setLastAction] = useState<{ message: string; tab: ActivityTab } | null>(null);
   const tab = activeTab;
   const setTab = onTabChange;
 
@@ -133,6 +140,7 @@ export function QueueView({
   const [histPageSize, setHistPageSize] = useState(Number(stored.histPageSize) || 50);
   const [histAdded, setHistAdded] = useState<string[]>((stored.histAdded as string[]) || []);
   const [histMissing, setHistMissing] = useState<string[]>((stored.histMissing as string[]) || []);
+  const [activityCounts, setActivityCounts] = useState<{history: number; blocklist: number; logs: number} | null>(null);
   const [histTotal, setHistTotal] = useState(0);
   const [histTotalPages, setHistTotalPages] = useState(1);
 
@@ -166,7 +174,7 @@ export function QueueView({
   const [confirmAction, setConfirmAction] = useState<null | "clear_history" | "retry_all" | "clear_blocklist" | "clear_logs">(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
 
-  // Live elapsed timer for active scan or debouncing *arr triggers
+  // Live elapsed timer for active scan or debouncing Arr triggers
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
   const needsTick = Boolean((currentItem && currentItemStartedAt) || pendingTriggers.length > 0);
   useEffect(() => {
@@ -255,18 +263,18 @@ export function QueueView({
   const { fmtNum, fmtBytes, fmtDateTime } = useLocaleFormat();
   const fmtTime = (ts?: number) => (ts && ts > 0 ? fmtDateTime(ts) : "—");
   const sortedCapDefs = [...CAP_DEFS].sort((a, b) => t(a.labelKey).localeCompare(t(b.labelKey)));
-  const timeRangeOptions = [
-    { value: "", label: t("filter.time_all") },
-    { value: "1h", label: t("filter.time_1h") },
-    { value: "24h", label: t("filter.time_24h") },
-    { value: "7d", label: t("filter.time_7d") },
-    { value: "30d", label: t("filter.time_30d") },
-  ];
-
   const queueText = useTableText();
   const historyText = useTableText(() => setHistPage(1));
   const blockText = useTableText(() => setBlockPage(1));
   const logText = useTableText(() => setLogPage(1));
+
+  async function loadActivityCounts() {
+    try {
+      setActivityCounts(await serverApi<{history: number; blocklist: number; logs: number}>(serverId, "/activity/counts"));
+    } catch {
+      // Keep the last known totals while activity is temporarily unavailable.
+    }
+  }
 
   async function loadQueue() {
     const r = await serverApi<{
@@ -304,7 +312,7 @@ export function QueueView({
     loadMatching: async () => {
       const p = historyParams();
       p.set("selection", "true");
-      const result = await serverApi<{ items: Pick<HistoryRow, "id" | "item_key" | "status">[] }>(serverId, `/history?${p}`);
+      const result = await serverApi<{ items: Pick<HistoryRow, "id" | "item_key" | "status" | "blocklisted">[] }>(serverId, `/history?${p}`);
       return (result.items || []).map(historySelectionRow);
     },
     notify: toast,
@@ -338,7 +346,7 @@ export function QueueView({
       if (error instanceof Error) toast(error.message);
     } finally {
       try {
-        await Promise.all([loadQueue(), action === "unskip" ? loadBlocklist() : loadHistory()]);
+        await Promise.all([loadQueue(), loadActivityCounts(), action === "unskip" ? loadBlocklist() : loadHistory()]);
       } finally {
         setSelectionBusy(false);
       }
@@ -393,6 +401,10 @@ export function QueueView({
   }
 
   useEffect(() => {
+    void loadActivityCounts();
+  }, [serverId, catalogVersion, tab]);
+
+  useEffect(() => {
     if (tab === "queue") void loadQueue();
   }, [serverId, catalogVersion, tab]);
 
@@ -441,6 +453,7 @@ export function QueueView({
         await loadLogs();
       }
       setConfirmAction(null);
+      void loadActivityCounts();
     } finally {
       setConfirmBusy(false);
     }
@@ -551,6 +564,7 @@ export function QueueView({
     const added = [...(h.added_caps || [])];
     const missing = [...(h.missing_caps || [])];
     const errors: string[] = [];
+    const removed: string[] = [];
     const raw = (h.detail || "").trim();
     if (raw) {
       const segments = raw.split("|").map((s) => s.trim()).filter(Boolean);
@@ -559,6 +573,8 @@ export function QueueView({
           if (added.length === 0) {
             added.push(...seg.slice(6).split(",").map((c) => c.trim()).filter(Boolean));
           }
+        } else if (seg.toLowerCase().startsWith("removed:")) {
+          removed.push(...seg.slice(8).split(",").map((cap) => cap.trim()).filter(Boolean));
         } else if (seg.toLowerCase().startsWith("missing:")) {
           if (missing.length === 0) {
             missing.push(...seg.slice(8).split(",").map((c) => c.trim()).filter(Boolean));
@@ -574,7 +590,7 @@ export function QueueView({
         }
       }
     }
-    return { added: [...new Set(added)], missing: [...new Set(missing)], errors: [...new Set(errors.filter(Boolean))] };
+    return { added: [...new Set(added)], removed: [...new Set(removed)], missing: [...new Set(missing)], errors: [...new Set(errors.filter(Boolean))] };
   };
 
 
@@ -648,24 +664,30 @@ export function QueueView({
   });
   const statusOptions = (values: string[]) => values.map((value) => ({ value, label: t(`status.${value}`) }));
   const capOptions = sortedCapDefs.map((cap) => ({ value: cap.id, label: t(cap.labelKey) }));
-  const timeFilter = (value: string, set: (next: string) => void, resetPage: (page: number) => void): TableFilter => ({
-    options: timeRangeOptions.filter((option) => option.value),
-    selected: value ? [value] : [],
-    single: true,
-    onChange: ([next]) => { set(next ?? ""); resetPage(1); },
+  const timeFilter = (value: string, set: (next: string) => void, resetPage: (page: number) => void) => ({
+    value, onChange: (next: string) => { set(next); resetPage(1); },
   });
-  const historyLayout = useTableLayout("history", [
+  const historyLayout = useTableLayout("history-capabilities", [
     ...(canScan ? [historySelection.column] : []),
-    { id: "time", label: t("logs.col_time"), width: 130, tablet: true, sort: sortBy("finished", "desc"), filter: timeFilter(histSince, setHistSince, setHistPage) },
+    { id: "time", label: t("logs.col_time"), width: 130, tablet: true, sort: sortBy("finished", "desc"), time: timeFilter(histSince, setHistSince, setHistPage) },
     { id: "title", label: t("explorer.col.title"), width: 170, mobile: true, sort: sortBy("title"), textFilter: historyText.filter("title") },
     { id: "library", label: t("explorer.col.library"), width: 100, tablet: true, sort: sortBy("library"),
       filter: filter(libOptions, histLibs, setHistLibs, setHistPage) },
     { id: "status", label: t("explorer.col.status"), width: 165, mobile: true, sort: sortBy("status"),
       filter: filter([...statusOptions(["complete", "retry", "exhausted"]), { value: "error", label: t("queue.info_error") }], histStatuses, setHistStatuses, setHistPage) },
-    { id: "added", label: t("queue.col_added_caps"), width: 140, hidden: true, sort: sortBy("added"),
-      filter: filter(capOptions, histAdded, setHistAdded, setHistPage) },
-    { id: "missing", label: t("queue.col_missing_caps"), width: 140, mobile: true, sort: sortBy("missing"),
-      filter: filter(capOptions, histMissing, setHistMissing, setHistPage) },
+    { id: "capability", label: t("explorer.col.capabilities"), width: 185, mobile: true, sort: sortBy("missing"),
+      filter: {
+        options: capOptions.flatMap((cap) => [
+          { value: `added:${cap.value}`, label: `+ ${cap.label}` },
+          { value: `missing:${cap.value}`, label: `× ${cap.label}` },
+        ]),
+        selected: [...histAdded.map((cap) => `added:${cap}`), ...histMissing.map((cap) => `missing:${cap}`)],
+        onChange: (selection) => {
+          setHistAdded(selection.filter((cap) => cap.startsWith("added:")).map((cap) => cap.slice(6)));
+          setHistMissing(selection.filter((cap) => cap.startsWith("missing:")).map((cap) => cap.slice(8)));
+          setHistPage(1);
+        },
+      } },
     { id: "duration", label: t("queue.col_duration"), width: 85, sort: sortBy("duration","desc") },
     { id: "size", label: t("explorer.col.size"), width: 75, hidden: true, sort: sortBy("size","desc") },
     { id: "source", label: t("table.actor"), width: 115, sort: sortBy("source"), textFilter: historyText.filter("actor") },
@@ -687,17 +709,17 @@ export function QueueView({
   ]);
   const blockLayout = useTableLayout("blocklist", [
     ...(canScan ? [blockSelection.column] : []),
-    { id: "time", label: t("queue.col_blocklisted_at"), width: 130, tablet: true, sort: sortBy("blocklisted","desc"), filter: timeFilter(blockSince, setBlockSince, setBlockPage) },
+    { id: "time", label: t("queue.col_blocklisted_at"), width: 130, tablet: true, sort: sortBy("blocklisted","desc"), time: timeFilter(blockSince, setBlockSince, setBlockPage) },
     { id: "title", label: t("explorer.col.title"), width: 185, mobile: true, sort: sortBy("title"), textFilter: blockText.filter("title") },
     { id: "library", label: t("explorer.col.library"), width: 120, mobile: true, sort: sortBy("library"),
       filter: filter(libOptions, blockLibs, setBlockLibs, setBlockPage) },
     { id: "capability", label: t("explorer.col.capabilities"), width: 170, tablet: true, sort: sortBy("capability"),
       filter: filter(capOptions, blockCaps, setBlockCaps, setBlockPage) },
-    { id: "actor", label: t("table.actor"), width: 115, sort: sortBy("actor"), textFilter: blockText.filter("actor") },
+    { id: "actor", label: t("queue.col_blocklisted_by"), width: 115, sort: sortBy("actor"), textFilter: blockText.filter("actor") },
     ...(canScan ? [{ id: "actions", label: t("explorer.col.actions"), width: 120, tablet: true }] : []),
   ]);
   const logLayout = useTableLayout("logs", [
-    { id: "time", label: t("logs.col_time"), width: 130, tablet: true, sort: sortBy("ts","desc"), filter: timeFilter(logSince, setLogSince, setLogPage) },
+    { id: "time", label: t("logs.col_time"), width: 130, tablet: true, sort: sortBy("ts","desc"), time: timeFilter(logSince, setLogSince, setLogPage) },
     { id: "level", label: t("logs.col_level"), width: 110, mobile: true, sort: sortBy("level"),
       filter: filter(["info","warning","error","debug"].map((value) => ({ value, label: value.toUpperCase() })), logLevels, setLogLevels, setLogPage) },
     { id: "category", label: t("logs.col_category"), width: 120, tablet: true, sort: sortBy("category"),
@@ -720,7 +742,7 @@ export function QueueView({
             onClick={() => setTab("queue")}
           >
             <span>{t("queue.tab_queue")}</span>
-            <span className="badge st-queued">{fmtNum(unifiedQueue.length)}</span>
+            <span className="badge st-pending">{fmtNum(unifiedQueue.length)}</span>
           </button>
           <button
             type="button"
@@ -730,7 +752,7 @@ export function QueueView({
             onClick={() => setTab("history")}
           >
             <span>{t("queue.tab_history")}</span>
-            <span className="badge st-pending">{fmtNum(histTotal)}</span>
+            <span className="badge st-pending">{activityCounts ? fmtNum(activityCounts.history) : "—"}</span>
           </button>
           <button
             type="button"
@@ -740,7 +762,7 @@ export function QueueView({
             onClick={() => setTab("blocklist")}
           >
             <span>{t("queue.tab_blocklist")}</span>
-            <span className="badge st-skipped">{fmtNum(blockTotal)}</span>
+            <span className="badge st-pending">{activityCounts ? fmtNum(activityCounts.blocklist) : "—"}</span>
           </button>
           <button
             type="button"
@@ -750,10 +772,25 @@ export function QueueView({
             onClick={() => setTab("logs")}
           >
             <span>{t("nav.logs")}</span>
-            <span className="badge st-pending">{fmtNum(logTotal)}</span>
+            <span className="badge st-pending">{activityCounts ? fmtNum(activityCounts.logs) : "—"}</span>
+          </button>
+          <button type="button" role="tab" aria-selected={tab === "uploads"}
+            className={`tab-btn ${tab === "uploads" ? "active" : ""}`} onClick={() => setTab("uploads")}>
+            {t("nav.uploads")}
           </button>
         </div>
       </div>
+
+      {lastAction && <div className="priority-row" role="status">
+        <span>{lastAction.message}</span>
+        <div className="action-group">
+          <button type="button" className="btn btn-sm" onClick={() => setTab(lastAction.tab)}>
+            {t("activity.open_tab", { tab: t(lastAction.tab === "queue" ? "queue.tab_queue" : "queue.tab_blocklist") })}
+          </button>
+          <button type="button" className="btn btn-ghost btn-sm" aria-label={t("modal.close")} onClick={() => setLastAction(null)}>×</button>
+        </div>
+      </div>}
+      {tab === "uploads" && uploads}
 
       {tab === "queue" && (
         <>
@@ -797,7 +834,7 @@ export function QueueView({
             )}
           </div>
 
-          {/* Incoming *arr Auto-Scan Triggers (Season / Album Coalescing) */}
+          {/* Incoming Arr Auto-Scan Triggers (Season / Album Coalescing) */}
           {pendingTriggers.length > 0 && (
             <div className="card form-section">
               <div className="section-head-row">
@@ -860,23 +897,14 @@ export function QueueView({
                 value={queueSearch}
                 onChange={(e) => setQueueSearch(e.target.value)}
               />
-              <TableColumnMenu layout={queueLayout} />
-              {(queueSearch !== "" || queueText.active || queueLibs.length > 0 || queueStatuses.length > 0 || queueCaps.length > 0 || autoSort !== "") && (
-                <button
-                  type="button"
-                  className="btn btn-sm btn-ghost"
-                  onClick={() => {
+              <TableTools layout={queueLayout} reset={{ active: queueSearch !== "" || queueText.active || queueLibs.length > 0 || queueStatuses.length > 0 || queueCaps.length > 0 || autoSort !== "", onReset: () => {
                     setQueueSearch("");
                     queueText.clear();
                     setQueueLibs([]);
                     setQueueStatuses([]);
                     setQueueCaps([]);
                     setAutoSort("");
-                  }}
-                >
-                  {t("explorer.reset_filters")}
-                </button>
-              )}
+                  } }} />
             </div>
             <div className="table-wrap table-wrap-filters table-wrap-paged">
               <table className="media-table data-table">
@@ -948,7 +976,11 @@ export function QueueView({
                             </td>,
                             library: <td key="library" className="cell-ellipsis">{it.library}</td>,
                             status: <td key="status">
-                              <span className={`badge st-${it.status}`}>{t(`status.${it.status}`)}</span>
+                              <div className="field-label-row">
+                                <span className={`badge st-${it.status}`}>{t(`status.${it.status}`)}</span>
+                                {it.last_error && <ScanFailurePopover key={serverId} serverId={serverId} itemKey={it.key}
+                                  error={it.last_error} finishedAt={it.updated_at} nextRetryAt={it.next_retry_at} />}
+                              </div>
                             </td>,
                             capability: <td key="capability">{renderItemCapChips(it)}</td>,
                             actor: <td key="actor" className="cell-ellipsis" title={formatActor(it.queued_by)}>
@@ -977,7 +1009,7 @@ export function QueueView({
                                   className="btn btn-xs btn-primary"
                                   onClick={async () => {
                                     await serverApi(serverId, "/items/skip", "POST", { key: it.key, skip: true });
-                                    toast(`Blocklisted ${it.title}`);
+                                    setLastAction({ message: t("activity.blocked_result", { title: it.title }), tab: "blocklist" });
                                     void loadQueue();
                                     void loadBlocklist();
                                   }}
@@ -1003,7 +1035,7 @@ export function QueueView({
         <div className="card form-section">
           <div className="section-head-row">
             <div className="field-label-row">
-              <h3>{t("queue.history_heading", { count: fmtNum(histTotal) })}</h3>
+              <h3>{t("queue.tab_history")}</h3>
               <InfoPopover title={t("queue.tab_history")} text={t("queue.history.tip")} />
             </div>
             {canScan && (
@@ -1028,6 +1060,10 @@ export function QueueView({
               </div>
             )}
           </div>
+          {scanSummary && <ScanStats summary={scanSummary} onSelect={(status) => {
+            setHistStatuses(histStatuses.length === 1 && histStatuses[0] === status ? [] : [status]);
+            setHistPage(1);
+          }} />}
           <div className="explorer-toolbar" style={{ marginBottom: 4 }}>
             <input
               type="search"
@@ -1039,24 +1075,9 @@ export function QueueView({
                 setHistPage(1);
               }}
             />
-            <div style={{ width: 150 }}>
-              <SelectMenu
-                compact
-                ariaLabel={t("filter.time_range")}
-                value={histSince}
-                options={timeRangeOptions}
-                onChange={(v) => {
-                  setHistSince(v);
-                  setHistPage(1);
-                }}
-              />
-            </div>
-            <div className="action-group">
-              {(histSearch !== "" || historyText.active || histLibs.length > 0 || histStatuses.length > 0 || histAdded.length > 0 || histMissing.length > 0 || histSince !== "" || histSort !== "finished_desc") && (
-                <button
-                  type="button"
-                  className="btn btn-sm btn-ghost"
-                  onClick={() => {
+            <TableTools layout={historyLayout} exportURL={historyExportUrl}
+              time={timeFilter(histSince, setHistSince, setHistPage)}
+              reset={{ active: histSearch !== "" || historyText.active || histLibs.length > 0 || histStatuses.length > 0 || histAdded.length > 0 || histMissing.length > 0 || histSince !== "" || histSort !== "finished_desc", onReset: () => {
                     setHistSearch("");
                     historyText.clear();
                     setHistLibs([]);
@@ -1066,31 +1087,14 @@ export function QueueView({
                     setHistSince("");
                     setHistSort("finished_desc");
                     setHistPage(1);
-                  }}
-                >
-                  {t("explorer.reset_filters")}
-                </button>
-              )}
-              <a className="btn btn-sm btn-ghost" href="/uploads?history=1">{t("upload.history_link")}</a>
-              <a className="btn btn-sm btn-ghost" href={historyExportUrl("csv")} style={{ textDecoration: "none" }}>
-                <Download size={13} aria-hidden="true" />
-                <span>CSV</span>
-              </a>
-              <a className="btn btn-sm btn-ghost" href={historyExportUrl("json")} style={{ textDecoration: "none" }}>
-                <Download size={13} aria-hidden="true" />
-                <span>JSON</span>
-              </a>
-              <TableColumnMenu layout={historyLayout} />
-            </div>
+                  } }} />
           </div>
           <TableSelectionBar count={historySelection.selected.size} allMatching={historySelection.allMatching} clear={historySelection.clear}>
             <button type="button" className="btn btn-xs btn-primary" disabled={selectionBusy || !retryKeys.length} onClick={() => void runActivitySelection("retry")}>
-              <RotateCcw size={12} aria-hidden="true" />
-              <span>{t("explorer.retry_selected")}</span>
+              <RotateCcw size={12} aria-hidden="true" />{t("explorer.retry_selected")}
             </button>
             <button type="button" className="btn btn-xs" disabled={selectionBusy} onClick={() => void runActivitySelection("skip")}>
-              <ShieldBan size={12} aria-hidden="true" />
-              <span>{t("explorer.skip_selected")}</span>
+              <ShieldBan size={12} aria-hidden="true" />{t("explorer.skip_selected")}
             </button>
           </TableSelectionBar>
           <div className="table-wrap table-wrap-filters table-wrap-paged history-table-wrap">
@@ -1098,16 +1102,12 @@ export function QueueView({
               <DataTableHead layout={historyLayout} sort={histSort} defaultSort="finished_desc" onSort={(next) => { setHistSort(next); setHistPage(1); }} />
               <tbody>
                 {!history.length ? (
-                  <tr>
-                    <td colSpan={historyLayout.visible.length} className="muted">
-                      {t("queue.history_empty")}
-                    </td>
-                  </tr>
+                  <tr><td colSpan={historyLayout.visible.length} className="muted">{t("queue.history_empty")}</td></tr>
                 ) : (
                   history.map((h) => {
                     const row = historySelectionRow(h);
                     const canRetry = row.retry;
-                    const { added, missing, errors } = parseHistoryParts(h);
+                    const { added, removed, missing, errors } = parseHistoryParts(h);
                     const cells: Record<string, ReactNode> = {
                       select: historySelection.cell(row, h.title),
                       time: <td className="tabular-nums" key="time">{fmtTime(h.finished_at)}</td>,
@@ -1118,39 +1118,23 @@ export function QueueView({
                           <span className={`badge st-${h.status === "complete" ? "complete" : h.status === "retry" ? "retry" : "exhausted"}`}>
                             {t(`status.${h.status}`, { defaultValue: h.status })}
                           </span>
-                          {errors.length > 0 && <InfoPopover title={t("queue.info_error")} text={errors.join("\n\n")} />}
+                          {errors.length > 0 && <InfoPopover warning title={t("queue.info_error")} rows={[
+                            ...errors.map((error) => ({ label: t("explorer.reason").replace(/[:：]$/, ""), value: error })),
+                            { label: t("explorer.last_run").replace(/[:：]$/, ""), value: fmtTime(h.finished_at) },
+                          ]} />}
                         </div>
-                        {h.status === "retry" && (
-                          <span className="scan-detail small muted">{errors[0] || t("queue.retry_missing")}</span>
-                        )}
                       </td>,
-                      added: <td key="added">
-                        {added.length > 0 ? (
-                          <div className="cap-chip-list">
-                            {added.map((c) => (
-                              <span key={`a-${c}`} className="cap-chip cap-chip-ok">
-                                <Check size={10} aria-hidden="true" />
-                                <span>{capLabel(c)}</span>
-                              </span>
-                            ))}
-                          </div>
-                        ) : (
-                          <span className="muted small">{t("queue.none_added")}</span>
-                        )}
-                      </td>,
-                      missing: <td key="missing">
-                        {missing.length > 0 ? (
-                          <div className="cap-chip-list">
-                            {missing.map((c) => (
-                              <span key={`m-${c}`} className="cap-chip cap-chip-miss">
-                                <XIcon size={10} aria-hidden="true" />
-                                <span>{capLabel(c)}</span>
-                              </span>
-                            ))}
-                          </div>
-                        ) : (
-                          <span className="muted">—</span>
-                        )}
+                      capability: <td key="capability">
+                        <div className="cap-chip-list">
+                          {added.map((cap) => <span key={`added-${cap}`} className="cap-chip cap-chip-ok" title={t("queue.col_added_caps")}>
+                            <Check size={10} aria-hidden="true" /><span>{capLabel(cap)}</span>
+                          </span>)}
+                          {removed.map((cap) => <span key={`removed-${cap}`} className="cap-chip cap-chip-miss" title={t("queue.col_removed_caps")}>− <span>{capLabel(cap)}</span></span>)}
+                          {missing.filter((cap) => !removed.includes(cap)).map((cap) => <span key={`missing-${cap}`} className="cap-chip cap-chip-miss" title={t("queue.col_missing_caps")}>
+                            <XIcon size={10} aria-hidden="true" /><span>{capLabel(cap)}</span>
+                          </span>)}
+                          {!added.length && !missing.length && <span className="muted">—</span>}
+                        </div>
                       </td>,
                       duration: <td className="tabular-nums" key="duration">{formatDurationMs(h.duration_ms)}</td>,
                       size: <td className="tabular-nums" key="size">{h.bytes ? fmtBytes(h.bytes) : "—"}</td>,
@@ -1164,7 +1148,7 @@ export function QueueView({
                               onClick={async () => {
                                 await serverApi(serverId, "/control/reset-retries", "POST", { keys: [h.item_key] });
                                 await serverApi(serverId, "/items/enqueue", "POST", { keys: [h.item_key], front: true });
-                                toast(`Retrying ${h.title}`);
+                                setLastAction({ message: t("activity.retry_result", { title: h.title }), tab: "queue" });
                                 void loadQueue();
                               }}
                             >
@@ -1172,19 +1156,21 @@ export function QueueView({
                               <span>{t("explorer.retry")}</span>
                             </button>
                           )}
-                          <button
+                          {!h.blocklisted && <button
                             type="button"
                             className="btn btn-xs btn-primary"
                             onClick={async () => {
                               await serverApi(serverId, "/items/skip", "POST", { key: h.item_key, skip: true });
-                              toast(`Blocklisted ${h.title}`);
+                              setLastAction({ message: t("activity.blocked_result", { title: h.title }), tab: "blocklist" });
+                              setHistory((rows) => rows.map((row) => row.item_key === h.item_key ? { ...row, blocklisted: true } : row));
+                              void loadActivityCounts();
                               void loadBlocklist();
                               void loadQueue();
                             }}
                           >
                             <ShieldBan size={12} aria-hidden="true" />
                             <span>{t("explorer.skip")}</span>
-                          </button>
+                          </button>}
                         </div>
                       </td>,
                     };
@@ -1199,7 +1185,7 @@ export function QueueView({
             totalPages={histTotalPages}
             pageSize={histPageSize}
             total={histTotal}
-            unitLabel={t("pagination.items")}
+            unitLabel={t("pagination.items", { count: histTotal })}
             fmtNum={fmtNum}
             onPageChange={setHistPage}
             onPageSizeChange={setHistPageSize}
@@ -1236,24 +1222,9 @@ export function QueueView({
                 setBlockPage(1);
               }}
             />
-            <div style={{ width: 150 }}>
-              <SelectMenu
-                compact
-                ariaLabel={t("filter.time_range")}
-                value={blockSince}
-                options={timeRangeOptions}
-                onChange={(v) => {
-                  setBlockSince(v);
-                  setBlockPage(1);
-                }}
-              />
-            </div>
-            <div className="action-group">
-              {(blockSearch !== "" || blockText.active || blockLibs.length > 0 || blockCaps.length > 0 || blockSince !== "" || blockSort !== "blocklisted_desc") && (
-                <button
-                  type="button"
-                  className="btn btn-sm btn-ghost"
-                  onClick={() => {
+            <TableTools layout={blockLayout} exportURL={blocklistExportUrl}
+              time={timeFilter(blockSince, setBlockSince, setBlockPage)}
+              reset={{ active: blockSearch !== "" || blockText.active || blockLibs.length > 0 || blockCaps.length > 0 || blockSince !== "" || blockSort !== "blocklisted_desc", onReset: () => {
                     setBlockSearch("");
                     blockText.clear();
                     setBlockLibs([]);
@@ -1261,21 +1232,7 @@ export function QueueView({
                     setBlockSince("");
                     setBlockSort("blocklisted_desc");
                     setBlockPage(1);
-                  }}
-                >
-                  {t("explorer.reset_filters")}
-                </button>
-              )}
-              <TableColumnMenu layout={blockLayout} />
-              <a className="btn btn-sm btn-ghost" href={blocklistExportUrl("csv")} style={{ textDecoration: "none" }}>
-                <Download size={13} aria-hidden="true" />
-                <span>CSV</span>
-              </a>
-              <a className="btn btn-sm btn-ghost" href={blocklistExportUrl("json")} style={{ textDecoration: "none" }}>
-                <Download size={13} aria-hidden="true" />
-                <span>JSON</span>
-              </a>
-            </div>
+                  } }} />
           </div>
           <TableSelectionBar count={blockSelection.selected.size} allMatching={blockSelection.allMatching} clear={blockSelection.clear}>
             <button type="button" className="btn btn-xs btn-primary" disabled={selectionBusy} onClick={() => void runActivitySelection("unskip")}>
@@ -1311,7 +1268,7 @@ export function QueueView({
                             className="btn btn-xs btn-primary"
                             onClick={async () => {
                               await serverApi(serverId, "/items/skip", "POST", { key: it.key, skip: false });
-                              toast(`Unblocked ${it.title}`);
+                              setLastAction({ message: t("activity.unblocked_result", { title: it.title }), tab: "queue" });
                               void loadBlocklist();
                               void loadQueue();
                             }}
@@ -1332,7 +1289,7 @@ export function QueueView({
             totalPages={blockTotalPages}
             pageSize={blockPageSize}
             total={blockTotal}
-            unitLabel={t("pagination.items")}
+            unitLabel={t("pagination.items", { count: blockTotal })}
             fmtNum={fmtNum}
             onPageChange={setBlockPage}
             onPageSizeChange={setBlockPageSize}
@@ -1344,7 +1301,7 @@ export function QueueView({
         <div className="card form-section">
           <div className="section-head-row">
             <div className="field-label-row">
-              <h3>{t("logs.entries_heading", { count: fmtNum(logTotal) })}</h3>
+              <h3>{t("nav.logs")}</h3>
               <InfoPopover title={t("nav.logs")} text={t("logs.entries.tip")} />
             </div>
             <div className="action-group">
@@ -1375,24 +1332,9 @@ export function QueueView({
                 setLogPage(1);
               }}
             />
-            <div style={{ width: 150 }}>
-              <SelectMenu
-                compact
-                ariaLabel={t("filter.time_range")}
-                value={logSince}
-                options={timeRangeOptions}
-                onChange={(v) => {
-                  setLogSince(v);
-                  setLogPage(1);
-                }}
-              />
-            </div>
-            <div className="action-group">
-              {(logSearch !== "" || logText.active || logLevels.length > 0 || logCategories.length > 0 || logSince !== "" || logSort !== "ts_desc") && (
-                <button
-                  type="button"
-                  className="btn btn-sm btn-ghost"
-                  onClick={() => {
+            <TableTools layout={logLayout} exportURL={logsExportUrl}
+              time={timeFilter(logSince, setLogSince, setLogPage)}
+              reset={{ active: logSearch !== "" || logText.active || logLevels.length > 0 || logCategories.length > 0 || logSince !== "" || logSort !== "ts_desc", onReset: () => {
                     setLogSearch("");
                     logText.clear();
                     setLogLevels([]);
@@ -1400,21 +1342,7 @@ export function QueueView({
                     setLogSince("");
                     setLogSort("ts_desc");
                     setLogPage(1);
-                  }}
-                >
-                  {t("explorer.reset_filters")}
-                </button>
-              )}
-              <TableColumnMenu layout={logLayout} />
-              <a className="btn btn-sm btn-ghost" href={logsExportUrl("csv")} style={{ textDecoration: "none" }}>
-                <Download size={13} aria-hidden="true" />
-                <span>CSV</span>
-              </a>
-              <a className="btn btn-sm btn-ghost" href={logsExportUrl("json")} style={{ textDecoration: "none" }}>
-                <Download size={13} aria-hidden="true" />
-                <span>JSON</span>
-              </a>
-            </div>
+                  } }} />
           </div>
           <div className="table-wrap table-wrap-filters table-wrap-paged">
             <table className="media-table data-table">

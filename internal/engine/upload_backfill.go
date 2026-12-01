@@ -11,14 +11,14 @@ import (
 func (w *ServerWorker) QueueUploadBacklog() bool {
 	w.mu.Lock()
 	cfg := w.cfg
-	if w.uploadBackfill || cfg.DryRun || cfg.Uploads == nil || !cfg.Uploads.Enabled {
+	if w.ctx.Err() != nil || w.uploadBackfill || cfg.DryRun || cfg.Uploads == nil || !cfg.Uploads.Enabled {
 		w.mu.Unlock()
 		return false
 	}
 	w.uploadBackfill = true
+	w.work.Go(func() { w.queueUploadBacklog(cfg) })
 	w.mu.Unlock()
 	w.bumpVersion(false)
-	go w.queueUploadBacklog(cfg)
 	return true
 }
 

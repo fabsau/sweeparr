@@ -24,14 +24,19 @@ type Manager struct {
 	env     config.EnvConfig
 	factory AdapterFactory
 
-	mu      sync.RWMutex
-	workers map[string]*ServerWorker
-	order   []string
+	lifecycle sync.Mutex
+	closed    bool
+	mu        sync.RWMutex
+	workers   map[string]*ServerWorker
+	order     []string
 }
 
 func NewManager(database *db.DB, env config.EnvConfig, factory AdapterFactory) (*Manager, error) {
 	if factory == nil {
 		factory = func(srv db.ServerRecord, token string) media.Adapter {
+			if !srv.EnvManaged {
+				return plex.NewRestrictedClient(srv.URL, token, srv.SSLVerify)
+			}
 			return plex.NewClient(srv.URL, token, srv.SSLVerify)
 		}
 	}
@@ -158,10 +163,16 @@ func (m *Manager) StartAll() {
 }
 
 func (m *Manager) StopAll() {
+	m.lifecycle.Lock()
+	defer m.lifecycle.Unlock()
+	m.closed = true
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	for _, w := range m.workers {
-		w.Stop()
+		w.stop()
+	}
+	for _, w := range m.workers {
+		w.work.Wait()
 	}
 }
 
@@ -209,6 +220,11 @@ func (m *Manager) GetWorker(id string) *ServerWorker {
 }
 
 func (m *Manager) AddServer(name, kind, rawURL, token string, sslVerify bool) (ServerSummary, error) {
+	m.lifecycle.Lock()
+	defer m.lifecycle.Unlock()
+	if m.closed {
+		return ServerSummary{}, fmt.Errorf("server manager is stopping")
+	}
 	if m.env.ConfigManaged {
 		return ServerSummary{}, fmt.Errorf("servers are strictly managed by config.yaml")
 	}
@@ -248,6 +264,11 @@ func (m *Manager) AddServer(name, kind, rawURL, token string, sslVerify bool) (S
 }
 
 func (m *Manager) DeleteServer(id string) error {
+	m.lifecycle.Lock()
+	defer m.lifecycle.Unlock()
+	if m.closed {
+		return fmt.Errorf("server manager is stopping")
+	}
 	if m.env.ConfigManaged {
 		return fmt.Errorf("servers are strictly managed by config.yaml")
 	}

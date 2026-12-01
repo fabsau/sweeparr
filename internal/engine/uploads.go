@@ -247,16 +247,9 @@ func (w *ServerWorker) uploadsAfterAnalysis(item *db.MediaItem, cfg config.Scann
 	}
 }
 
-func (w *ServerWorker) uploadLoop(cfg *config.UploadConfig) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go func() {
-		select {
-		case <-w.stopCh:
-			cancel()
-		case <-ctx.Done():
-		}
-	}()
+func (w *ServerWorker) uploadLoop() {
+	cfg := w.getCfgSnapshot().Uploads
+	ctx := w.ctx
 	_ = w.db.RecoverUploads(w.rec.ID)
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
@@ -277,6 +270,7 @@ func (w *ServerWorker) uploadLoop(cfg *config.UploadConfig) {
 		case <-ticker.C:
 		case <-w.uploadWake:
 		}
+		cfg = w.getCfgSnapshot().Uploads
 		now := time.Now()
 		if len(cfg.Maintenance) > 0 && !now.Before(nextScheduleCheck) {
 			w.scheduleUploadMaintenance(cfg, now)
@@ -284,6 +278,7 @@ func (w *ServerWorker) uploadLoop(cfg *config.UploadConfig) {
 		}
 
 		for ctx.Err() == nil {
+			cfg = w.getCfgSnapshot().Uploads
 			w.mu.RLock()
 			paused := w.uploadPaused
 			w.mu.RUnlock()
@@ -425,7 +420,7 @@ func (w *ServerWorker) sendUpload(ctx context.Context, cfg *config.UploadConfig,
 				return err
 			}
 		}
-		status, err := w.waitUpload(ctx, client, cfg, job, group, j.ID, rate)
+		status, err := w.waitUpload(ctx, client, job, group, j.ID, rate)
 		if err != nil {
 			return err
 		}
@@ -453,7 +448,7 @@ func (w *ServerWorker) sendUpload(ctx context.Context, cfg *config.UploadConfig,
 	return rateQuotaWait{until: next}
 }
 
-func (w *ServerWorker) waitUpload(ctx context.Context, client *upload.Client, cfg *config.UploadConfig, job upload.Job, group string, id, rate int64) (upload.JobStatus, error) {
+func (w *ServerWorker) waitUpload(ctx context.Context, client *upload.Client, job upload.Job, group string, id, rate int64) (upload.JobStatus, error) {
 	ticker := time.NewTicker(3 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -469,7 +464,7 @@ func (w *ServerWorker) waitUpload(ctx context.Context, client *upload.Client, cf
 		if err != nil || status.Finished {
 			return status, err
 		}
-		if current := w.activeStreamLimits(cfg).UploadKiBps; current != rate && client.Rate(ctx, current) == nil {
+		if current := w.activeStreamLimits(w.getCfgSnapshot().Uploads).UploadKiBps; current != rate && client.Rate(ctx, current) == nil {
 			rate = current
 		}
 		if p, err := client.Progress(ctx, group); err == nil {
