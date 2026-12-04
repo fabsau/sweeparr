@@ -125,7 +125,6 @@ type YAMLScannerSection struct {
 	WebhookPickupWaitSeconds *int           `yaml:"webhook_pickup_wait_seconds"`
 	ArrPathMappings          []PathMapping  `yaml:"arr_path_mappings"`
 	HoldPlayingItems         *bool          `yaml:"hold_playing_items"`
-	HoldModifiedFiles        *bool          `yaml:"hold_modified_files"`
 	PathMappings             []PathMapping  `yaml:"path_mappings"`
 	LogRetentionDays         *int           `yaml:"log_retention_days"`
 	HistoryRetentionDays     *int           `yaml:"history_retention_days"`
@@ -248,9 +247,7 @@ func applyScannerOverlay(base ScannerConfig, ov YAMLScannerSection) ScannerConfi
 	if ov.HoldPlayingItems != nil {
 		c.HoldPlayingItems = *ov.HoldPlayingItems
 	}
-	if ov.HoldModifiedFiles != nil {
-		c.HoldModifiedFiles = *ov.HoldModifiedFiles
-	}
+
 	if len(ov.PathMappings) > 0 {
 		c.PathMappings = ov.PathMappings
 	}

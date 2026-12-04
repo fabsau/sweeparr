@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -435,7 +434,7 @@ func (w *ServerWorker) scanLoop() {
 		w.stepReq = false
 		w.mu.Unlock()
 
-		if (cfg.HoldPlayingItems || cfg.HoldModifiedFiles) && !step {
+		if cfg.HoldPlayingItems && !step {
 			if holdReason := w.checkItemInUse(item, cfg); holdReason != "" {
 				holdSec := int64(60)
 				if cfg.WebhookHoldSeconds > 60 {
@@ -626,35 +625,19 @@ func diffCapabilities(beforeMissing, afterMissing []string) []string {
 	return added
 }
 
-// checkItemInUse checks active Plex playback (HoldPlayingItems) and/or recently modified local files (HoldModifiedFiles).
+// checkItemInUse checks active Plex playback without requiring local media access.
 func (w *ServerWorker) checkItemInUse(item *db.MediaItem, cfg config.ScannerConfig) string {
 	if cfg.HoldPlayingItems {
 		w.mu.RLock()
 		sess := w.sessions
 		w.mu.RUnlock()
-		itemTitle := strings.ToLower(strings.TrimSpace(item.Title))
-		for _, s := range sess {
-			sTitle := strings.ToLower(strings.TrimSpace(s.Title))
-			sRaw := strings.ToLower(strings.TrimSpace(s.RawTitle))
-			if (sTitle != "" && sTitle == itemTitle) || (sRaw != "" && sRaw == itemTitle) {
+		for _, session := range sess {
+			if item.RatingKey != "" && session.RatingKey == item.RatingKey {
 				return "active playback session"
 			}
 		}
 	}
-	if cfg.HoldModifiedFiles {
-		minAge := time.Duration(max(30, cfg.WebhookHoldSeconds)) * time.Second
-		for _, p := range item.Parts {
-			if strings.TrimSpace(p) == "" {
-				continue
-			}
-			localPath := translatePath(p, cfg.PathMappings)
-			if fi, err := os.Stat(localPath); err == nil {
-				if time.Since(fi.ModTime()) < minAge {
-					return "file recently modified"
-				}
-			}
-		}
-	}
+
 	return ""
 }
 

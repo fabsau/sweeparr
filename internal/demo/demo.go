@@ -224,7 +224,7 @@ func (a *Adapter) TriggerAnalyze(_ context.Context, key string, triggers []strin
 }
 func (*Adapter) RefreshSectionPath(context.Context, string, string) error { return nil }
 func (*Adapter) Sessions(context.Context) ([]media.SessionInfo, error) {
-	return []media.SessionInfo{{User: "Demo Viewer", Title: "The Glass Lighthouse", Player: "Living room", Product: "Plex", State: "playing", Local: true}}, nil
+	return []media.SessionInfo{{RatingKey: "101", User: "Demo Viewer", Title: "The Glass Lighthouse", Player: "Living room", Product: "Plex", State: "playing", Local: true}}, nil
 }
 func (*Adapter) Activities(context.Context) ([]media.ActivityInfo, error) {
 	return []media.ActivityInfo{}, nil

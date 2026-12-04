@@ -474,7 +474,6 @@ type ScannerConfig struct {
 	WebhookPickupWaitSeconds   int                 `json:"webhook_pickup_wait_seconds"`
 	ArrPathMappings            []PathMapping       `json:"arr_path_mappings"`
 	HoldPlayingItems           bool                `json:"hold_playing_items"`
-	HoldModifiedFiles          bool                `json:"hold_modified_files"`
 	PathMappings               []PathMapping       `json:"path_mappings"`
 	LogRetentionDays           int                 `json:"log_retention_days"`
 	HistoryRetentionDays       int                 `json:"history_retention_days"`
@@ -525,7 +524,6 @@ func DefaultScannerConfig() ScannerConfig {
 		WebhookPickupWaitSeconds:   15,
 		ArrPathMappings:            []PathMapping{},
 		HoldPlayingItems:           true,
-		HoldModifiedFiles:          false,
 		PathMappings:               []PathMapping{},
 		LogRetentionDays:           14,
 		HistoryRetentionDays:       30,
