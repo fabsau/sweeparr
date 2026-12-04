@@ -356,3 +356,24 @@ func TestPasswordChangeNeedsFreshProofAndEndsSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestAdministrativeVerificationUsesAuthenticatedCredentialType(t *testing.T) {
+	svc, _ := policyService(t)
+	if _, _, err := svc.SetupAdmin("owner", "correct horse battery staple", ""); err != nil {
+		t.Fatal(err)
+	}
+	_, token, _, err := svc.LoginPassword("owner", "correct horse battery staple")
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := loginRequest(token, nil)
+	request.URL.Path = "/api/users/example/password"
+	request.Header.Set("Authorization", "Bearer ")
+	called := false
+	handler := svc.RequireSecurityVerification(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { called = true }))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if called || response.Code != http.StatusForbidden {
+		t.Fatal("an unused Authorization header bypassed browser identity verification")
+	}
+}

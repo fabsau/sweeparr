@@ -178,10 +178,13 @@ func (s *Service) RequireSecurityVerification(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Scoped admin API keys retain their explicit administrative permissions.
 		securityMutation := strings.HasPrefix(r.URL.Path, "/api/users") || strings.HasPrefix(r.URL.Path, "/api/admin/oidc") || r.URL.Path == "/api/admin/authentication-policy"
-		if securityMutation && r.Method != http.MethodGet && r.Method != http.MethodHead && r.Header.Get("X-Api-Key") == "" && !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
-			if err := s.RequireRecentVerification(r); err != nil {
-				http.Error(w, `{"detail":"Verify your identity before changing security settings"}`, http.StatusForbidden)
-				return
+		if securityMutation && r.Method != http.MethodGet && r.Method != http.MethodHead {
+			_, _, _, _, _, isCookie := s.Authenticate(r)
+			if isCookie {
+				if err := s.RequireRecentVerification(r); err != nil {
+					http.Error(w, `{"detail":"Verify your identity before changing security settings"}`, http.StatusForbidden)
+					return
+				}
 			}
 		}
 		next.ServeHTTP(w, r)
