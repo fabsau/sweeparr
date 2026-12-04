@@ -5,6 +5,9 @@ All notable changes to **Sweeparr** are documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and uses [Conventional Commits](https://www.conventionalcommits.org/).
 
 ## 0.9.4 development
+- Expand the isolated demo with generated credentials for all three roles, editable local authentication/settings, simulated Plex/OIDC/transfers, masked revocable sessions and manual reset.
+- Standardize primary action buttons, move engine actions and pause choices to headers, order counters Failed/Completed/Queued/Running, and restore Activity panel titles.
+
 - Redesign the Overview engine with matching Media Analysis/Rclone panels, consistent linked counters and independent pause controls plus Pause all.
 - Merge transfer operations into Activity Queue and History; remove the Transfers tab. Use server-side combined search/sort/pagination and full exports, preserving safe operation-specific actions.
 - Show analysis/upload stages in catalog status; share column date filters including Added; keep table headers and toolbars on one row and shorten queue prioritization to Next.

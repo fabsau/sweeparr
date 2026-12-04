@@ -70,7 +70,7 @@ Images support **linux/amd64** and **linux/arm64**. Docker selects the correct p
 
 ## Demo
 
-Run `docker run --rm -p 127.0.0.1:8080:8080 -e SWEEPARR_DEMO_MODE=true ghcr.io/fabsau/sweeparr:latest` and open `http://localhost:8080`. The sign-in page shows the sample credentials. Demo mode ignores deployment configuration, keeps its data in memory, and uses a simulated server. Sample data resets automatically every 15 minutes. No volumes or Plex credentials are needed.
+Run `docker run --rm -p 127.0.0.1:8080:8080 -e SWEEPARR_DEMO_MODE=true ghcr.io/fabsau/sweeparr:latest` and open `http://localhost:8080`. The sign-in page lists separately generated Admin, Operator and Viewer credentials, with a fill button for each role. Passwords rotate at every reset. Local account, credential, policy and path settings are editable; role permissions still apply. Plex connections, OIDC discovery and rclone jobs are simulated without external requests or media filesystem access. State stays in memory and resets every 15 minutes, or immediately with Reset above Workspace in the sidebar (also available at sign-in). Entered replacement passwords are never published: the affected fill card becomes unavailable until reset. No volumes or real integration credentials are needed. Set `SWEEPARR_PUBLIC_URL` to the demo’s HTTPS origin when testing passkeys on a deployed hostname.
 
 ---
 
