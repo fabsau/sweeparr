@@ -72,6 +72,29 @@ jobs:
       - name: Verify Go code
         run: go vet ./... && go test -race ./...
 
+  tag:
+    name: Verify or sign the release tag
+    needs: [plan, test]
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.plan.outputs.source }}
+          fetch-depth: 0
+      - name: Sign development and dependency prereleases
+        if: needs.plan.outputs.channel != 'stable'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+          RELEASE_SOURCE: ${{ needs.plan.outputs.source }}
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+          RELEASE_SIGNING_PASSPHRASE: ${{ secrets.RELEASE_SIGNING_PASSPHRASE }}
+          RELEASE_SIGNING_EMAIL: ${{ vars.RELEASE_SIGNING_EMAIL }}
+        run: bash scripts/sign-release-tag.sh
+
   docker:
     name: Build, Scan & Publish Docker Image (GHCR)
     permissions:
@@ -81,7 +104,7 @@ jobs:
       attestations: write
       artifact-metadata: write
       security-events: write
-    needs: [plan, test]
+    needs: [plan, test, tag]
     runs-on: ubuntu-latest
     outputs:
       digest: ${{ steps.push.outputs.digest }}
@@ -121,11 +144,13 @@ jobs:
           flavor: latest=false
           tags: type=raw,value=${{ needs.plan.outputs.version }}
           labels: |
+            org.opencontainers.image.documentation=https://github.com/fabsau/sweeparr#readme
             org.opencontainers.image.title=Sweeparr
             org.opencontainers.image.description=Self-hosted Plex media analysis, Arr webhooks, and verified uploads
             io.github.fabsau.sweeparr.channel=${{ needs.plan.outputs.channel }}
             ${{ needs.plan.outputs.channel == 'nightly' && 'io.github.fabsau.sweeparr.nightly=true' || '' }}
           annotations: |
+            org.opencontainers.image.documentation=https://github.com/fabsau/sweeparr#readme
             org.opencontainers.image.title=Sweeparr
             org.opencontainers.image.description=Self-hosted Plex media analysis, Arr webhooks, and verified uploads
 
@@ -179,8 +204,8 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           annotations: ${{ steps.meta.outputs.annotations }}
-          provenance: true
-          sbom: true
+          provenance: false
+          sbom: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
           build-args: |
@@ -195,71 +220,27 @@ jobs:
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
 
-  binaries:
-    name: Build & Attach Release Binaries
+  release:
+    name: Publish release notes
     permissions:
       contents: write
     needs: [plan, docker]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: ${{ needs.plan.outputs.source }}
-
-      - name: Read release revision
-        id: revision
-        run: |
-          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          echo "date=$(git show -s --format=%cI HEAD)" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: "1.27"
-          cache: true
-
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 26
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-
-      - name: Build web frontend
-        working-directory: web
-        run: npm ci && npm run build
-
-      - name: Build static Linux binaries (amd64 & arm64)
-        run: |
-          mkdir -p dist
-          LDFLAGS="-s -w -X github.com/fabsau/sweeparr/internal/version.Version=${{ needs.plan.outputs.version }} -X github.com/fabsau/sweeparr/internal/version.Commit=${{ steps.revision.outputs.commit }}"
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false -ldflags="${LDFLAGS}" -o dist/sweeparr-linux-amd64 ./cmd/sweeparr
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -buildvcs=false -ldflags="${LDFLAGS}" -o dist/sweeparr-linux-arm64 ./cmd/sweeparr
-          (cd dist && sha256sum sweeparr-linux-* > checksums.txt)
-
-      - name: Attach binaries and publish the release
+      - name: Publish the verified signed tag without binary attachments
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ needs.plan.outputs.tag }}
           CHANNEL: ${{ needs.plan.outputs.channel }}
-          SOURCE: ${{ needs.plan.outputs.source }}
         run: |
-          assets=(dist/sweeparr-linux-amd64 dist/sweeparr-linux-arm64 dist/checksums.txt)
-          if release=$(gh release view "$RELEASE_TAG" --json isDraft,assets 2>/dev/null); then
-            if [[ "$(jq -r .isDraft <<< "$release")" == false ]]; then
-              for asset in "${assets[@]}"; do
-                jq -e --arg name "${asset##*/}" 'any(.assets[]; .name == $name)' <<< "$release" >/dev/null
-              done
-              echo "Release $RELEASE_TAG is already published with all required assets"
-              exit 0
-            fi
-          else
+          if ! gh release view "$RELEASE_TAG" --json isDraft >/dev/null 2>&1; then
             if [[ "$CHANNEL" == stable ]]; then
-              gh release create "$RELEASE_TAG" --draft --verify-tag --generate-notes
+              gh release create "$RELEASE_TAG" --verify-tag --generate-notes --draft
             else
-              gh release create "$RELEASE_TAG" --target "$SOURCE" --draft --prerelease --generate-notes
+              gh release create "$RELEASE_TAG" --verify-tag --generate-notes --draft --prerelease
             fi
           fi
-          gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
           if [[ "$CHANNEL" == stable ]]; then
             gh release edit "$RELEASE_TAG" --draft=false --latest
           else
@@ -269,11 +250,11 @@ jobs:
 
   promote:
     name: Move the published image channel
-    needs: [plan, docker, binaries]
+    needs: [plan, docker, release]
     if: >-
       always() && !cancelled() && needs.plan.result == 'success' &&
       needs.plan.outputs.tag != '' &&
-      (needs.plan.outputs.published == 'true' || needs.binaries.result == 'success')
+      (needs.plan.outputs.published == 'true' || needs.release.result == 'success')
     runs-on: ubuntu-latest
     permissions:
       contents: read
