@@ -55,6 +55,7 @@ const EMPTY_OIDC: OIDCSettings = {
   has_client_secret: false,
   redirect_url: "",
   auto_create: false,
+  email_matching: false,
   groups_claim: "groups",
   admin_groups: "",
   operator_groups: "",
@@ -140,6 +141,7 @@ export function AccessView({
   } | null>(null);
 
   const [policyDirty, setPolicyDirty] = useState(false);
+  const [ssoPolicyDirty, setSSOPolicyDirty] = useState(false);
   const {verify, dialog: verificationDialog} = useSecurityVerification(user);
   async function secureApi<T>(path: string, method: string, body?: unknown): Promise<T> {
     if (!await verify()) throw new Error(t("auth.verification_cancelled"));
@@ -204,9 +206,9 @@ export function AccessView({
     (JSON.stringify(oidcDraft) !== JSON.stringify(oidcSaved) || oidcSecret.trim() !== "");
 
   useEffect(() => {
-    onDirtyChange?.(anyUserDirty || oidcDirty || policyDirty || Boolean(renameKey));
+    onDirtyChange?.(anyUserDirty || oidcDirty || policyDirty || ssoPolicyDirty || Boolean(renameKey));
     return () => onDirtyChange?.(false);
-  }, [anyUserDirty, oidcDirty, policyDirty, renameKey, onDirtyChange]);
+  }, [anyUserDirty, oidcDirty, policyDirty, ssoPolicyDirty, renameKey, onDirtyChange]);
 
   const roleOptions = [
     { value: "viewer", label: t("security.role_viewer") },
@@ -252,7 +254,6 @@ export function AccessView({
 
   return (
     <div className="page-view unified-page">
-      {user.role === "admin" && <AuthenticationPolicyPanel user={user} demoMode={demoMode} onDirtyChange={setPolicyDirty} toast={toast} />}
       {verificationDialog}
       {/* Existing Users (Admin only) */}
       {user.role === "admin" && (
@@ -568,6 +569,8 @@ export function AccessView({
         </div>
       )}
 
+      {user.role === "admin" && <AuthenticationPolicyPanel user={user} demoMode={demoMode} onDirtyChange={setPolicyDirty} toast={toast} />}
+
       {/* API Keys */}
       <div className="card form-section">
         <div className="field-label-row">
@@ -847,9 +850,14 @@ export function AccessView({
               />
               <InfoPopover title={t("access.oidc_auto_create")} text={t("access.oidc_auto_create.tip")} />
             </span>
+            <span className="field-label-row">
+              <Checkbox checked={oidcDraft.email_matching} disabled={oidcDraft.env_managed || demoMode}
+                onChange={(checked)=>setOidcDraft({...oidcDraft,email_matching:checked})} label={t("access.oidc_email_matching")} />
+              <InfoPopover title={t("access.oidc_email_matching")} text={t("access.oidc_email_matching.tip")} />
+            </span>
           </div>
 
-          {oidcDraft.env_managed && <p className="small muted">{t("access.oidc_managed.tip")}</p>}
+          {oidcDraft.env_managed && <InfoPopover title={t("access.oidc_heading")} text={t("access.oidc_managed.tip")} />}
           <div className="field-grid">
             <div className="field">
               <div className="field-label-row">
@@ -1003,6 +1011,7 @@ export function AccessView({
                 <span>{t("settings.save")}</span>
               </button>
             </div>
+          <AuthenticationPolicyPanel scope="oidc" user={user} demoMode={demoMode} onDirtyChange={setSSOPolicyDirty} toast={toast} />
         </div>
       )}
 

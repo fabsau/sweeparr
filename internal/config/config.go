@@ -46,6 +46,7 @@ type EnvConfig struct {
 	OIDCClientSecret   string
 	OIDCRedirectURL    string
 	OIDCAutoCreate     bool
+	OIDCEmailMatching  bool
 	OIDCGroupsClaim    string
 	OIDCAdminGroups    []string
 	OIDCOperatorGroups []string
@@ -245,6 +246,7 @@ func LoadEnv() (EnvConfig, error) {
 		OIDCClientSecret:   oidcSecret,
 		OIDCRedirectURL:    oidcRedirect,
 		OIDCAutoCreate:     !isFalsy(os.Getenv("SWEEPARR_OIDC_AUTO_CREATE")),
+		OIDCEmailMatching:  strings.EqualFold(os.Getenv("SWEEPARR_OIDC_EMAIL_MATCHING"), "true") || os.Getenv("SWEEPARR_OIDC_EMAIL_MATCHING") == "1",
 		OIDCGroupsClaim:    SanitizeText(firstEnv("SWEEPARR_OIDC_GROUPS_CLAIM", "", "groups"), 64),
 		OIDCAdminGroups:    SanitizeStringSlice(splitCSV(firstEnv("SWEEPARR_OIDC_ADMIN_GROUPS", "", "IT_Admin")), 64, 128),
 		OIDCOperatorGroups: SanitizeStringSlice(splitCSV(os.Getenv("SWEEPARR_OIDC_OPERATOR_GROUPS")), 64, 128),

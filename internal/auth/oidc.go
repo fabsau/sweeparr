@@ -27,6 +27,7 @@ type OIDCSettings struct {
 	HasSecret      bool     `json:"has_client_secret"`
 	RedirectURL    string   `json:"redirect_url"`
 	AutoCreate     bool     `json:"auto_create"`
+	EmailMatching  bool     `json:"email_matching"`
 	GroupsClaim    string   `json:"groups_claim"`
 	AdminGroups    []string `json:"admin_groups"`
 	OperatorGroups []string `json:"operator_groups"`
@@ -42,6 +43,7 @@ type storedOIDC struct {
 	ClientSecretEnc string   `json:"client_secret_enc"`
 	RedirectURL     string   `json:"redirect_url"`
 	AutoCreate      bool     `json:"auto_create"`
+	EmailMatching   bool     `json:"email_matching"`
 	GroupsClaim     string   `json:"groups_claim"`
 	AdminGroups     []string `json:"admin_groups"`
 	OperatorGroups  []string `json:"operator_groups"`
@@ -77,6 +79,7 @@ func (stored storedOIDC) config(secret string) config.EnvConfig {
 		OIDCClientSecret:   secret,
 		OIDCRedirectURL:    strings.TrimSpace(stored.RedirectURL),
 		OIDCAutoCreate:     stored.AutoCreate,
+		OIDCEmailMatching:  stored.EmailMatching,
 		OIDCGroupsClaim:    claim,
 		OIDCAdminGroups:    stored.AdminGroups,
 		OIDCOperatorGroups: stored.OperatorGroups,
@@ -140,6 +143,7 @@ func (s *Service) GetOIDCSettings() OIDCSettings {
 		HasSecret:      s.oidcSettings.OIDCClientSecret != "",
 		RedirectURL:    s.oidcSettings.OIDCRedirectURL,
 		AutoCreate:     s.oidcSettings.OIDCAutoCreate,
+		EmailMatching:  s.oidcSettings.OIDCEmailMatching,
 		GroupsClaim:    s.oidcSettings.OIDCGroupsClaim,
 		AdminGroups:    s.oidcSettings.OIDCAdminGroups,
 		OperatorGroups: s.oidcSettings.OIDCOperatorGroups,
@@ -149,7 +153,7 @@ func (s *Service) GetOIDCSettings() OIDCSettings {
 	}
 }
 
-func (s *Service) UpdateOIDCSettings(enabled bool, issuer, clientID, clientSecret, redirectURL string, autoCreate bool, groupsClaim string, adminGroups, operatorGroups, viewerGroups []string) error {
+func (s *Service) UpdateOIDCSettings(enabled bool, issuer, clientID, clientSecret, redirectURL string, autoCreate, emailMatching bool, groupsClaim string, adminGroups, operatorGroups, viewerGroups []string) error {
 	if s.oidcManaged || s.cfg.DemoMode {
 		return errors.New("OIDC settings are managed outside this page")
 	}
@@ -196,6 +200,7 @@ func (s *Service) UpdateOIDCSettings(enabled bool, issuer, clientID, clientSecre
 		ClientSecretEnc: encSec,
 		RedirectURL:     redirectURL,
 		AutoCreate:      autoCreate,
+		EmailMatching:   emailMatching,
 		GroupsClaim:     config.SanitizeText(groupsClaim, 64),
 		AdminGroups:     config.SanitizeStringSlice(adminGroups, 64, 128),
 		OperatorGroups:  config.SanitizeStringSlice(operatorGroups, 64, 128),
@@ -279,6 +284,8 @@ func (s *Service) beginOIDCFlow(linkUserID string, remember bool) (string, error
 	return oauthCfg.AuthCodeURL(state, oidc.Nonce(nonce)), nil
 }
 
+var ErrOIDCEmailMatch = errors.New("Sign in to your existing account and link SSO from Account")
+
 func (s *Service) HandleOIDCCallback(ctx context.Context, state, code string, ip ...string) (user *db.User, token string, linked bool, remember bool, err error) {
 	if !s.OIDCConfigured() {
 		return nil, "", false, false, errors.New("OIDC is not configured")
@@ -312,6 +319,7 @@ func (s *Service) HandleOIDCCallback(ctx context.Context, state, code string, ip
 		AuthTime          int64  `json:"auth_time"`
 		Sub               string `json:"sub"`
 		Email             string `json:"email"`
+		EmailVerified     bool   `json:"email_verified"`
 		PreferredUsername string `json:"preferred_username"`
 		Name              string `json:"name"`
 	}
@@ -367,6 +375,21 @@ func (s *Service) HandleOIDCCallback(ctx context.Context, state, code string, ip
 		return nil, "", false, false, err
 	}
 	if u == nil {
+		// A matching profile claim never authenticates an existing account.
+		// The user must sign in and explicitly link from the Account page.
+		if cfg.OIDCEmailMatching {
+			email := strings.TrimSpace(claims.Email)
+			if !claims.EmailVerified || email == "" || validateProfileEmail(email) != nil {
+				return nil, "", false, false, errors.New("Email matching requires a verified email address from the SSO provider")
+			}
+			matched, err := s.db.HasUserWithEmail(email)
+			if err != nil {
+				return nil, "", false, false, err
+			}
+			if matched {
+				return nil, "", false, false, ErrOIDCEmailMatch
+			}
+		}
 		if !cfg.OIDCAutoCreate {
 			return nil, "", false, false, errors.New("OIDC user not provisioned")
 		}

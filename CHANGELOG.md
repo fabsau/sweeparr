@@ -6,6 +6,7 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## 0.9.4 development
 
+- Account usernames are editable with fresh credential verification for username, email and password changes; OIDC email matching is opt-in and requires authenticated, explicit linking. Access groups global and SSO factor settings separately.
 - Redesign Account around identity details, an explicit password-change action, and separate passkey and TOTP enrollment.
 - Move sign-in choices to a global Access policy. Enable direct passkey sign-in by default and configure local TOTP and passkey verification after SSO independently.
 - Enforce required enrollment before application access, verify security changes, prevent removal of required credentials, and reject sign-in policy changes that would lock out accounts.

@@ -876,7 +876,18 @@ func validateProfileEmail(email string) error {
 	return nil
 }
 
-func (s *Service) UpdateProfile(userID string, displayName, email *string) (*db.User, error) {
+func (s *Service) UpdateProfile(userID string, username, displayName, email *string, r *http.Request) (*db.User, error) {
+	current, err := s.db.GetUserByID(userID)
+	if err != nil || current == nil {
+		return nil, errors.New("Account not found")
+	}
+	if username != nil {
+		clean := strings.TrimSpace(*username)
+		if err := config.ValidateUsername(clean); err != nil {
+			return nil, err
+		}
+		username = &clean
+	}
 	if displayName != nil {
 		clean := strings.TrimSpace(*displayName)
 		if len([]rune(clean)) > 128 || config.HasControlChars(clean) {
@@ -891,7 +902,15 @@ func (s *Service) UpdateProfile(userID string, displayName, email *string) (*db.
 		}
 		email = &clean
 	}
-	if err := s.db.UpdateUserProfile(userID, displayName, email); err != nil {
+	if (username != nil && *username != current.Username) || (email != nil && *email != current.Email) {
+		if s.cfg.DemoMode {
+			return nil, errors.New("Sign-in identifiers cannot be changed in demo mode")
+		}
+		if err := s.RequireRecentVerification(r); err != nil {
+			return nil, err
+		}
+	}
+	if err := s.db.UpdateUserProfile(userID, username, displayName, email); err != nil {
 		return nil, err
 	}
 	return s.db.GetUserByID(userID)

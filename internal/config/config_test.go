@@ -202,3 +202,43 @@ func TestInputSanitizationGuards(t *testing.T) {
 		t.Fatalf("expected allowlisted LibraryCapabilities, got %v", caps)
 	}
 }
+
+func TestOIDCEmailMatchingDeploymentSetting(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("SWEEPARR_STATE_DIR", dir)
+	t.Setenv("SWEEPARR_OIDC_EMAIL_MATCHING", "")
+	env, err := LoadEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if env.OIDCEmailMatching {
+		t.Fatal("email matching must be opt-in")
+	}
+	t.Setenv("SWEEPARR_OIDC_EMAIL_MATCHING", "true")
+	env, err = LoadEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !env.OIDCEmailMatching {
+		t.Fatal("environment option was ignored")
+	}
+	file := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(file, []byte("auth:\n  oidc:\n    email_matching: false\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyYAMLConfig(&env, file); err != nil {
+		t.Fatal(err)
+	}
+	if env.OIDCEmailMatching {
+		t.Fatal("explicit YAML false did not override environment")
+	}
+	if err := os.WriteFile(file, []byte("auth:\n  oidc:\n    email_matching: true\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyYAMLConfig(&env, file); err != nil {
+		t.Fatal(err)
+	}
+	if !env.OIDCEmailMatching {
+		t.Fatal("YAML option was ignored")
+	}
+}

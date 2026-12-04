@@ -83,6 +83,7 @@ type YAMLOIDCSection struct {
 	ClientSecret     string   `yaml:"client_secret"`
 	RedirectURL      string   `yaml:"redirect_url"`
 	AutoCreate       *bool    `yaml:"auto_create"`
+	EmailMatching    *bool    `yaml:"email_matching"`
 	GroupsClaim      string   `yaml:"groups_claim"`
 	AdminGroups      []string `yaml:"admin_groups"`
 	OperatorGroups   []string `yaml:"operator_groups"`
@@ -446,6 +447,9 @@ func ApplyYAMLConfig(env *EnvConfig, path string) error {
 	}
 	if yf.Auth.OIDC.AutoCreate != nil {
 		env.OIDCAutoCreate = *yf.Auth.OIDC.AutoCreate
+	}
+	if yf.Auth.OIDC.EmailMatching != nil {
+		env.OIDCEmailMatching = *yf.Auth.OIDC.EmailMatching
 	}
 	if yf.Auth.OIDC.GroupsClaim != "" {
 		env.OIDCGroupsClaim = SanitizeText(yf.Auth.OIDC.GroupsClaim, 64)

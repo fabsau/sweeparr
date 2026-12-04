@@ -10,7 +10,7 @@ The account-level password-disable and passkey-policy endpoints have been remove
 
 ## Account
 
-The account page shows your fixed username and lets you edit your display name and email address. Save these profile changes independently of credential changes. Email is already stored in SQLite. It is profile information, not a recovery mechanism; Sweeparr does not send password-reset emails.
+The account page lets you edit your username, display name and email address. Username and email changes require your enabled password and every enrolled factor type through the shared verification dialog. Display-name-only edits do not require credential verification. Usernames remain unique without regard to case. Changing a username preserves the account ID, credentials, permissions and SSO link. Email is profile information, not a recovery mechanism; Sweeparr does not send password-reset emails.
 
 Use **Change password** to open the password form. An SSO or passkey account can use **Set password** when the global policy allows password sign-in. Password changes require identity verification, confirm the new password twice in the UI, and end existing sessions.
 
@@ -26,7 +26,15 @@ Use the SSO button on the sign-in page afterward. The linked Sweeparr account ke
 
 **Unlink SSO** requires fresh verification and another allowed sign-in method. It ends the account’s sessions, while retaining the local account and its remaining credentials. If the provider is unavailable, the link action remains visible with an explanatory tooltip.
 
+## Email matching
+
+**Match Existing Accounts by Email** is an OIDC setting, off by default. It is also available as `auth.oidc.email_matching` in YAML or `SWEEPARR_OIDC_EMAIL_MATCHING=true` in the environment. With matching enabled, a new SSO identity must supply a valid email address with the signed boolean claim `email_verified: true`. Matching is case-insensitive. If an account has that email, sign-in returns to Account with instructions to sign into the existing account and explicitly link SSO there. The match does not create a session, bind an identity or change a role. This also handles ambiguous duplicate emails without selecting a target account.
+
+Without a match, the automatic-user-creation setting decides whether a separate account may be created. With matching disabled, email is never used to find an existing account; automatic creation may create a separate account with the same profile email. A username collision always fails rather than attaching the provider identity to that user. Once linked, all later SSO sign-ins use the provider issuer and subject, regardless of changes to username or email.
+
 ## Global policy
+
+The Authentication Policy card sits below User Management. SSO-specific factor options are in the OIDC / Single Sign-On card under SSO Verification. Each form saves only its own fields using `PATCH /api/admin/authentication-policy`, so an older browser snapshot cannot reset the other section.
 
 These settings apply to administrators and other accounts. Direct passkey sign-in and password sign-in are enabled by default; additional requirements are off by default.
 
@@ -60,7 +68,7 @@ New passkeys require discoverable credentials and user verification. The optiona
 
 ## Security changes and recovery
 
-Enrollment, password changes and administrator account changes use a shared identity-verification flow. Confirm an enabled password and each enrolled factor type. Verification belongs to the current session and expires after five minutes. An account whose only primary method is SSO must complete a fresh provider sign-in; enrolled TOTP is still verified. Calling the verification endpoint cannot extend that provider proof indefinitely.
+Username and email edits, enrollment, password changes and administrator account changes use a shared identity-verification flow. Confirm an enabled password and each enrolled factor type. Verification belongs to the current session and expires after five minutes. An account whose only primary method is SSO must complete a fresh provider sign-in; enrolled TOTP is still verified. Calling the verification endpoint cannot extend that provider proof indefinitely.
 
 TOTP codes are accepted once per time step, atomically in SQLite, including across concurrent sessions and restarts. Use a fresh code after using one to sign in. Incomplete MFA sessions expire within ten minutes; completed sessions use the configured session lifetime. Enrollment and passkey challenges expire and cannot be reused.
 

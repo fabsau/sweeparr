@@ -33,15 +33,23 @@ export function AccountView({
   const hasPassword = Boolean(user.has_password);
   const passwordsAllowed = authenticationPolicy?.password_login_enabled !== false;
   const { verify, dialog: verificationDialog } = useSecurityVerification(user);
+  const [username,setUsername]=useState(user.username);
   const [displayName,setDisplayName]=useState(user.display_name || "");
   const [email,setEmail]=useState(user.email || "");
   const [profileBusy,setProfileBusy]=useState(false);
   const [profileError,setProfileError]=useState("");
-  const profileDirty=displayName!==(user.display_name || "")||email!==(user.email || "");
-  useEffect(()=>{setDisplayName(user.display_name || "");setEmail(user.email || "");},[user.id,user.display_name,user.email]);
+  const profileDirty=username!==user.username||displayName!==(user.display_name || "")||email!==(user.email || "");
+  useEffect(()=>{setUsername(user.username);setDisplayName(user.display_name || "");setEmail(user.email || "");},[user.id,user.username,user.display_name,user.email]);
   async function saveProfile(event: React.FormEvent) {
     event.preventDefault();setProfileBusy(true);setProfileError("");
-    try {await api("/api/auth/profile","PATCH",{display_name:displayName,email});await onUserRefresh();toast(t("account.profile_saved"),"success");}
+    try {
+      const changes: {username?:string;display_name?:string;email?:string}={};
+      if(username!==user.username) changes.username=username;
+      if(displayName!==(user.display_name||"")) changes.display_name=displayName;
+      if(email!==(user.email||"")) changes.email=email;
+      if((changes.username!==undefined||changes.email!==undefined)&&!await verify()) return;
+      await api("/api/auth/profile","PATCH",changes);await onUserRefresh();toast(t("account.profile_saved"),"success");
+    }
     catch(reason){setProfileError((reason as Error).message);}
     finally{setProfileBusy(false);}
   }
@@ -86,7 +94,10 @@ export function AccountView({
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    if (params.get("security_verified") === "1") {
+    if(params.get("oidc_account_match")==="1") {
+      toast(t("auth.oidc_account_match"),"info");
+      window.history.replaceState({},"",window.location.pathname);
+    } else if (params.get("security_verified") === "1") {
       toast(t("auth.identity_verified"), "success");
       window.history.replaceState({}, "", window.location.pathname);
     } else if (params.get("oidc_linked") === "1") {
@@ -166,21 +177,21 @@ export function AccountView({
         <h3>{t("account.identity")}</h3>
         {profileError && <p className="err-banner" role="alert">{profileError}</p>}
         <form className="account-profile-form" onSubmit={saveProfile}>
-          <div className="field"><div className="field-label-row"><label htmlFor="account-username">{t("auth.username")}</label><InfoPopover title={t("auth.username")} text={t("account.username_fixed")} /></div>
-            <input id="account-username" name="username" autoComplete="username" value={user.username} readOnly />
+          <div className="field"><div className="field-label-row"><label htmlFor="account-username">{t("auth.username")}</label><InfoPopover title={t("auth.username")} text={t("account.identity_change_help")} /></div>
+            <input id="account-username" name="username" autoComplete="username" maxLength={64} required disabled={demoMode} value={username} onChange={(event)=>setUsername(stripControlChars(event.target.value,64))} />
           </div>
           <label className="field" htmlFor="account-display-name"><span>{t("auth.display_name")}</span>
             <input id="account-display-name" name="display_name" autoComplete="nickname" maxLength={128} value={displayName} onChange={(event)=>setDisplayName(stripControlChars(event.target.value,128))} />
           </label>
           <div className="field account-profile-email"><div className="field-label-row"><label htmlFor="account-email">{t("account.email")}</label><InfoPopover title={t("account.email")} text={t("account.email_help")} /></div>
-            <input id="account-email" type="email" name="email" autoComplete="email" maxLength={254} value={email} onChange={(event)=>setEmail(event.target.value)} />
+            <input id="account-email" type="email" name="email" autoComplete="email" disabled={demoMode} maxLength={254} value={email} onChange={(event)=>setEmail(event.target.value)} />
           </div>
           <div className="account-profile-actions">
-            <button type="submit" className="btn btn-sm btn-primary" disabled={profileBusy||!profileDirty}>{t("account.save_profile")}</button>
             <span className="field-label-row"><button type="button" className="btn btn-sm" disabled={!passwordsAllowed || demoMode}
               onClick={() => {setPasswordError("");setPasswordOpen(true);}}>
               {hasPassword ? t("account.change_password") : t("account.set_password")}
             </button><InfoPopover title={t("auth.password")} text={`${!passwordsAllowed ? t("account.password_global_disabled") : hasPassword ? t("account.password_available") : t("account.password_unset")} ${t("account.global_policy_help")}`} /></span>
+            <button type="submit" className="btn btn-sm btn-primary" disabled={profileBusy||!profileDirty}>{t("account.save_profile")}</button>
           </div>
         </form>
       </section>

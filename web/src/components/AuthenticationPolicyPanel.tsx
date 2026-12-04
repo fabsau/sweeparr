@@ -5,8 +5,8 @@ import type { AuthenticationPolicy, User } from "../types";
 import { Checkbox, InfoPopover } from "./Controls";
 import { useSecurityVerification } from "./SecurityVerification";
 
-export function AuthenticationPolicyPanel({user, demoMode, onDirtyChange, toast}: {
-  user: User; demoMode: boolean; onDirtyChange: (dirty: boolean) => void; toast: (message: string) => void;
+export function AuthenticationPolicyPanel({user, demoMode, onDirtyChange, toast, scope = "global"}: {
+  scope?: "global" | "oidc"; user: User; demoMode: boolean; onDirtyChange: (dirty: boolean) => void; toast: (message: string) => void;
 }) {
   const {t} = useTranslation();
   const [saved, setSaved] = useState<AuthenticationPolicy | null>(null);
@@ -24,26 +24,28 @@ export function AuthenticationPolicyPanel({user, demoMode, onDirtyChange, toast}
   const fields: {key: keyof AuthenticationPolicy; label: string; help: string}[] = [
     {key:"password_login_enabled",label:"access.policy_password",help:"access.policy_password_help"},
     {key:"allow_direct_passkey",label:"security.direct_passkey",help:"access.policy_direct_help"},
-    {key:"passkey_require_mfa",label:"security.passkey_require_mfa",help:"access.policy_passkey_totp_help"},
     {key:"require_mfa",label:"access.policy_totp",help:"access.policy_totp_help"},
     {key:"require_passkey",label:"access.policy_passkey",help:"access.policy_passkey_help"},
+    {key:"passkey_require_mfa",label:"security.passkey_require_mfa",help:"access.policy_passkey_totp_help"},
     {key:"oidc_require_mfa",label:"access.policy_oidc_totp",help:"access.policy_oidc_totp_help"},
     {key:"oidc_require_passkey",label:"access.policy_oidc_passkey",help:"access.policy_oidc_passkey_help"},
   ];
-  return <section className="card form-section" aria-label={t("access.authentication_policy")}>
-    <div className="field-label-row"><h3>{t("access.authentication_policy")}</h3><InfoPopover title={t("access.authentication_policy")} text={`${t("access.authentication_policy_help")} ${t("access.policy_enrollment_help")}`} /></div>
+  const visibleFields=fields.filter(({key})=>scope==="oidc"?key.startsWith("oidc_"):!key.startsWith("oidc_"));
+  const heading=scope==="oidc"?"access.oidc_verification":"access.authentication_policy";
+  return <section className={scope==="oidc"?"form-section":"card form-section"} aria-label={t(heading)}>
+    <div className="field-label-row"><h3>{t(heading)}</h3><InfoPopover title={t(heading)} text={scope==="oidc"?`${t("access.policy_oidc_totp_help")} ${t("access.policy_oidc_passkey_help")}`:`${t("access.authentication_policy_help")} ${t("access.policy_enrollment_help")}`} /></div>
     {error && <p className="err-banner" role="alert">{error}</p>}
     {draft && <form className="authentication-policy-fields" onSubmit={async (event) => {
       event.preventDefault(); setBusy(true); setError("");
       try {
         if (!await verify()) return;
-        const value = await api<AuthenticationPolicy>("/api/admin/authentication-policy", "PUT", draft);
+        const value = await api<AuthenticationPolicy>("/api/admin/authentication-policy", "PATCH", Object.fromEntries(visibleFields.map(({key})=>[key,draft[key]])));
         setSaved(value); setDraft(value); toast(t("access.policy_saved"));
         window.dispatchEvent(new CustomEvent("sweeparr:auth-policy-changed"));
       } catch (reason) {setError((reason as Error).message);}
       finally {setBusy(false);}
     }}>
-      {fields.map(({key,label,help}) => <div key={key} className="authentication-policy-option">
+      {visibleFields.map(({key,label,help}) => <div key={key} className="authentication-policy-option">
         <div className="field-label-row"><Checkbox checked={draft[key]} disabled={busy || demoMode} label={t(label)} onChange={(checked) => setDraft({...draft,[key]:checked})} /><InfoPopover title={t(label)} text={t(help)} /></div>
       </div>)}
       <div className="modal-actions"><button type="submit" className="btn btn-primary" disabled={demoMode || busy || !dirty}>{t("settings.save")}</button></div>

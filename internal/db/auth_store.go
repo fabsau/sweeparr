@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -586,7 +587,18 @@ func (d *DB) SetAppSettings(settings map[string]string) error {
 	return tx.Commit()
 }
 
-func (d *DB) UpdateUserProfile(userID string, displayName, email *string) error {
-	_, err := d.sql.Exec(`UPDATE users SET display_name=COALESCE(?,display_name),email=COALESCE(?,email) WHERE id=?`, displayName, email, userID)
+func (d *DB) UpdateUserProfile(userID string, username, displayName, email *string) error {
+	_, err := d.sql.Exec(`UPDATE users SET username=COALESCE(?,username),display_name=COALESCE(?,display_name),email=COALESCE(?,email) WHERE id=?`, username, displayName, email, userID)
+	if err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed: users.username") {
+		return errors.New("Username is already in use")
+	}
 	return err
+}
+
+// Emails are profile data, never an identity key. Matching only suggests the
+// explicit, authenticated linking flow; it must not grant an account session.
+func (d *DB) HasUserWithEmail(email string) (bool, error) {
+	var found bool
+	err := d.sql.QueryRow(`SELECT EXISTS(SELECT 1 FROM users WHERE lower(email)=lower(?) AND email<>'')`, email).Scan(&found)
+	return found, err
 }

@@ -15,7 +15,7 @@ import (
 func policyRequest(t *testing.T, client *http.Client, target string, policy map[string]bool) *http.Response {
 	t.Helper()
 	body, _ := json.Marshal(policy)
-	request, _ := http.NewRequest("PUT", target, bytes.NewReader(body))
+	request, _ := http.NewRequest("PATCH", target, bytes.NewReader(body))
 	request.Header.Set("X-Requested-With", "sweeparr")
 	request.Header.Set("Content-Type", "application/json")
 	response, err := client.Do(request)
@@ -124,4 +124,29 @@ func TestCredentialEnrollmentNeedsFreshProofAndPolicyNeedsAdminSession(t *testin
 		t.Fatal(err)
 	}
 	expectStatus(t, response, 403)
+}
+
+func TestPolicySectionsPatchOnlyTheirOwnSettings(t *testing.T) {
+	server, client, _ := newTestServer(t)
+	password := "correct horse battery staple"
+	expectStatus(t, postJSON(t, client, server.URL+"/api/auth/setup", map[string]string{"username": "owner", "password": password}, nil), 200)
+	expectStatus(t, policyRequest(t, client, server.URL+"/api/admin/authentication-policy", map[string]bool{"typo": true}), 400)
+	expectStatus(t, policyRequest(t, client, server.URL+"/api/admin/authentication-policy", map[string]bool{}), 400)
+	expectStatus(t, policyRequest(t, client, server.URL+"/api/admin/authentication-policy", map[string]bool{"passkey_require_mfa": true}), 200)
+	expectStatus(t, postJSON(t, client, server.URL+"/api/auth/login", map[string]string{"username": "owner", "password": password}, nil), 200)
+	expectStatus(t, postJSON(t, client, server.URL+"/api/auth/reauth", map[string]string{"password": password}, nil), 200)
+	expectStatus(t, policyRequest(t, client, server.URL+"/api/admin/authentication-policy", map[string]bool{"oidc_require_mfa": true}), 200)
+	expectStatus(t, postJSON(t, client, server.URL+"/api/auth/login", map[string]string{"username": "owner", "password": password}, nil), 200)
+	response, err := client.Get(server.URL + "/api/admin/authentication-policy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	var policy map[string]bool
+	if err := json.NewDecoder(response.Body).Decode(&policy); err != nil {
+		t.Fatal(err)
+	}
+	if !policy["passkey_require_mfa"] || !policy["oidc_require_mfa"] || !policy["allow_direct_passkey"] || !policy["password_login_enabled"] {
+		t.Fatalf("scoped save lost other settings: %+v", policy)
+	}
 }

@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { startAuthentication } from "@simplewebauthn/browser";
+import { AccessView } from "../views/AccessView";
 import { AccountView } from "../views/AccountView";
 import { AuthenticationPolicyPanel } from "../components/AuthenticationPolicyPanel";
 import { AuthGate } from "../components/AuthGate";
@@ -34,7 +36,7 @@ describe("Account authentication", () => {
   renderAccount();
   expect(screen.getByRole("textbox",{name:"account.email"})).toHaveValue("owner@example.test");
   expect(screen.getByRole("textbox",{name:"auth.username"})).toHaveValue("owner");
-  expect(screen.getByRole("textbox",{name:"auth.username"})).toHaveAttribute("readonly");
+  expect(screen.getByRole("textbox",{name:"auth.username"})).not.toHaveAttribute("readonly");
   expect(screen.queryByText("account.email_help")).not.toBeInTheDocument();
   expect(screen.queryByText("account.global_policy_help")).not.toBeInTheDocument();
   expect(screen.queryByLabelText("security.new_pw")).not.toBeInTheDocument();
@@ -47,13 +49,45 @@ describe("Account authentication", () => {
   expect(await screen.findByRole("alert")).toHaveTextContent("auth.pw_mismatch");
   expect(mockAPI).not.toHaveBeenCalledWith("/api/auth/password", expect.anything(), expect.anything());
  });
- it("saves editable profile fields while keeping username fixed", async () => {
+ it("requires password and all enrolled factor types before saving username or email", async () => {
+  const secured={...user,totp_enabled:true,passkey_count:1};
+  vi.mocked(startAuthentication).mockResolvedValue({id:"credential"} as Awaited<ReturnType<typeof startAuthentication>>);
+  mockAPI.mockImplementation(async(path)=>{
+   if(path==="/api/auth/mfa")return {mfa_keys:[]};
+   if(path==="/api/auth/passkeys")return {passkeys:[]};
+   if(path==="/api/auth/passkey/stepup/begin")return {options:{publicKey:{challenge:"challenge"}},challenge_id:"proof"};
+   return {ok:true};
+  });
+  render(<LocaleFormatProvider><AccountView user={secured} authenticationPolicy={policy} onUserRefresh={vi.fn()} toast={vi.fn()} /></LocaleFormatProvider>);
+  fireEvent.change(screen.getByRole("textbox",{name:"auth.username"}),{target:{value:"renamed"}});
+  fireEvent.change(screen.getByRole("textbox",{name:"account.email"}),{target:{value:"updated@example.test"}});
+  fireEvent.click(screen.getByRole("button",{name:"account.save_profile"}));
+  const verification=await screen.findByRole("dialog",{name:"auth.verify_identity"});
+  expect(mockAPI).not.toHaveBeenCalledWith("/api/auth/profile",expect.anything(),expect.anything());
+  fireEvent.change(within(verification).getByLabelText("security.current_pw"),{target:{value:"password"}});
+  fireEvent.change(within(verification).getByLabelText("auth.mfa_code"),{target:{value:"123456"}});
+  fireEvent.click(within(verification).getByRole("button",{name:"confirm.confirm_btn"}));
+  await waitFor(()=>expect(mockAPI).toHaveBeenCalledWith("/api/auth/reauth","POST",{password:"password",mfa_code:"123456",passkey_challenge_id:"proof",passkey_assertion:{id:"credential"}}));
+  expect(startAuthentication).toHaveBeenCalled();
+  await waitFor(()=>expect(mockAPI).toHaveBeenCalledWith("/api/auth/profile","PATCH",{username:"renamed",email:"updated@example.test"}));
+ });
+ it("saves display name without a security prompt and keeps Save changes on the right",async()=>{
   renderAccount();
-  fireEvent.change(screen.getByLabelText("auth.display_name"), {target:{value:"Updated Name"}});
-  fireEvent.change(screen.getByRole("textbox",{name:"account.email"}), {target:{value:"updated@example.test"}});
-  fireEvent.click(screen.getByRole("button", {name:"account.save_profile"}));
-  await waitFor(()=>expect(mockAPI).toHaveBeenCalledWith("/api/auth/profile","PATCH",{display_name:"Updated Name",email:"updated@example.test"}));
-  expect(screen.getByRole("textbox",{name:"auth.username"})).toHaveValue("owner");
+  fireEvent.change(screen.getByLabelText("auth.display_name"),{target:{value:"Updated Name"}});
+  fireEvent.click(screen.getByRole("button",{name:"account.save_profile"}));
+  await waitFor(()=>expect(mockAPI).toHaveBeenCalledWith("/api/auth/profile","PATCH",{display_name:"Updated Name"}));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  const save=screen.getByRole("button",{name:"account.save_profile"});
+  const change=screen.getByRole("button",{name:"account.change_password"});
+  expect(change.compareDocumentPosition(save)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+ });
+ it("verifies identity before changing the password",async()=>{
+  renderAccount();fireEvent.click(screen.getByRole("button",{name:"account.change_password"}));
+  const form=screen.getByRole("dialog",{name:"account.change_password"});
+  for(const name of ["security.new_pw","auth.confirm_pw"])fireEvent.change(within(form).getByLabelText(name),{target:{value:"a secure new passphrase"}});
+  fireEvent.click(within(form).getByRole("button",{name:"security.update_pw"}));
+  expect(await screen.findByRole("dialog",{name:"auth.verify_identity"})).toBeInTheDocument();
+  expect(mockAPI).not.toHaveBeenCalledWith("/api/auth/password",expect.anything(),expect.anything());
  });
  it("shows account linking and verifies identity before starting the provider flow",async()=>{
   render(<LocaleFormatProvider><AccountView user={user} oidcEnabled authenticationPolicy={policy} onUserRefresh={vi.fn()} toast={vi.fn()} /></LocaleFormatProvider>);
@@ -93,7 +127,35 @@ describe("Account authentication", () => {
   fireEvent.click(required);
   fireEvent.click(screen.getByRole("button", {name:"settings.save"}));
   expect(await screen.findByRole("dialog", {name:"auth.verify_identity"})).toBeInTheDocument();
-  expect(mockAPI.mock.calls.some(([,method]) => method === "PUT")).toBe(false);
+  expect(mockAPI.mock.calls.some(([,method]) => method === "PATCH")).toBe(false);
+  expect(screen.queryByRole("checkbox",{name:"access.policy_oidc_totp"})).not.toBeInTheDocument();
+  expect(screen.getAllByRole("checkbox").at(-1)).toHaveAccessibleName("security.passkey_require_mfa");
+ });
+ it("places global policy below User Management and SSO requirements under OIDC",async()=>{
+  mockAPI.mockImplementation(async(path)=>{
+   if(path==="/api/users")return {users:[]};
+   if(path==="/api/api-keys")return {api_keys:[]};
+   if(path==="/api/admin/authentication-policy")return policy;
+   if(path==="/api/admin/oidc")return {enabled:false,email_matching:false,auto_create:false,has_client_secret:false,issuer:"",client_id:"",redirect_url:"",groups_claim:"groups",admin_groups:[],operator_groups:[],viewer_groups:[]};
+   return {};
+  });
+  render(<LocaleFormatProvider><AccessView user={user} demoMode={false} servers={[]} toast={vi.fn()}/></LocaleFormatProvider>);
+  const global=await screen.findByRole("region",{name:"access.authentication_policy"});
+  const sso=await screen.findByRole("region",{name:"access.oidc_verification"});
+  await within(sso).findByRole("checkbox",{name:"access.policy_oidc_totp"});
+  expect(within(global).queryByRole("checkbox",{name:"access.policy_oidc_totp"})).not.toBeInTheDocument();
+  expect(within(sso).queryByRole("checkbox",{name:"access.policy_totp"})).not.toBeInTheDocument();
+  const users=screen.getByRole("heading",{name:"access.user_management"});
+  expect(users.compareDocumentPosition(global)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const oidc=screen.getByRole("heading",{name:"access.oidc_heading"});
+  expect(oidc.compareDocumentPosition(sso)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.getByRole("checkbox",{name:"access.oidc_email_matching"})).not.toBeChecked();
+ });
+ it("explains verified-email matching without authenticating or auto-linking",async()=>{
+  window.history.replaceState({},"","/account?oidc_account_match=1");
+  render(<AuthGate status={{needs_setup:false,authenticated:false,mfa_pending:false,oidc_enabled:true,user:null,authentication_policy:policy}} onSuccess={vi.fn()}/>);
+  expect(await screen.findByRole("alert")).toHaveTextContent("auth.oidc_account_match");
+  expect(window.location.pathname).toBe("/account");
  });
  it("offers only enabled primary methods on the sign-in screen", () => {
   Object.defineProperty(window,"isSecureContext",{value:true,configurable:true});

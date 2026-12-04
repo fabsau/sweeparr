@@ -377,3 +377,55 @@ func TestAdministrativeVerificationUsesAuthenticatedCredentialType(t *testing.T)
 		t.Fatal("an unused Authorization header bypassed browser identity verification")
 	}
 }
+
+func TestProfileChangeRequiresPasswordTOTPAndPasskeyProof(t *testing.T) {
+	svc, database := policyService(t)
+	password := "correct horse battery staple"
+	user, _, err := svc.SetupAdmin("owner", password, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sign := testPasskey(t, database, user)
+	secret, _, err := svc.BeginTOTPEnroll(user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, _ := totp.GenerateCode(secret, time.Now())
+	if _, err := svc.ConfirmTOTPEnroll(user, "Phone", code); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := database.GetUserByID(user.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current := svc.EffectiveUser(stored)
+	token, _, err := svc.issueSession(user.ID, "passkey", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := loginRequest(token, nil)
+	username, email := "renamed", "renamed@example.test"
+	for _, proof := range []struct{ password, code string }{{"", code}, {password, ""}, {password, code}} {
+		if err := svc.Reauthenticate(current, proof.password, proof.code, "", nil, request); err == nil {
+			t.Fatal("incomplete credential proof accepted")
+		}
+		if _, err := svc.UpdateProfile(user.ID, &username, nil, &email, request); err != ErrIdentityVerificationRequired {
+			t.Fatalf("profile changed without all factors: %v", err)
+		}
+	}
+	options, id, err := svc.BeginPasskeyStepUp(current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	freshCode, _ := totp.GenerateCode(secret, time.Now().Add(30*time.Second))
+	if err := svc.Reauthenticate(current, password, freshCode, id, sign(options, true), request); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := svc.UpdateProfile(user.ID, &username, nil, &email, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.ID != user.ID || updated.Username != username || updated.Email != email {
+		t.Fatal("verified profile update lost account identity")
+	}
+}

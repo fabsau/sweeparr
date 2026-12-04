@@ -24,6 +24,35 @@ type AuthenticationPolicy struct {
 	OIDCRequirePasskey   bool `json:"oidc_require_passkey"`
 }
 
+var ErrIdentityVerificationRequired = errors.New("Verify your identity before changing security settings")
+
+// Partial updates let the global and SSO forms save independently without
+// replacing each other's settings from a stale browser snapshot.
+func (s *Service) PatchAuthenticationPolicy(patch map[string]bool, r *http.Request) error {
+	if len(patch) == 0 {
+		return errors.New("Select an authentication setting to update")
+	}
+	s.oidcUpdateMu.Lock()
+	defer s.oidcUpdateMu.Unlock()
+	raw, _ := json.Marshal(s.AuthenticationPolicy())
+	var values map[string]bool
+	if err := json.Unmarshal(raw, &values); err != nil {
+		return err
+	}
+	for key, value := range patch {
+		if _, ok := values[key]; !ok {
+			return fmt.Errorf("Unknown authentication setting: %s", key)
+		}
+		values[key] = value
+	}
+	raw, _ = json.Marshal(values)
+	var policy AuthenticationPolicy
+	if err := json.Unmarshal(raw, &policy); err != nil {
+		return err
+	}
+	return s.updateAuthenticationPolicy(policy, r)
+}
+
 func (s *Service) initAuthenticationPolicy() error {
 	raw, err := s.db.InitializeAuthenticationPolicy()
 	if err != nil {
@@ -75,11 +104,15 @@ func validateSignInAvailability(p AuthenticationPolicy, users []db.User, issuer 
 }
 
 func (s *Service) UpdateAuthenticationPolicy(p AuthenticationPolicy, r *http.Request) error {
+	s.oidcUpdateMu.Lock()
+	defer s.oidcUpdateMu.Unlock()
+	return s.updateAuthenticationPolicy(p, r)
+}
+
+func (s *Service) updateAuthenticationPolicy(p AuthenticationPolicy, r *http.Request) error {
 	if err := s.RequireRecentVerification(r); err != nil {
 		return err
 	}
-	s.oidcUpdateMu.Lock()
-	defer s.oidcUpdateMu.Unlock()
 	if !p.PasswordLoginEnabled && !p.AllowDirectPasskey && !s.OIDCConfigured() {
 		return errors.New("Enable direct passkey sign-in or configure SSO before disabling passwords")
 	}
@@ -109,11 +142,11 @@ func (s *Service) UpdateAuthenticationPolicy(p AuthenticationPolicy, r *http.Req
 func (s *Service) RequireRecentVerification(r *http.Request) error {
 	cookie, err := r.Cookie(SessionCookieName)
 	if err != nil {
-		return errors.New("Verify your identity before changing security settings")
+		return ErrIdentityVerificationRequired
 	}
 	session, err := s.db.GetSessionByTokenHash(crypto.HashToken(cookie.Value))
 	if err != nil || session == nil || session.MFAPending || session.ExpiresAt <= time.Now().Unix() || s.sessionIPMismatch(r, session) || session.ReauthAt < time.Now().Add(-5*time.Minute).Unix() {
-		return errors.New("Verify your identity before changing security settings")
+		return ErrIdentityVerificationRequired
 	}
 	return nil
 }

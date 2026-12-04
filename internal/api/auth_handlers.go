@@ -3,6 +3,7 @@ package api
 import (
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -214,6 +215,10 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 		_, tok, linked, remember, err := authSvc.HandleOIDCCallback(r.Context(), r.URL.Query().Get("state"), r.URL.Query().Get("code"), clientIP(r), r.UserAgent())
 		if err != nil {
 			slog.Warn("oidc callback authentication failed", "error", err, "remote_ip", clientIP(r))
+			if errors.Is(err, auth.ErrOIDCEmailMatch) {
+				http.Redirect(w, r, "/account?oidc_account_match=1", http.StatusFound)
+				return
+			}
 			if purpose != "login" {
 				http.Redirect(w, r, "/account?oidc_error="+url.QueryEscape(err.Error()), http.StatusFound)
 				return
@@ -248,18 +253,23 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 
 		r.Patch("/api/auth/profile", func(w http.ResponseWriter, r *http.Request) {
 			var req struct {
+				Username    *string `json:"username"`
 				DisplayName *string `json:"display_name"`
 				Email       *string `json:"email"`
 			}
 			decoder := json.NewDecoder(r.Body)
 			decoder.DisallowUnknownFields()
 			if err := decoder.Decode(&req); err != nil {
-				writeErr(w, http.StatusBadRequest, "Only display name and email can be updated")
+				writeErr(w, http.StatusBadRequest, "Only username, display name and email can be updated")
 				return
 			}
-			updated, err := authSvc.UpdateProfile(auth.UserFromContext(r.Context()).ID, req.DisplayName, req.Email)
+			updated, err := authSvc.UpdateProfile(auth.UserFromContext(r.Context()).ID, req.Username, req.DisplayName, req.Email, r)
 			if err != nil {
-				writeErr(w, http.StatusBadRequest, err.Error())
+				status := http.StatusBadRequest
+				if errors.Is(err, auth.ErrIdentityVerificationRequired) {
+					status = http.StatusForbidden
+				}
+				writeErr(w, status, err.Error())
 				return
 			}
 			writeJSON(w, http.StatusOK, map[string]any{"user": updated})
@@ -645,21 +655,17 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 		r.Get("/api/admin/authentication-policy", func(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, authSvc.AuthenticationPolicy())
 		})
-		r.With(authSvc.RequireSession).Put("/api/admin/authentication-policy", func(w http.ResponseWriter, r *http.Request) {
-			var policy auth.AuthenticationPolicy
-			if !decodeJSON(w, r, &policy) {
+		r.With(authSvc.RequireSession).Patch("/api/admin/authentication-policy", func(w http.ResponseWriter, r *http.Request) {
+			var patch map[string]bool
+			if !decodeJSON(w, r, &patch) {
 				return
 			}
-			if err := authSvc.RequireRecentVerification(r); err != nil {
-				writeErr(w, http.StatusForbidden, err.Error())
-				return
-			}
-			if err := authSvc.UpdateAuthenticationPolicy(policy, r); err != nil {
+			if err := authSvc.PatchAuthenticationPolicy(patch, r); err != nil {
 				writeErr(w, http.StatusBadRequest, err.Error())
 				return
 			}
-			database.AddEventUser("", "info", "config", auth.UserFromContext(r.Context()).Username, "Updated global authentication policy")
-			writeJSON(w, http.StatusOK, policy)
+			database.AddEventUser("", "info", "config", auth.UserFromContext(r.Context()).Username, "Updated authentication policy")
+			writeJSON(w, http.StatusOK, authSvc.AuthenticationPolicy())
 		})
 
 		r.Get("/api/users", func(w http.ResponseWriter, r *http.Request) {
@@ -903,6 +909,7 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 				ClientID       string   `json:"client_id"`
 				ClientSecret   string   `json:"client_secret"`
 				AutoCreate     bool     `json:"auto_create"`
+				EmailMatching  bool     `json:"email_matching"`
 				GroupsClaim    string   `json:"groups_claim"`
 				AdminGroups    []string `json:"admin_groups"`
 				OperatorGroups []string `json:"operator_groups"`
@@ -919,7 +926,7 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 			if redirectURL == "" {
 				redirectURL = resolvePublicBaseURL(r, authSvc.Env()) + "/api/auth/oidc/callback"
 			}
-			if err := authSvc.UpdateOIDCSettings(enabled, req.Issuer, req.ClientID, req.ClientSecret, redirectURL, req.AutoCreate, req.GroupsClaim, req.AdminGroups, req.OperatorGroups, req.ViewerGroups); err != nil {
+			if err := authSvc.UpdateOIDCSettings(enabled, req.Issuer, req.ClientID, req.ClientSecret, redirectURL, req.AutoCreate, req.EmailMatching, req.GroupsClaim, req.AdminGroups, req.OperatorGroups, req.ViewerGroups); err != nil {
 				writeErr(w, http.StatusBadRequest, err.Error())
 				return
 			}

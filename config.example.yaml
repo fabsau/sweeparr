@@ -77,6 +77,7 @@ auth:
   #   # client_secret: "your-oidc-client-secret"
   #   redirect_url: "https://sweeparr.example.com/api/auth/oidc/callback"
   #   auto_create: false            # Create Sweeparr users on first OIDC sign-in
+  #   email_matching: false         # Verified email match requires existing-account sign-in and explicit linking
   #   groups_claim: "groups"        # JWT/UserInfo claim containing group names
   #   admin_groups: ["sweeparr-admins"]
   #   operator_groups: ["sweeparr-operators"]

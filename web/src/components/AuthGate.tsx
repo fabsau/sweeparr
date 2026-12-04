@@ -27,6 +27,7 @@ export function AuthGate({ status, onSuccess }: Props) {
 
   useEffect(()=>{
     const params=new URLSearchParams(window.location.search);
+    if(params.has("oidc_account_match")){setError(t("auth.oidc_account_match"));params.delete("oidc_account_match");window.history.replaceState({},"",window.location.pathname);}
     if(params.has("auth_error")){setError(t("auth.sso_failed"));params.delete("auth_error");const query=params.toString();window.history.replaceState({},"",window.location.pathname+(query?`?${query}`:"")+window.location.hash);}
   },[t]);
 

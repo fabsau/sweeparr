@@ -362,6 +362,7 @@ export interface OIDCSettings {
   has_client_secret: boolean;
   redirect_url: string;
   auto_create: boolean;
+  email_matching: boolean;
   groups_claim: string;
   admin_groups: string;
   operator_groups: string;
