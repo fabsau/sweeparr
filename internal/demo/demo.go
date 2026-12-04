@@ -4,7 +4,9 @@ package demo
 import (
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"errors"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -15,12 +17,11 @@ import (
 
 	"github.com/fabsau/sweeparr/internal/auth"
 	"github.com/fabsau/sweeparr/internal/config"
+	"github.com/fabsau/sweeparr/internal/crypto"
 	"github.com/fabsau/sweeparr/internal/db"
 	"github.com/fabsau/sweeparr/internal/media"
 )
 
-const Username = "demo"
-const Password = "demo"
 const UserID = "demo-admin"
 const ServerID = "demo"
 const ServerName = "Demo Media Server"
@@ -38,6 +39,16 @@ func Config() (config.EnvConfig, error) {
 		DemoMode: true, Port: port, LogLevel: "INFO", LogFormat: "json",
 		RPID: "localhost", RPDisplayName: "Sweeparr Demo", RPOrigins: []string{"http://localhost:" + port},
 		SessionTTL: 168 * time.Hour,
+	}
+	if public := strings.TrimSpace(os.Getenv("SWEEPARR_PUBLIC_URL")); public != "" {
+		origin, err := config.ValidateOrigin(public)
+		if err != nil {
+			return config.EnvConfig{}, err
+		}
+		parsed, _ := url.Parse(origin)
+		env.PublicURL = origin
+		env.RPID = parsed.Hostname()
+		env.RPOrigins = []string{origin}
 	}
 	_, err = rand.Read(env.MasterKey[:])
 	return env, err
@@ -59,24 +70,37 @@ var _ media.Adapter = (*Adapter)(nil)
 
 const ResetInterval = 15 * time.Minute
 
-func Seed(database *db.DB) (*Adapter, error) {
-	hash, err := bcrypt.GenerateFromPassword([]byte(Password), 12)
-	if err != nil {
-		return nil, err
-	}
+func Seed(database *db.DB, env config.EnvConfig) (*Adapter, error) {
 	now := time.Now()
-	if err := database.CreateUser(db.User{
-		ID: UserID, Username: Username, DisplayName: "Demo Administrator", PasswordHash: string(hash),
-		Role: auth.RoleAdmin, CanCreateAPIKeys: true, CreatedAt: now.Unix(),
-	}); err != nil {
+	for _, role := range []string{auth.RoleAdmin, auth.RoleOperator, auth.RoleViewer} {
+		random := make([]byte, 20)
+		if _, err := rand.Read(random); err != nil {
+			return nil, err
+		}
+		password := "Demo!9-" + base64.RawURLEncoding.EncodeToString(random)
+		hash, err := bcrypt.GenerateFromPassword([]byte(password), 12)
+		if err != nil {
+			return nil, err
+		}
+		id := "demo-" + role
+		if err := database.CreateUser(db.User{ID: id, Username: id, DisplayName: "Demo " + role, PasswordHash: string(hash), Role: role, CanCreateAPIKeys: role != auth.RoleViewer, CreatedAt: now.Unix()}); err != nil {
+			return nil, err
+		}
+		if err := database.SetAppSetting("demo_password:"+id, password); err != nil {
+			return nil, err
+		}
+	}
+	token, err := crypto.Encrypt(env.MasterKey, "sample-plex-token")
+	if err != nil {
 		return nil, err
 	}
 	cfg := config.DefaultScannerConfig()
 	cfg.Paused = true
+	cfg.Uploads = TransferSettings()
 	cfg.EnabledLibraries = []string{"Movies", "TV Shows", "Music"}
 	if err := database.UpsertServer(db.ServerRecord{
 		ID: ServerID, Name: ServerName, Kind: "plex", Config: cfg,
-		EnvManaged: true, Enabled: true, CreatedAt: now.Unix(),
+		URL: "https://plex.example.invalid", TokenEnc: token, SSLVerify: true, EnvManaged: false, Enabled: true, CreatedAt: now.Unix(),
 	}); err != nil {
 		return nil, err
 	}
@@ -237,14 +261,14 @@ func (*Adapter) FetchThumb(context.Context, string) ([]byte, string, error) {
 	return nil, "", errors.New("no thumbnails in the sample catalog")
 }
 
-// TransferSettings describes the sample topology; it is never passed to a worker.
+// TransferSettings is editable sample policy. Demo workers simulate all operations.
 func TransferSettings() *config.UploadConfig {
 	return &config.UploadConfig{
-		Enabled: true, RcloneURL: "https://rclone.example.invalid", StagingDir: "/local/staging",
+		Enabled: true, RcloneUser: "demo", RcloneSecretFile: "/demo/secrets/rclone", RcloneURL: "https://rclone.example.invalid", StagingDir: "/local/staging",
 		MinAgeSeconds: 900, MaxAttempts: 6, QuotaCooldownMinutes: 1440,
 		Mappings:        []config.UploadMapping{{Source: "/local/media", Remote: "archive", Destination: "Movies", Accounts: []string{"archive-account-2"}, Exclude: []string{"*.tmp"}}},
 		StreamLimits:    []config.UploadRate{{Streams: 0, UploadKiBps: 10240}, {Streams: 1, UploadKiBps: 2048, DownloadKiBps: 4096}},
-		DownloadClients: []config.DownloadClient{{Name: "torrent", Kind: "qbittorrent", URL: "https://torrent.example.invalid"}},
+		DownloadClients: []config.DownloadClient{{Name: "torrent", Kind: "qbittorrent", SecretFile: "/demo/secrets/torrent", URL: "https://torrent.example.invalid"}},
 		Maintenance: []config.UploadMaintenance{
 			{Name: "archive-replica", Kind: "replication", Source: config.UploadRemote{Remote: "archive", Prefix: "Movies"}, Targets: []config.UploadRemote{{Remote: "backup", Prefix: "Movies"}}, EveryMinutes: 1440},
 			{Name: "hidden-files", Kind: "whiteout", MarkerDir: "/local/whiteouts", Targets: []config.UploadRemote{{Remote: "archive", Prefix: "Movies"}}, EveryMinutes: 60, MaxDeletes: 25, DryRun: true},
@@ -252,11 +276,34 @@ func TransferSettings() *config.UploadConfig {
 	}
 }
 
-// Public demo visitors must never see another visitor's real IP or user agent.
-func SessionDetails() []db.SessionDetails {
-	now := time.Now().Unix()
-	return []db.SessionDetails{
-		{ID: "sample-ipv4", IPAddress: "198.51.100.15", UserAgent: "Sample browser · Chromium on Linux", CreatedAt: now - 3600, ExpiresAt: now + 86400},
-		{ID: "sample-ipv6", IPAddress: "2001:db8:1234:5678:abcd:ef01:2345:6789", UserAgent: "Sample browser · Safari on iOS", CreatedAt: now - 7200, ExpiresAt: now + 43200},
+// Credentials exist only in the isolated demo database, and rotate on each reset.
+type Credential struct {
+	Role     string `json:"role"`
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
+func Credentials(database *db.DB) []Credential {
+	result := []Credential{}
+	for _, id := range []string{"demo-admin", "demo-operator", "demo-viewer"} {
+		user, err := database.GetUserByID(id)
+		if err != nil || user == nil {
+			continue
+		}
+		password := database.GetAppSetting("demo_password:" + id)
+		result = append(result, Credential{Role: user.Role, Username: user.Username, Password: password})
 	}
+	return result
+}
+
+// Keep real revocable session IDs while masking public visitors' network metadata.
+func MaskSessions(sessions []db.SessionDetails) []db.SessionDetails {
+	for i := range sessions {
+		sessions[i].IPAddress = "198.51.100.15"
+		if i%2 != 0 {
+			sessions[i].IPAddress = "2001:db8:1234:5678:abcd:ef01:2345:6789"
+		}
+		sessions[i].UserAgent = "Demo browser (masked)"
+	}
+	return sessions
 }

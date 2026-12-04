@@ -1,31 +1,30 @@
 package api
 
 import (
-	"github.com/fabsau/sweeparr/internal/demo"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/fabsau/sweeparr/internal/db"
+	"github.com/fabsau/sweeparr/internal/demo"
 )
 
-func TestDemoSessionDetailsAreFixturesAndMutationsStayBlocked(t *testing.T) {
-	allowed := 0
-	handler := demoRestrictions(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { allowed++; w.WriteHeader(200) }))
-	path := "/api/users/" + demo.UserID + "/sessions"
-	for _, test := range []struct {
-		method, path string
-		want         int
-	}{{"GET", path, 200}, {"DELETE", path + "/sample-ipv4", 403}, {"POST", "/api/users/" + demo.UserID + "/kill-sessions", 403}} {
+func TestDemoAllowsLocalMutationsAndMasksSessionMetadata(t *testing.T) {
+	handler := demoRestrictions(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }))
+	for _, path := range []string{"/api/auth/password", "/api/auth/mfa/enroll", "/api/admin/oidc/test", "/api/servers", "/api/users/demo-admin/kill-sessions"} {
 		response := httptest.NewRecorder()
-		handler.ServeHTTP(response, httptest.NewRequest(test.method, test.path, nil))
-		if response.Code != test.want {
-			t.Fatal(test, response.Code)
+		handler.ServeHTTP(response, httptest.NewRequest("POST", path, nil))
+		if response.Code != 200 {
+			t.Fatal(path, response.Code)
 		}
 	}
-	if allowed != 1 {
-		t.Fatal("demo mutations reached handlers")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest("GET", "/api/auth/oidc/login", nil))
+	if response.Code != 403 {
+		t.Fatal("external authentication navigation was allowed")
 	}
-	samples := demo.SessionDetails()
-	if len(samples) != 2 || samples[0].IPAddress != "198.51.100.15" || samples[1].IPAddress != "2001:db8:1234:5678:abcd:ef01:2345:6789" {
-		t.Fatal("demo returned live session metadata")
+	sessions := demo.MaskSessions([]db.SessionDetails{{ID: "real-session", IPAddress: "10.22.33.44", UserAgent: "Private browser"}, {ID: "second", IPAddress: "::1"}})
+	if sessions[0].ID != "real-session" || sessions[0].IPAddress != "198.51.100.15" || sessions[1].IPAddress != "2001:db8:1234:5678:abcd:ef01:2345:6789" || sessions[0].UserAgent == "Private browser" {
+		t.Fatal("session masking lost revocation identity or exposed visitor metadata")
 	}
 }

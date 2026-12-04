@@ -37,6 +37,21 @@ func NewRouter(database *db.DB, authSvc *auth.Service, mgr *engine.Manager, webF
 		r.Use(demoRestrictions)
 	}
 	authLimiter := newRateLimiter(12, time.Minute)
+	if env.DemoMode {
+		resetLimiter := newRateLimiter(3, time.Minute)
+		r.With(resetLimiter.Middleware).Post("/api/demo/reset", func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("X-Requested-With") != "sweeparr" || strings.EqualFold(r.Header.Get("Sec-Fetch-Site"), "cross-site") {
+				writeErr(w, 403, "CSRF check failed")
+				return
+			}
+			if env.DemoReset == nil {
+				writeErr(w, 503, "Demo reset is unavailable")
+				return
+			}
+			writeJSON(w, 200, map[string]any{"reset": true, "reset_at": env.DemoResetAt.Unix()})
+			env.DemoReset()
+		})
+	}
 
 	r.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})

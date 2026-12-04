@@ -166,6 +166,13 @@ func lockArrFiles(cfg config.ScannerConfig, files map[string]struct{}) (map[stri
 }
 
 func (w *ServerWorker) registerUploads(item db.MediaItem, locks map[string]arrFileLock, cfg *config.UploadConfig) (bool, int) {
+	if w.demoMode {
+		if w.registerDemoUpload(item) {
+			return true, 1
+		}
+		return true, 0
+	}
+
 	matched, addedCount := false, 0
 	for _, part := range item.Parts {
 		locked, ok := locks[filepath.ToSlash(filepath.Clean(part))]
@@ -198,7 +205,7 @@ func (w *ServerWorker) registerUploads(item db.MediaItem, locks map[string]arrFi
 }
 
 func (w *ServerWorker) lockUploadsForAnalysis(item *db.MediaItem, cfg config.ScannerConfig) ([]db.UploadJob, []*os.File, error) {
-	if cfg.DryRun || cfg.Uploads == nil || !cfg.Uploads.Enabled {
+	if w.demoMode || cfg.DryRun || cfg.Uploads == nil || !cfg.Uploads.Enabled {
 		return nil, nil, nil
 	}
 	jobs, err := w.db.UploadsForScan(w.rec.ID, item.Key)
@@ -236,6 +243,17 @@ func (w *ServerWorker) lockUploadsForAnalysis(item *db.MediaItem, cfg config.Sca
 }
 
 func (w *ServerWorker) uploadsAfterAnalysis(item *db.MediaItem, cfg config.ScannerConfig, jobs []db.UploadJob, files []*os.File) {
+	if w.demoMode {
+		if item != nil && item.Status == "complete" {
+			waiting, _ := w.db.UploadsForScan(w.rec.ID, item.Key)
+			for _, job := range waiting {
+				_ = w.db.SetUploadScanReady(w.rec.ID, job.ID)
+			}
+			w.NotifyUploads()
+		}
+		return
+	}
+
 	parts := make(map[string]bool, len(item.Parts))
 	for _, part := range item.Parts {
 		parts[normalizeArrPath(part, cfg.PathMappings)] = true

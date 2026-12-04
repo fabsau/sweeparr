@@ -27,6 +27,7 @@ var AllTriggers = []string{
 type EnvConfig struct {
 	DemoMode           bool
 	DemoResetAt        time.Time
+	DemoReset          func()
 	ConfigFile         string
 	ConfigManaged      bool
 	Servers            []ServerSpec

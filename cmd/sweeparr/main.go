@@ -104,6 +104,15 @@ func main() {
 func runServer(ctx context.Context, env config.EnvConfig) {
 	serverContext, cancelServer := context.WithCancel(ctx)
 	defer cancelServer()
+	resetRequested := make(chan struct{}, 1)
+	if env.DemoMode {
+		env.DemoReset = func() {
+			select {
+			case resetRequested <- struct{}{}:
+			default:
+			}
+		}
+	}
 
 	databasePath := filepath.Join(env.StateDir, "sweeparr.db")
 	if env.DemoMode {
@@ -134,7 +143,7 @@ func runServer(ctx context.Context, env config.EnvConfig) {
 
 	var adapterFactory engine.AdapterFactory
 	if env.DemoMode {
-		adapter, err := demo.Seed(database)
+		adapter, err := demo.Seed(database, env)
 		if err != nil {
 			slog.Error("failed to initialize demo catalog", "error", err)
 			os.Exit(1)
@@ -171,6 +180,7 @@ func runServer(ctx context.Context, env config.EnvConfig) {
 		select {
 		case <-ctx.Done():
 		case <-reset.C:
+		case <-resetRequested:
 			slog.Info("resetting the isolated demo")
 		}
 	} else {

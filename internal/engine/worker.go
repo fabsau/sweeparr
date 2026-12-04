@@ -120,8 +120,12 @@ func (w *ServerWorker) Start() {
 	w.work.Go(w.scanLoop)
 	w.work.Go(w.arrLoop)
 	if cfg := w.cfg.Uploads; w.uploadWake != nil {
-		w.work.Go(w.uploadLoop)
-		if len(cfg.DownloadClients) != 0 {
+		if w.demoMode {
+			w.work.Go(w.simulateTransfers)
+		} else {
+			w.work.Go(w.uploadLoop)
+		}
+		if !w.demoMode && len(cfg.DownloadClients) != 0 {
 			w.work.Go(w.reconcileDownloadLimits)
 		}
 	}

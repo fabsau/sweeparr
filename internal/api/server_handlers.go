@@ -18,7 +18,6 @@ import (
 	"github.com/fabsau/sweeparr/internal/auth"
 	"github.com/fabsau/sweeparr/internal/config"
 	"github.com/fabsau/sweeparr/internal/db"
-	"github.com/fabsau/sweeparr/internal/demo"
 	"github.com/fabsau/sweeparr/internal/engine"
 )
 
@@ -239,10 +238,7 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 				return
 			}
 			out := wk.TransferSettings()
-			if authSvc.Env().DemoMode {
-				out = demo.TransferSettings()
-			}
-			writeJSON(w, http.StatusOK, map[string]any{"settings": out, "editable": out != nil && out.Enabled && !authSvc.Env().DemoMode})
+			writeJSON(w, http.StatusOK, map[string]any{"settings": out, "editable": out != nil && out.Enabled})
 		})
 		r.Get("/api/servers/{serverID}/uploads/maintenance", func(w http.ResponseWriter, r *http.Request) {
 			wk, ok := requireWorker(w, r, mgr)
@@ -254,11 +250,6 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 				return
 			}
 			names := wk.UploadMaintenanceNames()
-			if authSvc.Env().DemoMode {
-				for _, task := range demo.TransferSettings().Maintenance {
-					names = append(names, task.Name)
-				}
-			}
 
 			writeJSON(w, http.StatusOK, map[string]any{"names": names})
 		})
@@ -678,8 +669,8 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 			if !ok {
 				return
 			}
-			if !auth.HasScope(r.Context(), "admin") || authSvc.Env().DemoMode {
-				writeErr(w, http.StatusForbidden, "changing transfer settings requires administrator access outside demo mode")
+			if !auth.HasScope(r.Context(), "admin") {
+				writeErr(w, http.StatusForbidden, "changing transfer settings requires administrator access")
 				return
 			}
 			var policy engine.TransferTuning
@@ -698,7 +689,7 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 			if !ok {
 				return
 			}
-			if !auth.HasScope(r.Context(), "admin") || auth.LibraryRestricted(r.Context()) || authSvc.Env().DemoMode {
+			if !auth.HasScope(r.Context(), "admin") || auth.LibraryRestricted(r.Context()) {
 				writeErr(w, http.StatusForbidden, "queuing maintenance tasks requires administrator access")
 				return
 			}
@@ -719,7 +710,7 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 			if !ok {
 				return
 			}
-			if !auth.HasScope(r.Context(), "admin") || auth.LibraryRestricted(r.Context()) || authSvc.Env().DemoMode {
+			if !auth.HasScope(r.Context(), "admin") || auth.LibraryRestricted(r.Context()) {
 				writeErr(w, http.StatusForbidden, "queuing the local backlog requires administrator access")
 				return
 			}

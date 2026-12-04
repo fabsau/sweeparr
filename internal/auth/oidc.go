@@ -101,7 +101,7 @@ func (s *Service) applyOIDCConfig(cfg config.EnvConfig, enabled bool, persist fu
 	}
 	var verifier *oidc.IDTokenVerifier
 	var oauth *oauth2.Config
-	if enabled {
+	if enabled && !s.cfg.DemoMode {
 		if !cfg.OIDCEnabled() {
 			return errors.New("OIDC sign-in requires an issuer, client ID, client secret, and callback URL")
 		}
@@ -148,13 +148,13 @@ func (s *Service) GetOIDCSettings() OIDCSettings {
 		AdminGroups:    s.oidcSettings.OIDCAdminGroups,
 		OperatorGroups: s.oidcSettings.OIDCOperatorGroups,
 		ViewerGroups:   s.oidcSettings.OIDCViewerGroups,
-		Configured:     s.oauthCfg != nil && s.oidcVer != nil,
+		Configured:     (s.oauthCfg != nil && s.oidcVer != nil) || (s.cfg.DemoMode && s.oidcEnabled && s.oidcSettings.OIDCEnabled()),
 		EnvManaged:     s.oidcManaged,
 	}
 }
 
 func (s *Service) UpdateOIDCSettings(enabled bool, issuer, clientID, clientSecret, redirectURL string, autoCreate, emailMatching bool, groupsClaim string, adminGroups, operatorGroups, viewerGroups []string) error {
-	if s.oidcManaged || s.cfg.DemoMode {
+	if s.oidcManaged {
 		return errors.New("OIDC settings are managed outside this page")
 	}
 	s.oidcUpdateMu.Lock()
@@ -229,6 +229,9 @@ func (s *Service) TestOIDCDiscovery(ctx context.Context, issuer string) (map[str
 	cleanIss, err := config.ValidateHTTPURL(issuer, false)
 	if err != nil {
 		return nil, err
+	}
+	if s.cfg.DemoMode {
+		return map[string]any{"ok": true, "issuer": cleanIss, "auth_url": cleanIss + "/authorize", "token_url": cleanIss + "/token", "simulated": true}, nil
 	}
 	tctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()

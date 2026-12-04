@@ -14,9 +14,6 @@ import (
 
 // Connection probes use the same restricted adapter as GUI-configured workers.
 func (m *Manager) connectionRecord(id, name, rawURL, token string, verify bool) (db.ServerRecord, string, error) {
-	if m.env.DemoMode {
-		return db.ServerRecord{}, "", errors.New("connections cannot be changed in demo mode")
-	}
 	if m.env.ConfigManaged {
 		return db.ServerRecord{}, "", errors.New("connection is managed by deployment settings")
 	}
@@ -99,14 +96,14 @@ func (m *Manager) UpdateConnection(id, name, rawURL, token string, verify bool) 
 		previous := old.rec
 		previous.Config = rec.Config
 		oldToken, _ := crypto.Decrypt(m.env.MasterKey, previous.TokenEnc)
-		replacement := newServerWorker(m.db, previous, m.factory(previous, oldToken), false)
+		replacement := m.newWorker(previous, oldToken, false)
 		m.mu.Lock()
 		m.workers[id] = replacement
 		m.mu.Unlock()
 		replacement.Start()
 		return ServerSummary{}, errors.New("connection could not be saved")
 	}
-	next := newServerWorker(m.db, rec, m.factory(rec, token), false)
+	next := m.newWorker(rec, token, false)
 	m.mu.Lock()
 	m.workers[id] = next
 	m.mu.Unlock()

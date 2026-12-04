@@ -370,7 +370,7 @@ func (w *ServerWorker) executeArrTrigger(tr *PendingArrTrigger) {
 	defer cancel()
 
 	cfg := w.getCfgSnapshot()
-	locked, busy := lockArrFiles(cfg, tr.files)
+	locked, busy := lockArrFiles(w.demoFileConfig(cfg), tr.files)
 	if len(locked) != 0 {
 		defer w.NotifyUploads()
 	}

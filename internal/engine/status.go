@@ -310,6 +310,17 @@ func (w *ServerWorker) ListLibraries() []db.LibrarySummary {
 // CheckPathAccess verifies whether the container can stat and read a remote media file path
 // after applying configured path_mappings, reporting container UID/GID and accessibility.
 func (w *ServerWorker) CheckPathAccess(remotePath string, overrideMappings []config.PathMapping) map[string]any {
+	if w.demoMode {
+		mappings := overrideMappings
+		if len(mappings) == 0 {
+			mappings = w.getCfgSnapshot().PathMappings
+		}
+		if remotePath == "" {
+			remotePath = "/demo/media/sample.mkv"
+		}
+		return map[string]any{"ok": true, "exists": true, "readable": true, "remote_path": remotePath, "local_path": translatePath(remotePath, mappings), "uid": 1000, "gid": 1000, "simulated": true}
+	}
+
 	w.mu.RLock()
 	savedMappings := w.cfg.PathMappings
 	w.mu.RUnlock()

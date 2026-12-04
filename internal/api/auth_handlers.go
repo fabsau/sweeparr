@@ -27,7 +27,7 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 		u, _, _, _, mfaPending, _ := authSvc.Authenticate(r)
 		var credentials map[string]any
 		if env := authSvc.Env(); env.DemoMode {
-			credentials = map[string]any{"username": demo.Username, "password": demo.Password}
+			credentials = map[string]any{"accounts": demo.Credentials(database)}
 			if !env.DemoResetAt.IsZero() {
 				credentials["reset_at"] = env.DemoResetAt.Unix()
 			}
@@ -766,14 +766,13 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 		})
 
 		r.Get("/api/users/{id}/sessions", func(w http.ResponseWriter, r *http.Request) {
-			if authSvc.Env().DemoMode {
-				writeJSON(w, http.StatusOK, map[string]any{"sessions": demo.SessionDetails()})
-				return
-			}
 			sessions, err := database.ListActiveUserSessions(chi.URLParam(r, "id"))
 			if err != nil {
 				writeErr(w, http.StatusInternalServerError, "Could not read active sessions")
 				return
+			}
+			if authSvc.Env().DemoMode {
+				sessions = demo.MaskSessions(sessions)
 			}
 			writeJSON(w, http.StatusOK, map[string]any{"sessions": sessions})
 		})

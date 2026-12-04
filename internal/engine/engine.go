@@ -32,6 +32,9 @@ type Manager struct {
 }
 
 func NewManager(database *db.DB, env config.EnvConfig, factory AdapterFactory) (*Manager, error) {
+	if env.DemoMode && factory == nil {
+		return nil, fmt.Errorf("demo requires a simulated media adapter")
+	}
 	if factory == nil {
 		factory = func(srv db.ServerRecord, token string) media.Adapter {
 			if !srv.EnvManaged {
@@ -110,7 +113,7 @@ func (m *Manager) bootstrapServers() error {
 			if err := m.db.UpsertServer(rec); err != nil {
 				return err
 			}
-			w := newServerWorker(m.db, rec, m.factory(rec, spec.Token), true)
+			w := m.newWorker(rec, spec.Token, true)
 			m.workers[rec.ID] = w
 			m.order = append(m.order, rec.ID)
 		}
@@ -146,7 +149,7 @@ func (m *Manager) bootstrapServers() error {
 			s.URL = m.env.PlexURL
 			s.SSLVerify = m.env.PlexSSLVerify
 		}
-		w := newServerWorker(m.db, s, m.factory(s, tok), false)
+		w := m.newWorker(s, tok, false)
 		w.demoMode = m.env.DemoMode
 		m.workers[s.ID] = w
 		m.order = append(m.order, s.ID)
@@ -254,7 +257,7 @@ func (m *Manager) AddServer(name, kind, rawURL, token string, sslVerify bool) (S
 	if err := m.db.UpsertServer(rec); err != nil {
 		return ServerSummary{}, err
 	}
-	w := newServerWorker(m.db, rec, m.factory(rec, token), false)
+	w := m.newWorker(rec, token, false)
 	w.Start()
 	m.mu.Lock()
 	m.workers[rec.ID] = w
@@ -293,4 +296,10 @@ func (m *Manager) DeleteServer(id string) error {
 	m.mu.Unlock()
 	w.Stop()
 	return m.db.DeleteServer(id)
+}
+
+func (m *Manager) newWorker(rec db.ServerRecord, token string, managed bool) *ServerWorker {
+	w := newServerWorker(m.db, rec, m.factory(rec, token), managed)
+	w.demoMode = m.env.DemoMode
+	return w
 }

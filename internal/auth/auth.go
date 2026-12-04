@@ -316,7 +316,10 @@ func (s *Service) ChangePassword(userID, newPassword string, r *http.Request) er
 	if err != nil {
 		return err
 	}
-	return s.db.UpdateUserPassword(userID, u.PasswordHash, string(hash))
+	if err := s.db.UpdateUserPassword(userID, u.PasswordHash, string(hash)); err != nil {
+		return err
+	}
+	return s.markDemoPasswordChanged(userID)
 }
 
 func (s *Service) pruneChallengesLocked() {
@@ -862,7 +865,7 @@ func (s *Service) AdminSetPassword(userID, newPassword string, mustChange bool) 
 	if err := s.db.AdminSetUserPassword(userID, string(hash), mustChange); err != nil {
 		return err
 	}
-	return nil
+	return s.markDemoPasswordChanged(userID)
 }
 
 func validateProfileEmail(email string) error {
@@ -903,9 +906,6 @@ func (s *Service) UpdateProfile(userID string, username, displayName, email *str
 		email = &clean
 	}
 	if (username != nil && *username != current.Username) || (email != nil && *email != current.Email) {
-		if s.cfg.DemoMode {
-			return nil, errors.New("Sign-in identifiers cannot be changed in demo mode")
-		}
 		if err := s.RequireRecentVerification(r); err != nil {
 			return nil, err
 		}
@@ -914,4 +914,11 @@ func (s *Service) UpdateProfile(userID string, username, displayName, email *str
 		return nil, err
 	}
 	return s.db.GetUserByID(userID)
+}
+
+func (s *Service) markDemoPasswordChanged(userID string) error {
+	if s.cfg.DemoMode && s.db.GetAppSetting("demo_password:"+userID) != "" {
+		return s.db.SetAppSetting("demo_password:"+userID, "")
+	}
+	return nil
 }

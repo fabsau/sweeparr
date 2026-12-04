@@ -65,6 +65,9 @@ func (w *ServerWorker) queueUploadBacklog(cfg config.ScannerConfig) {
 }
 
 func (w *ServerWorker) checkBackfillItem(item db.MediaItem, cfg config.ScannerConfig) bool {
+	if w.demoMode {
+		return w.registerDemoUpload(item)
+	}
 	parts := make(map[string]struct{}, len(item.Parts))
 	for _, name := range item.Parts {
 		parts[filepath.ToSlash(filepath.Clean(name))] = struct{}{}
