@@ -78,6 +78,8 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 				select {
 				case <-r.Context().Done():
 					return
+				case <-wk.Done():
+					return
 				case <-ch:
 					send()
 				case <-tk.C:

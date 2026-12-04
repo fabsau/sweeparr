@@ -1026,6 +1026,37 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 			writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 		})
 
+		connection := func(w http.ResponseWriter, r *http.Request, test bool) {
+			var req struct {
+				ID        string `json:"id"`
+				Name      string `json:"name"`
+				URL       string `json:"url"`
+				Token     string `json:"token"`
+				SSLVerify *bool  `json:"ssl_verify"`
+			}
+			if !decodeJSON(w, r, &req) {
+				return
+			}
+			verify := req.SSLVerify == nil || *req.SSLVerify
+			if test {
+				identity, err := mgr.TestConnection(r.Context(), req.ID, req.Name, req.URL, req.Token, verify)
+				if err != nil {
+					writeErr(w, http.StatusBadRequest, err.Error())
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"ok": true, "identity": identity})
+				return
+			}
+			summary, err := mgr.UpdateConnection(chi.URLParam(r, "serverID"), req.Name, req.URL, req.Token, verify)
+			if err != nil {
+				writeErr(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"server": summary})
+		}
+		r.Post("/api/servers/connection/test", func(w http.ResponseWriter, r *http.Request) { connection(w, r, true) })
+		r.Put("/api/servers/{serverID}/connection", func(w http.ResponseWriter, r *http.Request) { connection(w, r, false) })
+
 		r.Post("/api/servers", func(w http.ResponseWriter, r *http.Request) {
 			var req struct {
 				Name      string `json:"name"`
