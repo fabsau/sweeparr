@@ -766,6 +766,10 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 		})
 
 		r.Get("/api/users/{id}/sessions", func(w http.ResponseWriter, r *http.Request) {
+			if authSvc.Env().DemoMode {
+				writeJSON(w, http.StatusOK, map[string]any{"sessions": demo.SessionDetails()})
+				return
+			}
 			sessions, err := database.ListActiveUserSessions(chi.URLParam(r, "id"))
 			if err != nil {
 				writeErr(w, http.StatusInternalServerError, "Could not read active sessions")

@@ -241,7 +241,7 @@ func (*Adapter) FetchThumb(context.Context, string) ([]byte, string, error) {
 func TransferSettings() *config.UploadConfig {
 	return &config.UploadConfig{
 		Enabled: true, RcloneURL: "https://rclone.example.invalid", StagingDir: "/local/staging",
-		MinAgeSeconds: 900, MaxAttempts: 6,
+		MinAgeSeconds: 900, MaxAttempts: 6, QuotaCooldownMinutes: 1440,
 		Mappings:        []config.UploadMapping{{Source: "/local/media", Remote: "archive", Destination: "Movies", Accounts: []string{"archive-account-2"}, Exclude: []string{"*.tmp"}}},
 		StreamLimits:    []config.UploadRate{{Streams: 0, UploadKiBps: 10240}, {Streams: 1, UploadKiBps: 2048, DownloadKiBps: 4096}},
 		DownloadClients: []config.DownloadClient{{Name: "torrent", Kind: "qbittorrent", URL: "https://torrent.example.invalid"}},
@@ -249,5 +249,14 @@ func TransferSettings() *config.UploadConfig {
 			{Name: "archive-replica", Kind: "replication", Source: config.UploadRemote{Remote: "archive", Prefix: "Movies"}, Targets: []config.UploadRemote{{Remote: "backup", Prefix: "Movies"}}, EveryMinutes: 1440},
 			{Name: "hidden-files", Kind: "whiteout", MarkerDir: "/local/whiteouts", Targets: []config.UploadRemote{{Remote: "archive", Prefix: "Movies"}}, EveryMinutes: 60, MaxDeletes: 25, DryRun: true},
 		},
+	}
+}
+
+// Public demo visitors must never see another visitor's real IP or user agent.
+func SessionDetails() []db.SessionDetails {
+	now := time.Now().Unix()
+	return []db.SessionDetails{
+		{ID: "sample-ipv4", IPAddress: "198.51.100.15", UserAgent: "Sample browser · Chromium on Linux", CreatedAt: now - 3600, ExpiresAt: now + 86400},
+		{ID: "sample-ipv6", IPAddress: "2001:db8:1234:5678:abcd:ef01:2345:6789", UserAgent: "Sample browser · Safari on iOS", CreatedAt: now - 7200, ExpiresAt: now + 43200},
 	}
 }
