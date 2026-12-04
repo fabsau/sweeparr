@@ -10,11 +10,21 @@ The account-level password-disable and passkey-policy endpoints have been remove
 
 ## Account
 
-The account page shows your username, email address and display name. Email is already stored in SQLite. It is profile information, not a recovery mechanism; Sweeparr does not send password-reset emails.
+The account page shows your fixed username and lets you edit your display name and email address. Save these profile changes independently of credential changes. Email is already stored in SQLite. It is profile information, not a recovery mechanism; Sweeparr does not send password-reset emails.
 
 Use **Change password** to open the password form. An SSO or passkey account can use **Set password** when the global policy allows password sign-in. Password changes require identity verification, confirm the new password twice in the UI, and end existing sessions.
 
+The same Account card contains the password action. Contextual explanations use the shared information tooltips.
+
 Passkeys and TOTP authenticators have separate enrollment and removal actions. They do not carry account-specific switches for disabling passwords or choosing direct passkey sign-in.
+
+## Link an existing account to SSO
+
+Configure the identity provider in Access, then open Account → SSO and choose **Link account**. Verify your existing account credentials before continuing to the provider. The callback attaches the provider’s issuer and subject to the same Sweeparr account; it does not create another account or replace your editable profile fields. A provider identity cannot belong to two accounts, and an existing link cannot be silently replaced.
+
+Use the SSO button on the sign-in page afterward. The linked Sweeparr account keeps its username; its role follows the configured provider group mapping. The optional local TOTP and passkey requirements still apply.
+
+**Unlink SSO** requires fresh verification and another allowed sign-in method. It ends the account’s sessions, while retaining the local account and its remaining credentials. If the provider is unavailable, the link action remains visible with an explanatory tooltip.
 
 ## Global policy
 

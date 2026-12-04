@@ -12,7 +12,7 @@ func demoRestrictions(next http.Handler) http.Handler {
 		path := r.URL.Path
 		if strings.HasPrefix(path, "/api/auth/") {
 			switch path {
-			case "/api/auth/login", "/api/auth/logout", "/api/auth/status", "/api/auth/me", "/api/auth/mfa", "/api/auth/passkeys":
+			case "/api/auth/login", "/api/auth/logout", "/api/auth/status", "/api/auth/me", "/api/auth/mfa", "/api/auth/passkeys", "/api/auth/profile":
 			default:
 				writeErr(w, http.StatusForbidden, "This sign-in feature is disabled in demo mode")
 				return

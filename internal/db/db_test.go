@@ -296,3 +296,23 @@ func TestTOTPTimeStepConsumedOnceConcurrently(t *testing.T) {
 		t.Fatal("TOTP counter moved backwards or failed to advance")
 	}
 }
+
+func TestConcurrentInitialSetupCreatesOnlyOneAdministrator(t *testing.T) {
+	d := openTestDB(t)
+	results := make(chan error, 2)
+	for _, id := range []string{"first", "second"} {
+		go func() {
+			results <- d.CreateInitialAdmin(User{ID: id, Username: id, Role: "admin", PasswordHash: "hash"})
+		}()
+	}
+	successes := 0
+	for i := 0; i < 2; i++ {
+		if <-results == nil {
+			successes++
+		}
+	}
+	count, err := d.CountUsers()
+	if err != nil || successes != 1 || count != 1 {
+		t.Fatalf("initial setup created %d users (%d successful requests): %v", count, successes, err)
+	}
+}

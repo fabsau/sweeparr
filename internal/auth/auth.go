@@ -160,7 +160,7 @@ func (s *Service) SetupAdmin(username, password, displayName string, ip ...strin
 		CanCreateAPIKeys: true,
 		CreatedAt:        time.Now().Unix(),
 	}
-	if err := s.db.CreateUser(u); err != nil {
+	if err := s.db.CreateInitialAdmin(u); err != nil {
 		return nil, "", err
 	}
 	rawTok, _, err := s.issueSession(u.ID, "password", "", ip...)
@@ -220,11 +220,8 @@ func (s *Service) CreateUser(username, password, displayName, email, role string
 		allowed = []string{}
 	}
 	email = strings.TrimSpace(email)
-	if email != "" {
-		address, err := mail.ParseAddress(email)
-		if err != nil || address.Address != email || len(email) > 254 {
-			return nil, errors.New("Enter a valid email address")
-		}
+	if err := validateProfileEmail(email); err != nil {
+		return nil, err
 	}
 	canKeys := role != RoleViewer
 	if options.CanCreateAPIKeys != nil {
@@ -866,4 +863,36 @@ func (s *Service) AdminSetPassword(userID, newPassword string, mustChange bool) 
 		return err
 	}
 	return nil
+}
+
+func validateProfileEmail(email string) error {
+	if email == "" {
+		return nil
+	}
+	address, err := mail.ParseAddress(email)
+	if err != nil || address.Address != email || len(email) > 254 {
+		return errors.New("Enter a valid email address")
+	}
+	return nil
+}
+
+func (s *Service) UpdateProfile(userID string, displayName, email *string) (*db.User, error) {
+	if displayName != nil {
+		clean := strings.TrimSpace(*displayName)
+		if len([]rune(clean)) > 128 || config.HasControlChars(clean) {
+			return nil, errors.New("Display name must be at most 128 characters and contain no control characters")
+		}
+		displayName = &clean
+	}
+	if email != nil {
+		clean := strings.TrimSpace(*email)
+		if err := validateProfileEmail(clean); err != nil {
+			return nil, err
+		}
+		email = &clean
+	}
+	if err := s.db.UpdateUserProfile(userID, displayName, email); err != nil {
+		return nil, err
+	}
+	return s.db.GetUserByID(userID)
 }

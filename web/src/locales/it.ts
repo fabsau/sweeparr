@@ -1,4 +1,15 @@
 export const it: Record<string, string> = {
+  "auth.sso_failed": "Accesso SSO non riuscito. Riprova.",
+
+  "account.save_profile": "Salva modifiche",
+  "account.profile_saved": "Account aggiornato",
+  "account.username_fixed": "Il nome utente non può essere modificato.",
+  "account.oidc_not_linked": "Non collegato",
+  "account.oidc_unlink": "Scollega SSO",
+  "account.oidc_unlink_confirm": "Scollegare questo account da SSO? Verrai disconnesso.",
+  "account.oidc_unlink_blocked": "Aggiungi una password o passkey consentita prima di scollegare SSO.",
+  "account.oidc_unavailable": "Un amministratore deve configurare un provider SSO disponibile in Accesso prima di collegare l’account.",
+
   "access.policy_oidc_totp": "Richiedi TOTP dopo SSO",
   "access.policy_oidc_totp_help": "Richiedi un codice dell’autenticatore locale dopo l’accesso dal provider. Può essere obbligatorio per SSO anche se TOTP è facoltativo per altri metodi.",
   "access.policy_oidc_passkey": "Richiedi una passkey dopo SSO",

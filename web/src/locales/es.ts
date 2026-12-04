@@ -1,4 +1,15 @@
 export const es: Record<string, string> = {
+  "auth.sso_failed": "Error al iniciar sesión con SSO. Inténtalo de nuevo.",
+
+  "account.save_profile": "Guardar cambios",
+  "account.profile_saved": "Cuenta actualizada",
+  "account.username_fixed": "Tu nombre de usuario no se puede cambiar.",
+  "account.oidc_not_linked": "Sin vincular",
+  "account.oidc_unlink": "Desvincular SSO",
+  "account.oidc_unlink_confirm": "¿Desvincular esta cuenta de SSO? Se cerrará tu sesión.",
+  "account.oidc_unlink_blocked": "Añade una contraseña o passkey permitida antes de desvincular SSO.",
+  "account.oidc_unavailable": "Un administrador debe configurar un proveedor SSO disponible en Acceso antes de vincular tu cuenta.",
+
   "access.policy_oidc_totp": "Exigir TOTP después de SSO",
   "access.policy_oidc_totp_help": "Solicita un código del autenticador local después de acceder con el proveedor. Puede ser obligatorio para SSO aunque TOTP sea opcional con otros métodos.",
   "access.policy_oidc_passkey": "Exigir una passkey después de SSO",

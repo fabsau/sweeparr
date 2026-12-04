@@ -33,6 +33,18 @@ export function AccountView({
   const hasPassword = Boolean(user.has_password);
   const passwordsAllowed = authenticationPolicy?.password_login_enabled !== false;
   const { verify, dialog: verificationDialog } = useSecurityVerification(user);
+  const [displayName,setDisplayName]=useState(user.display_name || "");
+  const [email,setEmail]=useState(user.email || "");
+  const [profileBusy,setProfileBusy]=useState(false);
+  const [profileError,setProfileError]=useState("");
+  const profileDirty=displayName!==(user.display_name || "")||email!==(user.email || "");
+  useEffect(()=>{setDisplayName(user.display_name || "");setEmail(user.email || "");},[user.id,user.display_name,user.email]);
+  async function saveProfile(event: React.FormEvent) {
+    event.preventDefault();setProfileBusy(true);setProfileError("");
+    try {await api("/api/auth/profile","PATCH",{display_name:displayName,email});await onUserRefresh();toast(t("account.profile_saved"),"success");}
+    catch(reason){setProfileError((reason as Error).message);}
+    finally{setProfileBusy(false);}
+  }
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [newPw, setNewPw] = useState("");
   const [repeatPw, setRepeatPw] = useState("");
@@ -88,9 +100,9 @@ export function AccountView({
   }, []);
 
   useEffect(() => {
-    onDirtyChange?.(Boolean(newPw || repeatPw || renameTarget || mfaSetup));
+    onDirtyChange?.(Boolean(profileDirty || newPw || repeatPw || renameTarget || mfaSetup));
     return () => onDirtyChange?.(false);
-  }, [newPw, repeatPw, renameTarget, mfaSetup, onDirtyChange]);
+  }, [profileDirty, newPw, repeatPw, renameTarget, mfaSetup, onDirtyChange]);
 
   async function handlePasswordChange(event: React.FormEvent) {
     event.preventDefault();
@@ -150,26 +162,28 @@ export function AccountView({
         </div>
       )}
 
-      <div className="card form-section">
+      <section className="card form-section" aria-label={t("account.identity")}>
         <h3>{t("account.identity")}</h3>
-        <dl className="account-identity">
-          <div><dt>{t("auth.username")}</dt><dd>{user.username}</dd></div>
-          <div><dt>{t("account.email")}</dt><dd>{user.email || t("account.email_unset")}</dd></div>
-          {user.display_name && <div><dt>{t("auth.display_name")}</dt><dd>{user.display_name}</dd></div>}
-        </dl>
-        <p className="small muted">{t("account.email_help")}</p>
-      </div>
-      <div className="card form-section">
-        <div className="section-head-row">
-          <h3>{t("auth.password")}</h3>
-          <button type="button" className="btn btn-sm" disabled={!passwordsAllowed || demoMode}
-            onClick={() => { setPasswordError(""); setPasswordOpen(true); }}>
-            {hasPassword ? t("account.change_password") : t("account.set_password")}
-          </button>
-        </div>
-        <p className="small muted">{!passwordsAllowed ? t("account.password_global_disabled") : hasPassword ? t("account.password_available") : t("account.password_unset")}</p>
-        <p className="small muted">{t("account.global_policy_help")}</p>
-      </div>
+        {profileError && <p className="err-banner" role="alert">{profileError}</p>}
+        <form className="account-profile-form" onSubmit={saveProfile}>
+          <div className="field"><div className="field-label-row"><label htmlFor="account-username">{t("auth.username")}</label><InfoPopover title={t("auth.username")} text={t("account.username_fixed")} /></div>
+            <input id="account-username" name="username" autoComplete="username" value={user.username} readOnly />
+          </div>
+          <label className="field" htmlFor="account-display-name"><span>{t("auth.display_name")}</span>
+            <input id="account-display-name" name="display_name" autoComplete="nickname" maxLength={128} value={displayName} onChange={(event)=>setDisplayName(stripControlChars(event.target.value,128))} />
+          </label>
+          <div className="field account-profile-email"><div className="field-label-row"><label htmlFor="account-email">{t("account.email")}</label><InfoPopover title={t("account.email")} text={t("account.email_help")} /></div>
+            <input id="account-email" type="email" name="email" autoComplete="email" maxLength={254} value={email} onChange={(event)=>setEmail(event.target.value)} />
+          </div>
+          <div className="account-profile-actions">
+            <button type="submit" className="btn btn-sm btn-primary" disabled={profileBusy||!profileDirty}>{t("account.save_profile")}</button>
+            <span className="field-label-row"><button type="button" className="btn btn-sm" disabled={!passwordsAllowed || demoMode}
+              onClick={() => {setPasswordError("");setPasswordOpen(true);}}>
+              {hasPassword ? t("account.change_password") : t("account.set_password")}
+            </button><InfoPopover title={t("auth.password")} text={`${!passwordsAllowed ? t("account.password_global_disabled") : hasPassword ? t("account.password_available") : t("account.password_unset")} ${t("account.global_policy_help")}`} /></span>
+          </div>
+        </form>
+      </section>
       {passwordOpen && <ModalShell open locked={passwordBusy} ariaLabel={hasPassword ? t("account.change_password") : t("account.set_password")}
         onClose={() => { setPasswordOpen(false); setNewPw(""); setRepeatPw(""); }}>
         <form className="form-section" onSubmit={handlePasswordChange}>
@@ -428,27 +442,28 @@ export function AccountView({
       </div>
 
       {/* OIDC / SSO Association */}
-      {(oidcEnabled || user.oidc_linked) && (
-        <div className="card form-section">
-          <div className="section-head-row">
-            <div className="field-label-row">
-              <h3>{t("account.oidc_heading")}</h3>
-              <InfoPopover title={t("account.oidc_heading")} text={t("account.oidc.tip")} />
-            </div>
-            {user.oidc_linked ? (
-              <span className="badge st-complete">{t("account.oidc_linked")}</span>
-            ) : (
-              <button type="button" className="btn btn-sm btn-primary" disabled={demoMode} onClick={async () => { if (await verify()) window.location.assign("/api/auth/oidc/link"); }}>
-                <Link2 size={13} aria-hidden="true" />
-                <span>{t("account.oidc_link_btn")}</span>
-              </button>
-            )}
-          </div>
-          <p className="small muted" style={{ margin: 0 }}>
-            {user.oidc_linked ? t("account.oidc_linked_desc") : t("account.oidc_unlinked_desc")}
-          </p>
+      <section className="card form-section" aria-label={t("account.oidc_heading")}>
+        <div className="section-head-row">
+          <div className="field-label-row"><h3>{t("account.oidc_heading")}</h3><InfoPopover title={t("account.oidc_heading")} text={t("account.oidc.tip")} /></div>
+          <span className={`badge ${user.oidc_linked ? "st-complete" : "st-pending"}`}>{t(user.oidc_linked ? "account.oidc_linked" : "account.oidc_not_linked")}</span>
         </div>
-      )}
+        <div className="action-group">
+          {user.oidc_linked ? <span className="field-label-row">
+            <button type="button" className="btn btn-sm" disabled={demoMode||(!user.password_signin_allowed&&!user.passkey_signin_allowed)} onClick={()=>setConfirmAction({
+              open:true,title:t("account.oidc_unlink"),message:t("account.oidc_unlink_confirm"),onConfirm:async()=>{
+                if(!await verify())return;
+                await api("/api/auth/oidc/link","DELETE");await onUserRefresh();
+              }
+            })}>{t("account.oidc_unlink")}</button>
+            {!user.password_signin_allowed&&!user.passkey_signin_allowed&&<InfoPopover text={t("account.oidc_unlink_blocked")} />}
+          </span> : <span className="field-label-row">
+            <button type="button" className="btn btn-sm btn-primary" disabled={demoMode||!oidcEnabled} onClick={async()=>{if(await verify())window.location.assign("/api/auth/oidc/link");}}>
+              <Link2 size={13} aria-hidden="true" />{t("account.oidc_link_btn")}
+            </button>
+            {!oidcEnabled&&<InfoPopover text={t("account.oidc_unavailable")} />}
+          </span>}
+        </div>
+      </section>
 
       {verificationDialog}
       {/* Confirmation Modal */}

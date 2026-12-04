@@ -1,4 +1,15 @@
 export const de: Record<string, string> = {
+  "auth.sso_failed": "SSO-Anmeldung fehlgeschlagen. Versuche es erneut.",
+
+  "account.save_profile": "Änderungen speichern",
+  "account.profile_saved": "Konto aktualisiert",
+  "account.username_fixed": "Dein Benutzername kann nicht geändert werden.",
+  "account.oidc_not_linked": "Nicht verknüpft",
+  "account.oidc_unlink": "SSO-Verknüpfung entfernen",
+  "account.oidc_unlink_confirm": "Die SSO-Verknüpfung dieses Kontos entfernen? Du wirst abgemeldet.",
+  "account.oidc_unlink_blocked": "Lege vor dem Entfernen der SSO-Verknüpfung ein erlaubtes Passwort oder einen Passkey an.",
+  "account.oidc_unavailable": "Ein Administrator muss unter Zugriff einen verfügbaren SSO-Anbieter konfigurieren, bevor du dein Konto verknüpfen kannst.",
+
   "access.policy_oidc_totp": "TOTP nach SSO verlangen",
   "access.policy_oidc_totp_help": "Nach der Anmeldung beim Identitätsanbieter einen lokalen Authenticator-Code verlangen. Das kann für SSO erforderlich sein, auch wenn TOTP bei anderen Anmeldemethoden optional ist.",
   "access.policy_oidc_passkey": "Passkey nach SSO verlangen",

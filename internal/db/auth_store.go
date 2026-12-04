@@ -50,12 +50,33 @@ func (d *DB) CountUsers() (int, error) {
 	return n, err
 }
 
-func (d *DB) CreateUser(u User) error {
+func (d *DB) CreateUser(u User) error { return createUser(d.sql.Exec, u) }
+
+func (d *DB) CreateInitialAdmin(u User) error {
+	tx, err := d.sql.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var count int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&count); err != nil {
+		return err
+	}
+	if count != 0 {
+		return errors.New("Initial setup already completed")
+	}
+	if err := createUser(tx.Exec, u); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func createUser(exec func(string, ...any) (sql.Result, error), u User) error {
 	if u.AllowedServers == nil {
 		u.AllowedServers = []string{}
 	}
 	srvJSON, _ := json.Marshal(u.AllowedServers)
-	_, err := d.sql.Exec(
+	_, err := exec(
 		`INSERT INTO users(id, username, display_name, email, password_hash, role, allowed_servers_json, oidc_subject, oidc_issuer, can_create_api_keys, require_mfa, require_passkey, must_change_password, created_at)
 		 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		u.ID, u.Username, u.DisplayName, u.Email, u.PasswordHash, u.Role, string(srvJSON), u.OIDCSubject, u.OIDCIssuer, boolInt(u.CanCreateAPIKeys), boolInt(u.RequireMFA), boolInt(u.RequirePasskey), boolInt(u.MustChangePassword), u.CreatedAt,
@@ -507,8 +528,15 @@ func (d *DB) DeleteUserAPIKeys(userID string) error {
 }
 
 func (d *DB) LinkUserOIDC(userID, issuer, subject string) error {
-	_, err := d.sql.Exec(`UPDATE users SET oidc_issuer=?, oidc_subject=? WHERE id=?`, issuer, subject, userID)
-	return err
+	result, err := d.sql.Exec(`UPDATE users SET oidc_issuer=?,oidc_subject=? WHERE id=? AND (oidc_subject='' OR (oidc_issuer=? AND oidc_subject=?))`, issuer, subject, userID, issuer, subject)
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err != nil || count != 1 {
+		return errors.Join(err, errors.New("The account SSO link changed; reload and try again"))
+	}
+	return nil
 }
 
 func (d *DB) RevokeUserOIDC(userID string) error {
@@ -556,4 +584,9 @@ func (d *DB) SetAppSettings(settings map[string]string) error {
 		}
 	}
 	return tx.Commit()
+}
+
+func (d *DB) UpdateUserProfile(userID string, displayName, email *string) error {
+	_, err := d.sql.Exec(`UPDATE users SET display_name=COALESCE(?,display_name),email=COALESCE(?,email) WHERE id=?`, displayName, email, userID)
+	return err
 }

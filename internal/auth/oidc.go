@@ -245,8 +245,12 @@ func (s *Service) BeginOIDCLogin(remember bool) (string, error) {
 }
 
 func (s *Service) BeginOIDCLink(userID string) (string, error) {
-	if strings.TrimSpace(userID) == "" {
-		return "", errors.New("user ID is required")
+	user, err := s.db.GetUserByID(userID)
+	if err != nil || user == nil {
+		return "", errors.New("Account not found")
+	}
+	if user.OIDCSubject != "" {
+		return "", errors.New("Unlink the existing SSO identity before linking another")
 	}
 	return s.beginOIDCFlow(userID, false)
 }
@@ -459,12 +463,12 @@ func (s *Service) BindOIDCFlow(target string, r *http.Request, reauthenticate bo
 	return nil
 }
 
-func (s *Service) ValidateOIDCBrowser(state string, r *http.Request) (bool, error) {
+func (s *Service) ValidateOIDCBrowser(state string, r *http.Request) (string, error) {
 	s.mu.Lock()
 	flow, ok := s.oidcStates[state]
 	s.mu.Unlock()
 	if !ok {
-		return false, errors.New("Invalid or expired SSO flow")
+		return "", errors.New("Invalid or expired SSO flow")
 	}
 	if flow.SessionHash != "" {
 		// SameSite=Strict session cookies are intentionally absent on an
@@ -473,10 +477,16 @@ func (s *Service) ValidateOIDCBrowser(state string, r *http.Request) (bool, erro
 
 		session, err := s.db.GetSessionByTokenHash(flow.SessionHash)
 		if err != nil || session == nil || session.UserID != flow.LinkUserID || session.MFAPending || session.ExpiresAt <= time.Now().Unix() || s.sessionIPMismatch(r, session) {
-			return false, errors.New("SSO session expired")
+			return "", errors.New("SSO session expired")
 		}
 	}
-	return flow.Reauthenticate, nil
+	if flow.Reauthenticate {
+		return "reauth", nil
+	}
+	if flow.LinkUserID != "" {
+		return "link", nil
+	}
+	return "login", nil
 }
 
 func (s *Service) BeginOIDCReauthentication(u *db.User, r *http.Request) (string, error) {
@@ -493,4 +503,10 @@ func (s *Service) BeginOIDCReauthentication(u *db.User, r *http.Request) (string
 	query.Set("max_age", "0")
 	parsed.RawQuery = query.Encode()
 	return parsed.String(), nil
+}
+
+func (s *Service) CancelOIDCFlow(state string) {
+	s.mu.Lock()
+	delete(s.oidcStates, state)
+	s.mu.Unlock()
 }

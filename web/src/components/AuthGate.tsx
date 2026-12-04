@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
 import { KeyRound, ShieldCheck, Fingerprint, Activity } from "lucide-react";
@@ -24,6 +24,11 @@ export function AuthGate({ status, onSuccess }: Props) {
   const [busy, setBusy] = useState(false);
   const [setupStep, setSetupStep] = useState<1 | 2>(1);
   const [setupPasskeyAdded, setSetupPasskeyAdded] = useState(false);
+
+  useEffect(()=>{
+    const params=new URLSearchParams(window.location.search);
+    if(params.has("auth_error")){setError(t("auth.sso_failed"));params.delete("auth_error");const query=params.toString();window.history.replaceState({},"",window.location.pathname+(query?`?${query}`:"")+window.location.hash);}
+  },[t]);
 
   async function handleSetup(e: React.FormEvent) {
     e.preventDefault();

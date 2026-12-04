@@ -156,6 +156,9 @@ func (s *Service) loginStage(u *db.User, method string) string {
 }
 
 func enrollmentRoute(r *http.Request) bool {
+	if r.Method == http.MethodPatch && r.URL.Path == "/api/auth/profile" {
+		return true
+	}
 	if r.Method == http.MethodGet {
 		return r.URL.Path == "/api/auth/me" || r.URL.Path == "/api/auth/mfa" || r.URL.Path == "/api/auth/passkeys" || r.URL.Path == "/api/auth/oidc/reauth"
 	}

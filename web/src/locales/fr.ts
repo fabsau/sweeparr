@@ -1,4 +1,15 @@
 export const fr: Record<string, string> = {
+  "auth.sso_failed": "La connexion SSO a échoué. Réessayez.",
+
+  "account.save_profile": "Enregistrer les modifications",
+  "account.profile_saved": "Compte mis à jour",
+  "account.username_fixed": "Votre nom d’utilisateur ne peut pas être modifié.",
+  "account.oidc_not_linked": "Non lié",
+  "account.oidc_unlink": "Dissocier SSO",
+  "account.oidc_unlink_confirm": "Dissocier ce compte de SSO ? Vous serez déconnecté.",
+  "account.oidc_unlink_blocked": "Ajoutez un mot de passe ou une clé d’accès autorisés avant de dissocier SSO.",
+  "account.oidc_unavailable": "Un administrateur doit configurer un fournisseur SSO disponible dans Accès avant de lier votre compte.",
+
   "access.policy_oidc_totp": "Exiger TOTP après SSO",
   "access.policy_oidc_totp_help": "Demander un code d’authentificateur local après la connexion chez le fournisseur. Cela peut être obligatoire pour SSO même si TOTP est facultatif pour les autres méthodes.",
   "access.policy_oidc_passkey": "Exiger une clé d’accès après SSO",

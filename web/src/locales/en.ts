@@ -1,4 +1,15 @@
 export const en: Record<string, string> = {
+  "auth.sso_failed": "SSO sign-in failed. Try again.",
+
+  "account.save_profile": "Save changes",
+  "account.profile_saved": "Account updated",
+  "account.username_fixed": "Your username cannot be changed.",
+  "account.oidc_not_linked": "Not linked",
+  "account.oidc_unlink": "Unlink SSO",
+  "account.oidc_unlink_confirm": "Unlink this account from SSO? You will be signed out.",
+  "account.oidc_unlink_blocked": "Add an allowed password or passkey before unlinking SSO.",
+  "account.oidc_unavailable": "An administrator must configure an available SSO provider in Access before you can link your account.",
+
   "access.policy_oidc_totp": "Require TOTP after SSO",
   "access.policy_oidc_totp_help": "Prompt for a local authenticator code after the identity provider signs the user in. This can be required for SSO even when TOTP is optional for other sign-in methods.",
   "access.policy_oidc_passkey": "Require a passkey after SSO",

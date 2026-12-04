@@ -704,12 +704,12 @@ input:disabled, input[readonly], textarea:disabled, textarea[readonly], select:d
 .transfer-grid dt { color: var(--muted); font-size: 0.85em; }
 .transfer-grid dd { margin: 0; overflow-wrap: anywhere; }
 
-.account-identity { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 16px; margin: 0; }
-.account-identity dt { font-size: .85rem; color: var(--muted); margin-bottom: 4px; }
-.account-identity dd { margin: 0; overflow-wrap: anywhere; }
+.account-profile-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.account-profile-email, .account-profile-actions { grid-column: 1 / -1; }
+.account-profile-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+@media (max-width: 600px) { .account-profile-form { grid-template-columns: minmax(0, 1fr); } }
 .security-setup { width: min(100%, 760px); }
 .security-setup .page-view { padding: 0; }
 
 .authentication-policy-fields { display: grid; gap: 16px; }
 .authentication-policy-option { display: grid; gap: 5px; }
-.authentication-policy-option p { margin: 0; padding-inline-start: 28px; }

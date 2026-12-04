@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../api";
 import type { AuthenticationPolicy, User } from "../types";
-import { Checkbox } from "./Controls";
+import { Checkbox, InfoPopover } from "./Controls";
 import { useSecurityVerification } from "./SecurityVerification";
 
 export function AuthenticationPolicyPanel({user, demoMode, onDirtyChange, toast}: {
@@ -31,8 +31,7 @@ export function AuthenticationPolicyPanel({user, demoMode, onDirtyChange, toast}
     {key:"oidc_require_passkey",label:"access.policy_oidc_passkey",help:"access.policy_oidc_passkey_help"},
   ];
   return <section className="card form-section" aria-label={t("access.authentication_policy")}>
-    <h3>{t("access.authentication_policy")}</h3>
-    <p className="small muted">{t("access.authentication_policy_help")}</p>
+    <div className="field-label-row"><h3>{t("access.authentication_policy")}</h3><InfoPopover title={t("access.authentication_policy")} text={`${t("access.authentication_policy_help")} ${t("access.policy_enrollment_help")}`} /></div>
     {error && <p className="err-banner" role="alert">{error}</p>}
     {draft && <form className="authentication-policy-fields" onSubmit={async (event) => {
       event.preventDefault(); setBusy(true); setError("");
@@ -45,10 +44,8 @@ export function AuthenticationPolicyPanel({user, demoMode, onDirtyChange, toast}
       finally {setBusy(false);}
     }}>
       {fields.map(({key,label,help}) => <div key={key} className="authentication-policy-option">
-        <Checkbox checked={draft[key]} disabled={busy || demoMode} label={t(label)} onChange={(checked) => setDraft({...draft,[key]:checked})} />
-        <p className="small muted">{t(help)}</p>
+        <div className="field-label-row"><Checkbox checked={draft[key]} disabled={busy || demoMode} label={t(label)} onChange={(checked) => setDraft({...draft,[key]:checked})} /><InfoPopover title={t(label)} text={t(help)} /></div>
       </div>)}
-      <p className="small muted">{t("access.policy_enrollment_help")}</p>
       <div className="modal-actions"><button type="submit" className="btn btn-primary" disabled={demoMode || busy || !dirty}>{t("settings.save")}</button></div>
     </form>}
     {dialog}

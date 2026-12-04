@@ -90,7 +90,7 @@ func TestOIDCRequiredFactorsAndFreshProviderVerification(t *testing.T) {
 	}
 	// The Strict session cookie is absent on cross-site callbacks. The route's
 	// matching Lax state cookie supplies browser binding; the stored session lives.
-	if reauth, err := svc.ValidateOIDCBrowser(parsed.Query().Get("state"), loginRequest("", nil)); err != nil || !reauth {
+	if reauth, err := svc.ValidateOIDCBrowser(parsed.Query().Get("state"), loginRequest("", nil)); err != nil || reauth != "reauth" {
 		t.Fatalf("cross-site callback failed: %v", err)
 	}
 	if _, _, _, err := callback(target, "different-subject", time.Now().Unix()); err == nil {

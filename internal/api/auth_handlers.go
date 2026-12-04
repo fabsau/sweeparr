@@ -196,22 +196,32 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 			return
 		}
 		http.SetCookie(w, &http.Cookie{Name: "sweeparr_oidc_state", Value: "", Path: "/api/auth/oidc", MaxAge: -1, HttpOnly: true, Secure: r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https", SameSite: http.SameSiteLaxMode})
-		reauthenticated, validationErr := authSvc.ValidateOIDCBrowser(state, r)
+		purpose, validationErr := authSvc.ValidateOIDCBrowser(state, r)
 		if validationErr != nil {
 			writeErr(w, http.StatusUnauthorized, validationErr.Error())
 			return
 		}
+		if r.URL.Query().Get("error") != "" {
+			authSvc.CancelOIDCFlow(state)
+			if purpose != "login" {
+				http.Redirect(w, r, "/account?oidc_error="+url.QueryEscape("SSO was cancelled or rejected by the provider"), http.StatusFound)
+			} else {
+				http.Redirect(w, r, "/?auth_error=1", http.StatusFound)
+			}
+			return
+		}
+
 		_, tok, linked, remember, err := authSvc.HandleOIDCCallback(r.Context(), r.URL.Query().Get("state"), r.URL.Query().Get("code"), clientIP(r), r.UserAgent())
 		if err != nil {
 			slog.Warn("oidc callback authentication failed", "error", err, "remote_ip", clientIP(r))
-			if linked {
+			if purpose != "login" {
 				http.Redirect(w, r, "/account?oidc_error="+url.QueryEscape(err.Error()), http.StatusFound)
 				return
 			}
 			http.Redirect(w, r, "/?auth_error=SSO+authentication+failed", http.StatusFound)
 			return
 		}
-		if reauthenticated {
+		if purpose == "reauth" {
 			http.Redirect(w, r, "/account?security_verified=1", http.StatusFound)
 			return
 		}
@@ -236,23 +246,61 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 			writeJSON(w, http.StatusOK, map[string]any{"user": auth.UserFromContext(r.Context())})
 		})
 
+		r.Patch("/api/auth/profile", func(w http.ResponseWriter, r *http.Request) {
+			var req struct {
+				DisplayName *string `json:"display_name"`
+				Email       *string `json:"email"`
+			}
+			decoder := json.NewDecoder(r.Body)
+			decoder.DisallowUnknownFields()
+			if err := decoder.Decode(&req); err != nil {
+				writeErr(w, http.StatusBadRequest, "Only display name and email can be updated")
+				return
+			}
+			updated, err := authSvc.UpdateProfile(auth.UserFromContext(r.Context()).ID, req.DisplayName, req.Email)
+			if err != nil {
+				writeErr(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"user": updated})
+		})
+
 		r.Get("/api/auth/oidc/link", func(w http.ResponseWriter, r *http.Request) {
 			u := auth.UserFromContext(r.Context())
+			if err := authSvc.RequireRecentVerification(r); err != nil {
+				writeErr(w, http.StatusForbidden, err.Error())
+				return
+			}
 			redir, err := authSvc.BeginOIDCLink(u.ID)
 			if err != nil {
 				writeErr(w, http.StatusBadRequest, err.Error())
 				return
 			}
-			if err := authSvc.RequireRecentVerification(r); err != nil {
-				writeErr(w, http.StatusForbidden, err.Error())
-				return
-			}
+
 			if err := authSvc.BindOIDCFlow(redir, r, false); err != nil {
 				writeErr(w, http.StatusForbidden, err.Error())
 				return
 			}
 			setOIDCStateCookie(w, r, redir)
 			http.Redirect(w, r, redir, http.StatusFound)
+		})
+
+		r.Delete("/api/auth/oidc/link", func(w http.ResponseWriter, r *http.Request) {
+			user := auth.UserFromContext(r.Context())
+			if err := authSvc.RequireRecentVerification(r); err != nil {
+				writeErr(w, http.StatusForbidden, err.Error())
+				return
+			}
+			if !user.PasswordSignInAllowed && !user.PasskeySignInAllowed {
+				writeErr(w, http.StatusBadRequest, "Add an allowed password or passkey before unlinking SSO")
+				return
+			}
+			if err := database.RevokeUserOIDC(user.ID); err != nil {
+				writeErr(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			authSvc.ClearSessionCookie(w, r)
+			writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 		})
 
 		r.Get("/api/auth/oidc/reauth", func(w http.ResponseWriter, r *http.Request) {
