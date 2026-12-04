@@ -393,12 +393,27 @@ export interface components {
             url: string;
             username: string;
         };
+        TransferErrorRule: {
+            cooldown_minutes: number;
+            count: number;
+            pattern: string;
+            window_seconds: number;
+        };
         TransferMapping: {
+            after_upload_task: string;
+            check_interval_minutes: number;
             destination: string;
+            error_rules: components["schemas"]["TransferErrorRule"][] | null;
             exclude: string[] | null;
+            rclone_options: {
+                [key: string]: string | number | boolean;
+            } | null;
             remote: string;
+            remove_empty_dir_depth: number;
             service_accounts: string[] | null;
             source: string;
+            start_size_gib: number;
+            unthrottled: boolean;
             verified_remote_mount: string;
         };
         TransferPolicy: {
@@ -406,15 +421,17 @@ export interface components {
                 from_hour: number;
                 until_hour: number;
             } | null;
+            ignore_local_streams: boolean;
             maintenance: components["schemas"]["TransferTask"][] | null;
             mappings: components["schemas"]["TransferMapping"][] | null;
             max_attempts: number;
             minimum_age_seconds: number;
+            quota_cooldown_minutes: number;
+            stall_timeout_seconds: number;
             stream_limits: components["schemas"]["TransferRate"][] | null;
         };
         TransferRate: {
             download_kibps: number;
-            rdt_download_mibps: number;
             streams: number;
             torrent_upload_kibps: number;
             upload_kibps: number;
@@ -426,14 +443,17 @@ export interface components {
             } | null;
             download_clients: components["schemas"]["DownloadClient"][] | null;
             enabled: boolean;
+            ignore_local_streams: boolean;
             maintenance: components["schemas"]["TransferTask"][] | null;
             mappings: components["schemas"]["TransferMapping"][] | null;
             max_attempts: number;
             minimum_age_seconds: number;
+            quota_cooldown_minutes: number;
             rclone_password_file: string;
             rclone_url: string;
             rclone_user: string;
             staging_dir: string;
+            stall_timeout_seconds: number;
             stream_limits: components["schemas"]["TransferRate"][] | null;
         } | null;
         TransferSettingsResponse: {
@@ -444,11 +464,15 @@ export interface components {
             allow_tree_deletes: boolean;
             dry_run: boolean;
             every_minutes: number;
+            exclude: string[] | null;
             kind: string;
             marker_dir: string;
             max_deletes: number;
             mirror: boolean;
             name: string;
+            rclone_options: {
+                [key: string]: string | number | boolean;
+            } | null;
             source: {
                 prefix: string;
                 remote: string;

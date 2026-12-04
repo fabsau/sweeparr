@@ -586,11 +586,25 @@ input:focus, select:focus { outline: none; border-color: var(--accent); }
 @keyframes toast-progress { to { transform: scaleX(0); } }
 @media (prefers-reduced-motion: reduce) { .toast-progress { display: none; } }
 
-.table-tools { flex-wrap: wrap; }
+.table-tools { flex: 0 0 auto; flex-wrap: wrap; gap: 6px; margin-left: auto; }
 .table-tools a { text-decoration: none; }
-.time-range-control { min-width: 90px; }
+.table-tools .select-menu-wrap.time-range-control { width: auto; flex: 0 0 auto; min-width: 0; max-width: 150px; }
+.explorer-toolbar > input { min-width: 140px; width: 0; }
+@media (max-width: 540px) {
+  .explorer-toolbar > input { flex-basis: 100%; width: 100%; }
+  .table-tools { margin-left: 0; max-width: 100%; }
+}
 .time-range-column .select-menu-value,
 .time-range-column .select-menu-chevron { display: none; }
 .time-range-column .select-menu-btn { padding: 3px 4px; min-height: 0; }
 th[data-column="select"] .data-table-heading { flex-wrap: nowrap; justify-content: center; gap: 2px; }
 th[data-column="select"] .table-drag-handle { width: 12px; }
+
+@media (max-width: 540px) {
+  .table-tools { flex-wrap: nowrap; gap: 5px; }
+  .table-tools .table-reset-label, .table-tools .table-columns-wrap button > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .table-tools .btn { padding-inline: 7px; }
+  .table-tools .time-range-control { max-width: 110px; }
+  .table-action-cell .btn { font-size: 0; gap: 0; padding: 6px; }
+  .table-action-cell .action-group { flex-wrap: wrap; gap: 4px; }
+}

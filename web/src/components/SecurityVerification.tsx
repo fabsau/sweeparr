@@ -46,7 +46,7 @@ export function useSecurityVerification(user: User) {
       <p className="small muted">{t("auth.verify_identity_help")}</p>
       {error && <div role="alert" className="err-banner">{error}</div>}
       {user.has_password && <label className="field"><span>{t("security.current_pw")}</span>
-        <input type="password" name="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} maxLength={128} required autoFocus />
+        <input type="password" name="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} maxLength={256} required autoFocus />
       </label>}
       {user.totp_enabled && <label className="field"><span>{t("auth.mfa_code")}</span>
         <input name="one-time-code" autoComplete="one-time-code" inputMode="numeric" value={code} onChange={(e) => setCode(sanitizeDigits(e.target.value,6))} maxLength={6} required />

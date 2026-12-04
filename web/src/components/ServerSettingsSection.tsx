@@ -31,6 +31,7 @@ export function MediaServersCard({
   canScan,
   iacLocked,
   addButton,
+  connectionEditor,
   onSelectServer,
   onChangeCfg,
   onLibrariesDiscovered,
@@ -40,6 +41,7 @@ export function MediaServersCard({
   canScan: boolean;
   iacLocked?: boolean;
   addButton?: ReactNode;
+  connectionEditor?: (server: ServerSummary) => ReactNode;
   onSelectServer: (id: string) => void;
   onChangeCfg: (updater: (prev: ScannerConfig) => ScannerConfig) => void;
   onLibrariesDiscovered: (libs: LibrarySummary[]) => void;
@@ -79,6 +81,7 @@ export function MediaServersCard({
                 </div>
               </div>
               <div className="action-group">
+                {connectionEditor?.(s)}
                 {!isCurrent && (
                   <button type="button" className="btn btn-xs btn-primary" onClick={() => onSelectServer(s.id)}>
                     <ArrowLeftRight size={12} aria-hidden="true" />

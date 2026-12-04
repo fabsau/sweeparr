@@ -5,7 +5,7 @@ import { api } from "../api";
 import type { VersionInfo } from "../types";
 import { useLocaleFormat } from "../utils/format";
 import { safeExternalURL } from "../utils/sanitize";
-import { SelectMenu } from "./Controls";
+import { Checkbox, SelectMenu } from "./Controls";
 import { ModalShell } from "./Modals";
 
 type ReleaseNotesEntry = {
@@ -74,6 +74,9 @@ export function VersionStatus({
   const [history, setHistory] = useState<ReleaseNotesEntry[]>([]);
   const [historyError, setHistoryError] = useState(false);
   const [selectedVersion, setSelectedVersion] = useState("");
+  const [includePrereleases, setIncludePrereleases] = useState(false);
+  const [channel, setChannel] = useState("stable");
+  const historyChannel = includePrereleases ? channel : "stable";
   const [historyRevision, refreshHistory] = useState(0);
   const close = useCallback(() => setOpen(false), []);
   const enabled = Boolean(info.update_check_enabled);
@@ -94,15 +97,15 @@ export function VersionStatus({
     if (!open || !verified || !canManage) return;
     let active = true;
     setHistoryError(false);
-    void api<ReleaseNotesEntry[]>("/api/admin/update-check/history").then((entries) => {
-      if (active) setHistory(entries.slice(0, 10));
+    void api<ReleaseNotesEntry[]>(`/api/admin/update-check/history?channel=${historyChannel}`).then((entries) => {
+      if (active) { setHistory(entries.slice(0, 10)); setSelectedVersion(entries[0]?.version || ""); }
     }).catch(() => {
       if (active) setHistoryError(true);
     });
     return () => { active = false; };
-  }, [open, verified, canManage, historyRevision]);
+  }, [open, verified, canManage, historyRevision, historyChannel]);
   const latest: ReleaseNotesEntry = { ...info, version: info.latest_version };
-  const entry = history.find((release) => release.version === selectedVersion && release.version !== latest.version) ?? latest;
+  const entry = history.find((release) => release.version === selectedVersion) ?? (historyChannel === "stable" ? latest : history[0]) ?? {version: ""};
   const published = entry.published_at && !entry.published_at.startsWith("0001")
     ? fmtDateTime(Date.parse(entry.published_at) / 1000) : "";
   const checked = info.checked_at ? fmtDateTime(Date.parse(info.checked_at) / 1000) : "";
@@ -174,12 +177,17 @@ export function VersionStatus({
                 <h4>{t("updates.changelog")}</h4>
                 {published && <span className="small muted">{published}</span>}
               </div>
-              {history.length > 1 && <SelectMenu ariaLabel={t("updates.history")} value={entry.version}
-                onChange={setSelectedVersion} options={[latest, ...history.filter((release) => release.version !== latest.version)]
+              <div className="action-group release-channel-controls">
+                <Checkbox checked={includePrereleases} label={t("updates.include_prereleases")} onChange={setIncludePrereleases} />
+                {includePrereleases && <SelectMenu compact ariaLabel={t("updates.channel")} value={channel} onChange={(value) => {setHistory([]); setSelectedVersion("");setChannel(value);}}
+                  options={["stable", "nightly", "dev"].map((value) => ({value, label: t(`updates.${value}_badge`)}))} />}
+              </div>
+              {history.length > 0 && <SelectMenu ariaLabel={t("updates.history")} value={entry.version}
+                onChange={setSelectedVersion} options={history
                   .map((release) => ({ value: release.version, label: release.version }))} />}
               {historyError && <p className="muted small" role="status">{t("updates.history_unavailable")}</p>}
               {entry.changelog ? <ReleaseNotes text={entry.changelog} /> : <p className="muted small">{t("updates.no_notes")}</p>}
-              {link && <a className="btn btn-sm btn-ghost" href={link} target="_blank" rel="noopener noreferrer">
+              {entry.version && link && <a className="btn btn-sm btn-ghost" href={link} target="_blank" rel="noopener noreferrer">
                 <ExternalLink size={14} aria-hidden="true" /> {t("updates.github")}
               </a>}
             </section>

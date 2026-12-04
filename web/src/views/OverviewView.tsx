@@ -1,10 +1,11 @@
+import { withFeedback } from "../utils/actions";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Clock, Pause, Play, RefreshCw, RotateCcw, ShieldBan, SkipForward, Square } from "lucide-react";
-import { formatItemTitle, serverApi } from "../api";
+import { Pause, Play, RefreshCw, RotateCcw, Square } from "lucide-react";
+import { serverApi } from "../api";
 import { InfoPopover } from "../components/Controls";
 import { ActionMenu } from "../components/ActionMenu";
-import { ScanStats } from "../components/ScanStats";
+import { EngineOperations } from "../components/EngineOperations";
 import { CAP_DEFS, MediaExplorer } from "../components/MediaExplorer";
 import { useLocaleFormat } from "../utils/format";
 import type { CapStat, ServerStatus } from "../types";
@@ -98,7 +99,6 @@ export function OverviewView({
 
   const { daemon, plex, drive_budget, totals, libraries } = status;
   const parked = totals.exhausted + totals.retry + totals.blocked;
-  const scanSummary = daemon.scan_summary || { completed: 0, retries: 0, failed: 0 };
   const pendingTriggers = daemon.pending_triggers || [];
 
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
@@ -136,13 +136,13 @@ export function OverviewView({
 
   async function pauseFor(mins: number) {
     await serverApi(serverId, "/control/pause", "POST", { duration_minutes: mins });
-    toast(mins > 0 ? `Paused for ${mins} min` : "Paused indefinitely");
+    toast(t("overview.pause_done"));
     onRefreshStatus();
   }
 
   async function resume() {
     await serverApi(serverId, "/control/resume", "POST");
-    toast("Scanner resumed");
+    toast(t("overview.resume_done"));
     onRefreshStatus();
   }
 
@@ -154,12 +154,6 @@ export function OverviewView({
           <div className="card-head">
             <div className="engine-head-left">
               <span className="card-label">{t("overview.scanner_engine")}</span>
-              <span className={`status-pill st-${daemon.state}`}>{daemon.state === "disconnected" ? t("status.disconnected") : daemon.state.toUpperCase()}</span>
-              {pauseCountdown && status.plex.connected && (
-                <span className="badge st-paused mono" title={t("overview.pause_duration")}>
-                  {pauseCountdown}
-                </span>
-              )}
             </div>
             {canScan && (
               <ActionMenu>{(close) => <>
@@ -181,7 +175,7 @@ export function OverviewView({
                       </>
                     )}
                     {daemon.paused ? (
-                      <button type="button" role="menuitem" className="dropdown-item menu-icon-item" onClick={() => { close(); void resume(); }}>
+                      <button type="button" role="menuitem" className="dropdown-item menu-icon-item" onClick={() => { close(); void withFeedback(resume, toast)(); }}>
                         <Play size={13} aria-hidden="true" />
                         <span>{t("overview.resume")}</span>
                       </button>
@@ -195,42 +189,30 @@ export function OverviewView({
                               type="button"
                               role="menuitem"
                               className="btn btn-xs btn-ghost"
-                              onClick={() => { close(); void pauseFor(m); }}
+                              onClick={() => { close(); void withFeedback(() => pauseFor(m), toast)(); }}
                             >
                               {m >= 60 ? `${fmtNum(m / 60)}h` : `${fmtNum(m)}m`}
                             </button>
                           ))}
                           <button type="button" role="menuitem" className="btn btn-xs btn-ghost pause-until-resume"
-                            aria-label={t("overview.pause")} onClick={() => { close(); void pauseFor(0); }}>
+                            aria-label={t("overview.pause")} onClick={() => { close(); void withFeedback(() => pauseFor(0), toast)(); }}>
                             ∞
                           </button>
                         </div>
                       </>
                     )}
                     <div className="menu-divider" />
-                    {daemon.current_item && <div className="action-menu-context">
-                      <div className="small muted">{t("queue.active_heading")}</div>
-                      <strong className="cell-ellipsis" title={formatItemTitle(daemon.current_item)}>{formatItemTitle(daemon.current_item)}</strong>
-                      <div className="action-group">
-                        <button type="button" role="menuitem" className="btn btn-xs" onClick={() => { close(); onConfirmSkip(); }}>
-                          <SkipForward size={13} aria-hidden="true" />{t("overview.skip_current")}
-                        </button>
-                        <button type="button" role="menuitem" className="btn btn-xs" onClick={() => { close(); onConfirmIgnoreCurrent(); }}>
-                          <ShieldBan size={13} aria-hidden="true" />{t("overview.ignore_current")}
-                        </button>
-                      </div>
-                    </div>}
                     {parked > 0 && (
                       <button
                         type="button"
                         role="menuitem"
                         className="dropdown-item menu-icon-item"
-                        onClick={async () => {
+                        onClick={withFeedback(async () => {
                           close();
                           await serverApi(serverId, "/control/reset-retries", "POST", {});
-                          toast("Reset failed/retry items");
+                          toast(t("overview.retry_done"));
                           onRefreshStatus();
-                        }}
+                        }, toast)}
                       >
                         <RotateCcw size={13} aria-hidden="true" />
                         <span>{t("overview.retry_failed", { count: fmtNum(parked) as unknown as number })}</span>
@@ -253,14 +235,8 @@ export function OverviewView({
             )}
           </div>
 
-          {status.uploads?.summary && <div className="priority-row table-selection-bar">
-            <a href="/activity/uploads" onClick={onNavigateUploads} className="btn btn-xs">{t("nav.uploads")}</a>
-            <span className="badge st-pending">{t("upload.status.waiting_scan")} · {fmtNum(status.uploads.summary.waiting)}</span>
-            <span className="badge st-queued">{t("upload.status.queued")} · {fmtNum(status.uploads.summary.pending)}</span>
-            <span className="badge st-active">{t("upload.status.uploading")} · {fmtNum(status.uploads.summary.active)}</span>
-          </div>}
-
-          <ScanStats summary={scanSummary} onSelect={(state) => onNavigateHistory(state === "exhausted" ? "failed" : state)} />
+          <EngineOperations status={status} serverId={serverId} canScan={canScan} elapsed={activeElapsed} pauseCountdown={pauseCountdown}
+            onSkip={onConfirmSkip} onBlock={onConfirmIgnoreCurrent} onHistory={onNavigateHistory} onTransfers={onNavigateUploads} toast={toast} />
 
           {pendingTriggers.length > 0 && (
             <div className="engine-subbox">
@@ -270,11 +246,11 @@ export function OverviewView({
                   <button
                     type="button"
                     className="btn btn-xs btn-ghost"
-                    onClick={async () => {
+                    onClick={withFeedback(async () => {
                       await serverApi(serverId, "/arr-triggers/flush", "POST");
                       toast(t("arr.flushed_toast"));
                       onRefreshStatus();
-                    }}
+                    }, toast)}
                   >
                     <Play size={11} aria-hidden="true" />
                     <span>{t("arr.flush_now")}</span>
@@ -300,24 +276,6 @@ export function OverviewView({
                   </div>
                 );
               })}
-            </div>
-          )}
-
-          {daemon.current_item && (
-            <div className="engine-subbox">
-              <div className="engine-subhead">
-                <span className="subbox-label">{t("queue.currently_scanning")}</span>
-                {activeElapsed && (
-                  <span className="badge st-active tabular-nums">
-                    <Clock size={11} aria-hidden="true" />
-                    <span>{activeElapsed}</span>
-                  </span>
-                )}
-              </div>
-              <div className="small">
-                <strong>{formatItemTitle(daemon.current_item)}</strong>{" "}
-                <span className="muted">({daemon.current_item.library})</span>
-              </div>
             </div>
           )}
 
@@ -385,22 +343,6 @@ export function OverviewView({
               })}
             </div>
           )}
-
-          <div className="engine-subbox">
-            <div className="engine-subhead">
-              <span className="subbox-label">{t("overview.queue")}</span>
-            </div>
-            <div className="small">
-              {daemon.next_up ? (
-                <>
-                  {t("overview.up_next")} <strong>{daemon.next_up.title}</strong>{" "}
-                  <span className="muted">({daemon.next_up.library})</span>
-                </>
-              ) : (
-                <span className="muted">{t("overview.all_caught_up")}</span>
-              )}
-            </div>
-          </div>
 
           <div className="engine-subbox">
             <div className="engine-subhead">

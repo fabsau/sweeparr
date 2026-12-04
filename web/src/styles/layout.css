@@ -713,3 +713,15 @@ input:disabled, input[readonly], textarea:disabled, textarea[readonly], select:d
 
 .authentication-policy-fields { display: grid; gap: 16px; }
 .authentication-policy-option { display: grid; gap: 5px; }
+
+.hero-grid { align-items: start; }
+.engine-operations { display: flex; flex-direction: column; gap: 12px; }
+.operation-panel { border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-subtle); padding: 14px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.operation-title { display: inline-flex; gap: 8px; align-items: center; margin: 0; font-size: 13px; font-weight: 600; }
+.operation-current { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+.operation-current strong, .operation-next strong { overflow-wrap: anywhere; }
+.operation-next { border-top: 1px solid var(--border); padding-top: 10px; }
+.operation-metrics { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 8px; }
+.operation-metric { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; font-size: 11px; color: var(--muted); }
+.operation-link { align-self: flex-end; text-decoration: none; }
+@media (max-width: 420px) { .operation-metrics { grid-template-columns: repeat(2,minmax(0,1fr)); } }

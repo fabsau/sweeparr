@@ -1,3 +1,4 @@
+import { withFeedback } from "../utils/actions";
 import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -171,6 +172,7 @@ export function QueueView({
   const [logTotalPages, setLogTotalPages] = useState(1);
 
   // Confirmation modal state
+  useEffect(() => { if (lastAction) toast(lastAction.message); }, [lastAction]);
   const [confirmAction, setConfirmAction] = useState<null | "clear_history" | "retry_all" | "clear_blocklist" | "clear_logs">(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
 
@@ -454,6 +456,8 @@ export function QueueView({
       }
       setConfirmAction(null);
       void loadActivityCounts();
+    } catch (reason) {
+      toast((reason as Error).message);
     } finally {
       setConfirmBusy(false);
     }
@@ -670,12 +674,12 @@ export function QueueView({
   const historyLayout = useTableLayout("history-capabilities", [
     ...(canScan ? [historySelection.column] : []),
     { id: "time", label: t("logs.col_time"), width: 130, tablet: true, sort: sortBy("finished", "desc"), time: timeFilter(histSince, setHistSince, setHistPage) },
-    { id: "title", label: t("explorer.col.title"), width: 170, mobile: true, sort: sortBy("title"), textFilter: historyText.filter("title") },
+    { id: "title", label: t("explorer.col.title"), width: 220, mobile: true, sort: sortBy("title"), textFilter: historyText.filter("title") },
     { id: "library", label: t("explorer.col.library"), width: 100, tablet: true, sort: sortBy("library"),
       filter: filter(libOptions, histLibs, setHistLibs, setHistPage) },
-    { id: "status", label: t("explorer.col.status"), width: 165, mobile: true, sort: sortBy("status"),
+    { id: "status", label: t("explorer.col.status"), width: 110, mobile: true, sort: sortBy("status"),
       filter: filter([...statusOptions(["complete", "retry", "exhausted"]), { value: "error", label: t("queue.info_error") }], histStatuses, setHistStatuses, setHistPage) },
-    { id: "capability", label: t("explorer.col.capabilities"), width: 185, mobile: true, sort: sortBy("missing"),
+    { id: "capability", label: t("explorer.col.capabilities"), width: 185, tablet: true, sort: sortBy("missing"),
       filter: {
         options: capOptions.flatMap((cap) => [
           { value: `added:${cap.value}`, label: `+ ${cap.label}` },
@@ -691,7 +695,7 @@ export function QueueView({
     { id: "duration", label: t("queue.col_duration"), width: 85, sort: sortBy("duration","desc") },
     { id: "size", label: t("explorer.col.size"), width: 75, hidden: true, sort: sortBy("size","desc") },
     { id: "source", label: t("table.actor"), width: 115, sort: sortBy("source"), textFilter: historyText.filter("actor") },
-    ...(canScan ? [{ id: "actions", label: t("explorer.col.actions"), width: 140, tablet: true }] : []),
+    ...(canScan ? [{ id: "actions", label: t("explorer.col.actions"), width: 140, tablet: true, mobile: true }] : []),
   ]);
 
   const queueLayout = useTableLayout("queue", [
@@ -705,7 +709,7 @@ export function QueueView({
       filter: filter(capOptions, queueCaps, setQueueCaps) },
     { id: "actor", label: t("table.actor"), width: 105, sort: sortBy("actor"), textFilter: queueText.filter("actor") },
     { id: "size", label: t("explorer.col.size"), width: 80, sort: sortBy("size","desc") },
-    ...(canScan ? [{ id: "actions", label: t("explorer.col.actions"), width: 180, tablet: true }] : []),
+    ...(canScan ? [{ id: "actions", label: t("explorer.col.actions"), width: 140, tablet: true, mobile: true }] : []),
   ]);
   const blockLayout = useTableLayout("blocklist", [
     ...(canScan ? [blockSelection.column] : []),
@@ -716,7 +720,7 @@ export function QueueView({
     { id: "capability", label: t("explorer.col.capabilities"), width: 170, tablet: true, sort: sortBy("capability"),
       filter: filter(capOptions, blockCaps, setBlockCaps, setBlockPage) },
     { id: "actor", label: t("queue.col_blocklisted_by"), width: 115, sort: sortBy("actor"), textFilter: blockText.filter("actor") },
-    ...(canScan ? [{ id: "actions", label: t("explorer.col.actions"), width: 120, tablet: true }] : []),
+    ...(canScan ? [{ id: "actions", label: t("explorer.col.actions"), width: 120, tablet: true, mobile: true }] : []),
   ]);
   const logLayout = useTableLayout("logs", [
     { id: "time", label: t("logs.col_time"), width: 130, tablet: true, sort: sortBy("ts","desc"), time: timeFilter(logSince, setLogSince, setLogPage) },
@@ -846,10 +850,10 @@ export function QueueView({
                   <button
                     type="button"
                     className="btn btn-sm btn-primary"
-                    onClick={async () => {
+                    onClick={withFeedback(async () => {
                       await serverApi(serverId, "/arr-triggers/flush", "POST");
                       toast(t("arr.flushed_toast"));
-                    }}
+                    }, toast)}
                   >
                     <RefreshCw size={13} aria-hidden="true" />
                     <span>{t("arr.flush_now")}</span>
@@ -987,18 +991,18 @@ export function QueueView({
                               {formatActor(it.queued_by)}
                             </td>,
                             size: <td key="size" className="tabular-nums">{fmtBytes(it.bytes)}</td>,
-                            actions: <td key="actions">
+                            actions: <td key="actions" className="table-action-cell">
                               <div className="action-group">
                                 {it.queuePos > 1 && (
                                   <button
                                     type="button"
                                     className="btn btn-xs btn-primary"
                                     title={t("queue.move_to_top")}
-                                    onClick={async () => {
+                                    onClick={withFeedback(async () => {
                                       await serverApi(serverId, "/queue/move-top", "POST", { key: it.key });
                                       toast(`Moved ${it.title} to top`);
                                       void loadQueue();
-                                    }}
+                                    }, toast)}
                                   >
                                     <ArrowUpToLine size={12} aria-hidden="true" />
                                     <span>{t("queue.move_to_top")}</span>
@@ -1007,12 +1011,12 @@ export function QueueView({
                                 <button
                                   type="button"
                                   className="btn btn-xs btn-primary"
-                                  onClick={async () => {
+                                  onClick={withFeedback(async () => {
                                     await serverApi(serverId, "/items/skip", "POST", { key: it.key, skip: true });
                                     setLastAction({ message: t("activity.blocked_result", { title: it.title }), tab: "blocklist" });
                                     void loadQueue();
                                     void loadBlocklist();
-                                  }}
+                                  }, toast)}
                                 >
                                   <ShieldBan size={12} aria-hidden="true" />
                                   <span>{t("explorer.skip")}</span>
@@ -1139,18 +1143,18 @@ export function QueueView({
                       duration: <td className="tabular-nums" key="duration">{formatDurationMs(h.duration_ms)}</td>,
                       size: <td className="tabular-nums" key="size">{h.bytes ? fmtBytes(h.bytes) : "—"}</td>,
                       source: <td className="cell-ellipsis" title={formatActor(h.queued_by)} key="source">{formatActor(h.queued_by)}</td>,
-                      actions: <td key="actions">
+                      actions: <td key="actions" className="table-action-cell">
                         <div className="action-group" style={{ gap: 6 }}>
                           {canRetry && (
                             <button
                               type="button"
                               className="btn btn-xs btn-primary"
-                              onClick={async () => {
+                              onClick={withFeedback(async () => {
                                 await serverApi(serverId, "/control/reset-retries", "POST", { keys: [h.item_key] });
                                 await serverApi(serverId, "/items/enqueue", "POST", { keys: [h.item_key], front: true });
                                 setLastAction({ message: t("activity.retry_result", { title: h.title }), tab: "queue" });
                                 void loadQueue();
-                              }}
+                              }, toast)}
                             >
                               <RotateCcw size={12} aria-hidden="true" />
                               <span>{t("explorer.retry")}</span>
@@ -1159,14 +1163,14 @@ export function QueueView({
                           {!h.blocklisted && <button
                             type="button"
                             className="btn btn-xs btn-primary"
-                            onClick={async () => {
+                            onClick={withFeedback(async () => {
                               await serverApi(serverId, "/items/skip", "POST", { key: h.item_key, skip: true });
                               setLastAction({ message: t("activity.blocked_result", { title: h.title }), tab: "blocklist" });
                               setHistory((rows) => rows.map((row) => row.item_key === h.item_key ? { ...row, blocklisted: true } : row));
                               void loadActivityCounts();
                               void loadBlocklist();
                               void loadQueue();
-                            }}
+                            }, toast)}
                           >
                             <ShieldBan size={12} aria-hidden="true" />
                             <span>{t("explorer.skip")}</span>
@@ -1197,7 +1201,6 @@ export function QueueView({
         <div className="card form-section">
           <div className="section-head-row">
             <div className="field-label-row">
-              <h3>{t("queue.blocklist_heading", { count: fmtNum(blockTotal) })}</h3>
               <InfoPopover title={t("queue.tab_blocklist")} text={t("queue.blocklist.tip")} />
             </div>
             {canScan && blockTotal > 0 && (
@@ -1262,16 +1265,16 @@ export function QueueView({
                         library: <td key="library" className="cell-ellipsis">{it.library}</td>,
                         capability: <td key="capability">{renderItemCapChips(it)}</td>,
                         actor: <td key="actor" className="cell-ellipsis">{formatActor(it.blocklisted_by)}</td>,
-                        actions: <td key="actions">
+                        actions: <td key="actions" className="table-action-cell">
                           <button
                             type="button"
                             className="btn btn-xs btn-primary"
-                            onClick={async () => {
+                            onClick={withFeedback(async () => {
                               await serverApi(serverId, "/items/skip", "POST", { key: it.key, skip: false });
                               setLastAction({ message: t("activity.unblocked_result", { title: it.title }), tab: "queue" });
                               void loadBlocklist();
                               void loadQueue();
-                            }}
+                            }, toast)}
                           >
                             <ShieldCheck size={12} aria-hidden="true" />
                             <span>{t("explorer.unskip")}</span>

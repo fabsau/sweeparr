@@ -7,7 +7,7 @@ import { Checkbox, MultiSelectFilter, SelectMenu } from "./Controls";
 export function ResetTableButton({ active, onReset }: { active: boolean; onReset: () => void }) {
   const { t } = useTranslation();
   return <button type="button" className={`btn btn-sm ${active ? "btn-primary" : "btn-ghost"}`}
-    disabled={!active} onClick={onReset}><RotateCcw size={13} aria-hidden="true" />{t("explorer.reset_filters")}</button>;
+    aria-label={t("explorer.reset_filters")} title={t("explorer.reset_filters")} disabled={!active} onClick={onReset}><RotateCcw size={13} aria-hidden="true" /><span className="table-reset-label">{t("explorer.reset_filters")}</span></button>;
 }
 
 type TimeRange = { value: string; onChange: (value: string) => void };
@@ -30,12 +30,12 @@ export function TableTools({ layout, reset, time, exportURL }: {
   return <div className="action-group table-tools">
     <ResetTableButton {...reset} />
     {time && <TimeRangeFilter {...time} />}
+    <TableColumnMenu key={layout.key} layout={layout} />
     {exportURL && (["csv", "json"] as const).map((format) => (
       <a key={format} className="btn btn-sm btn-ghost" href={exportURL(format)}>
         <Download size={13} aria-hidden="true" />{format.toUpperCase()}
       </a>
     ))}
-    <TableColumnMenu key={layout.key} layout={layout} />
   </div>;
 }
 
@@ -183,7 +183,7 @@ export function TableColumnMenu({ layout }: { layout: TableLayout }) {
     <div className="table-columns-wrap">
       <button
         type="button" className="btn btn-sm btn-ghost"
-        ref={button} aria-controls={style ? id : undefined} aria-expanded={Boolean(style)}
+        aria-label={t("table.columns")} title={t("table.columns")} ref={button} aria-controls={style ? id : undefined} aria-expanded={Boolean(style)}
         onClick={(event) => {
           if (style) { setStyle(null); return; }
           const rect = event.currentTarget.getBoundingClientRect();

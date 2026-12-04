@@ -36,7 +36,7 @@ import { AuthGate } from "./components/AuthGate";
 import { LanguageMenu, ServerMenu, ThemeMenu } from "./components/Controls";
 import { ConfirmModal, StreamsModal, SyncModal } from "./components/Modals";
 import { type Lang } from "./i18n";
-import type { AuthStatus, ServerStatus, ServerSummary, VersionInfo } from "./types";
+import type { AuthStatus, ServerStatus, ServerSummary, VersionInfo, SettingsCategory } from "./types";
 const AccessView = lazy(() => import("./views/AccessView").then((module) => ({ default: module.AccessView })));
 const AccountView = lazy(() => import("./views/AccountView").then((module) => ({ default: module.AccountView })));
 const ApiDocsView = lazy(() => import("./views/ApiDocsView").then((module) => ({ default: module.ApiDocsView })));
@@ -69,6 +69,12 @@ function viewFromPathname(pathname: string): View {
     return seg;
   }
   return "overview";
+}
+
+const SETTINGS_CATEGORIES: SettingsCategory[] = ["display", "servers", "scanner", "webhooks", "system"];
+function settingsCategoryFromPathname(pathname:string):SettingsCategory {
+  const section=pathname.split("/")[2] as SettingsCategory;
+  return SETTINGS_CATEGORIES.includes(section) ? section : "scanner";
 }
 
 function activityTabFromPathname(pathname: string): ActivityTab {
@@ -129,6 +135,7 @@ function AppInner() {
   useEffect(() => {
     if (authStatus?.authenticated) enableInstalledApp();
   }, [authStatus?.authenticated]);
+  const [settingsCategory,setSettingsCategory] = useState<SettingsCategory>(()=>settingsCategoryFromPathname(window.location.pathname));
   const [loadError, setLoadError] = useState("");
   const [isOnline, setIsOnline] = useState(() => (typeof navigator !== "undefined" ? navigator.onLine : true));
   const [servers, setServers] = useState<ServerSummary[]>([]);
@@ -267,6 +274,7 @@ function AppInner() {
   useEffect(() => {
     const onPop = () => {
       setView(viewFromPathname(window.location.pathname));
+      setSettingsCategory(settingsCategoryFromPathname(window.location.pathname));
       setActivityTab(activityTabFromPathname(window.location.pathname));
     };
     const onOnline = () => setIsOnline(true);
@@ -337,17 +345,24 @@ function AppInner() {
     }
   }
 
-  function navigateTo(next: View, e?: MouseEvent) {
+  function navigateTo(next: View, e?: MouseEvent, category?: SettingsCategory) {
     if (e) {
       if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
       e.preventDefault();
     }
-    if (next === view) return;
+    if (next === view) {
+      if (next === "settings" && category) {
+        setSettingsCategory(category);
+        window.history.pushState({view:next},"",`/settings/${category}`);
+      }
+      return;
+    }
     const commit = () => {
       setHasUnsavedChanges(false);
       setMobileMenuOpen(false);
       setView(next);
-      const targetPath = next === "queue" ? `/activity/${activityTab}` : VIEW_PATHS[next];
+      if(category) setSettingsCategory(category);
+      const targetPath = next === "queue" ? `/activity/${activityTab}` : next === "settings" ? `/settings/${category || settingsCategory}` : VIEW_PATHS[next];
       if (window.location.pathname !== targetPath) {
         window.history.pushState({ view: next }, "", targetPath);
       }
@@ -593,17 +608,6 @@ function AppInner() {
               <span className="brand-title">{t("brand.title")}</span>
             </button>
           </div>
-          <button
-            type="button"
-            className="pill"
-            aria-label={t("a11y.inspect_streams")}
-            onClick={() => setStreamsOpen(true)}
-          >
-            <span className={`dot ${status && !status.plex.connected ? "offline" : (status?.plex.active_streams || 0) > 0 ? "live" : ""}`} aria-hidden="true" />
-            <span className={status && !status.plex.connected ? "offline-text" : "mono"}>
-              {status && !status.plex.connected ? t("status.disconnected") : status?.plex.streams_available === false || !status ? "—" : localeFmt.fmtNum(status.plex.active_streams)}
-            </span>
-          </button>
         </header>
 
       <div
@@ -788,17 +792,20 @@ function AppInner() {
         {serversLoaded && servers.length === 0 && (view === "overview" || view === "queue" || view === "settings") && (
           <div className="card" role="status" style={{ padding: 20 }}>
             <h3 style={{ marginTop: 0 }}>{t("error.no_servers")}</h3>
-            {view === "settings" && isAdmin && <div className="modal-actions"><AddPlexServer demo={Boolean(authStatus.demo_credentials)} enabled={!authStatus.demo_credentials} onAdded={async () => { await refreshServers(); }} /></div>}
+            {view === "settings" && isAdmin && <div className="modal-actions"><AddPlexServer user={authStatus.user} demo={Boolean(authStatus.demo_credentials)} enabled={!authStatus.demo_credentials} onAdded={async () => { await refreshServers(); }} /></div>}
           </div>
         )}
         {["settings", "transfer-settings", "access"].includes(view) && (
           <nav className="tab-bar settings-tabs" aria-label={t("nav.settings")}>
-            {([["settings", "settings.behavior_debug"], ["transfer-settings", "transfers.heading"], ["access", "nav.access"]] as const).map(([target, key]) => (
-              <a key={target} className={`tab-btn ${view === target ? "active" : ""}`} href={VIEW_PATHS[target]}
-                aria-current={view === target ? "page" : undefined} onClick={(event) => navigateTo(target, event)}>{t(key)}</a>
-            ))}
+            {SETTINGS_CATEGORIES.map((category)=><a key={category} className={`tab-btn ${view === "settings" && settingsCategory === category ? "active" : ""}`}
+              href={`/settings/${category}`} aria-current={view === "settings" && settingsCategory === category ? "page" : undefined}
+              onClick={(event)=>navigateTo("settings",event,category)}>{t(`settings.category.${category}`)}</a>)}
+            {([["transfer-settings","transfers.heading"],["access","nav.access"]] as const).map(([target,key])=><a key={target}
+              className={`tab-btn ${view === target ? "active" : ""}`} href={VIEW_PATHS[target]} aria-current={view === target ? "page" : undefined}
+              onClick={(event)=>navigateTo(target,event)}>{t(key)}</a>)}
           </nav>
         )}
+        {!status && servers.length > 0 && (view === "overview" || view === "settings") && <div className="card form-section" role="status">{t("loading.app")}</div>}
         <Suspense fallback={<div className="card" role="status">{t("loading.app")}</div>}>
           {view === "overview" && status && (
             <OverviewView
@@ -846,10 +853,12 @@ function AppInner() {
             />
           )}
           {view === "transfer-settings" && (
-            <TransferSettingsView key={serverId} serverId={serverId} isAdmin={isAdmin} onDirtyChange={setHasUnsavedChanges} toast={toast} />
+            <TransferSettingsView user={authStatus.user} key={serverId} serverId={serverId} isAdmin={isAdmin} onDirtyChange={setHasUnsavedChanges} toast={toast} />
           )}
           {view === "settings" && status && (
             <SettingsView
+              category={settingsCategory}
+              user={authStatus.user}
               key={serverId}
               serverId={serverId}
               servers={servers}
@@ -933,7 +942,8 @@ function AppInner() {
         open={streamsOpen}
         serverId={serverId}
         server={activeServer}
-        sessions={status?.plex.sessions || []}
+        connected={Boolean(status?.plex.connected)}
+        sessions={status?.plex.connected ? status.plex.sessions || [] : []}
         transcodes={status?.plex.active_transcodes || 0}
         onClose={() => setStreamsOpen(false)}
       />

@@ -257,18 +257,18 @@ export function AuthGate({ status, onSuccess }: Props) {
           </div>
         )}
         {status.demo_credentials && (
-          <div className="ro-info-card">
+          <div className="ro-info-card auth-demo-card">
             <strong>{t("auth.demo")}</strong>
             <span className="small">{t("auth.demo_resets")}</span>
             <div className="small">
               {t("auth.username")}: <code>{status.demo_credentials.username}</code>
               {" · "}{t("auth.password")}: <code>{status.demo_credentials.password}</code>
             </div>
-            <button type="button" className="btn btn-sm btn-ghost" onClick={() => {
+            <button type="button" className="btn btn-sm" onClick={() => {
               if (!status.demo_credentials) return;
               setUsername(status.demo_credentials.username);
               setPassword(status.demo_credentials.password);
-            }}>{t("auth.demo_fill")}</button>
+            }}><KeyRound size={14} aria-hidden="true" />{t("auth.demo_fill")}</button>
           </div>
         )}
         {(status.authentication_policy?.password_login_enabled !== false || status.authentication_policy?.allow_direct_passkey !== false) && <label className="field">

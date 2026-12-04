@@ -1,3 +1,4 @@
+import { WifiOff } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -183,6 +184,7 @@ export function StreamsModal({
   serverId,
   server,
   sessions,
+  connected,
   transcodes,
   onClose,
 }: {
@@ -190,6 +192,7 @@ export function StreamsModal({
   serverId: string;
   server?: ServerSummary;
   sessions: SessionInfo[];
+  connected: boolean;
   transcodes: number;
   onClose: () => void;
 }) {
@@ -200,6 +203,7 @@ export function StreamsModal({
 
   return (
     <ModalShell open={open} wide ariaLabel={t("modal.streams_title")} onClose={onClose}>
+      {!connected && <div className="connection-state" role="status"><WifiOff size={28} aria-hidden="true" /><strong>{t("status.disconnected")}</strong><span className="small muted">{t("modal.streams_offline")}</span></div>}
       <div className="action-group">
         <span className="badge st-queued">{t("modal.streams_server", { kind: serverKindLabel, name: serverDisplayName })}</span>
         <span className="muted small">{sessions.length ? t("modal.streams_summary", {

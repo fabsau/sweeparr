@@ -1,3 +1,4 @@
+import { withFeedback } from "../utils/actions";
 import { useEffect, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, Play, RotateCcw, ShieldBan, ShieldCheck, X as XIcon } from "lucide-react";
@@ -225,7 +226,7 @@ export function MediaExplorer({
     filter: filter(libraries.map((l) => ({ value: l.title, label: l.title })), libFilters, setLibFilters) };
   const sizeColumn = { id: "size", label: t("explorer.col.size"), width: 84,
     sort: { asc: "smallest_first", desc: "largest_first", first: "desc" as const } };
-  const actionColumn = { id: "actions", label: t("explorer.col.actions"), width: 140, tablet: true };
+  const actionColumn = { id: "actions", label: t("explorer.col.actions"), width: 140, tablet: true, mobile: true };
   const statusFilter = filter(STATUS_DEFS.map((s) => ({ value: s.value, label: t(s.labelKey) })), statusFilters, setStatusFilters);
   const capabilitiesFilter = filter(sortedCapDefs.map((cap) => ({ value: cap.id, label: t(cap.labelKey) })), capFilters, setCapFilters);
   const groupLayout = useTableLayout("catalog-groups", [
@@ -265,15 +266,6 @@ export function MediaExplorer({
 
         <div className="action-group">
 
-          <TableTools layout={viewMode === "grouped" ? groupLayout : itemLayout} reset={{ active: libFilters.length > 0 || statusFilters.length > 0 || capFilters.length > 0 || columnText.active || search !== "" || sort !== "season_first", onReset: () => {
-                setSearch("");
-                columnText.clear();
-                setLibFilters([]);
-                setStatusFilters([]);
-                setCapFilters([]);
-                setSort("season_first");
-                setPage(1);
-              } }} />
           <button
             type="button"
             className={`btn btn-sm ${viewMode === "flat" ? "btn-primary" : ""}`}
@@ -295,12 +287,15 @@ export function MediaExplorer({
             {t("explorer.grouped")}
           </button>
           <InfoPopover title={t("explorer.view_tip.title")} text={t("explorer.view_tip.text")} />
-          <a className="btn btn-sm btn-ghost" href={exportUrl("csv")} style={{ textDecoration: "none" }}>
-            CSV
-          </a>
-          <a className="btn btn-sm btn-ghost" href={exportUrl("json")} style={{ textDecoration: "none" }}>
-            JSON
-          </a>
+          <TableTools layout={viewMode === "grouped" ? groupLayout : itemLayout} exportURL={exportUrl} reset={{ active: libFilters.length > 0 || statusFilters.length > 0 || capFilters.length > 0 || columnText.active || search !== "" || sort !== "season_first", onReset: () => {
+                setSearch("");
+                columnText.clear();
+                setLibFilters([]);
+                setStatusFilters([]);
+                setCapFilters([]);
+                setSort("season_first");
+                setPage(1);
+              } }} />
         </div>
       </div>
 
@@ -340,12 +335,12 @@ export function MediaExplorer({
                         {fmtNum(g.complete)} / {fmtNum(g.total)} ({fmtNum(g.remaining)} {t("cap.left")})
                       </td>,
                       size: <td key="size" className="tabular-nums">{fmtBytes(g.bytes)}</td>,
-                      actions: <td key="actions">
+                      actions: <td key="actions" className="table-action-cell">
                         <button
                           type="button"
                           className="btn btn-xs btn-primary"
                           disabled={g.remaining === 0}
-                          onClick={async () => {
+                          onClick={withFeedback(async () => {
                             const r = await serverApi<{ queued: number }>(serverId, "/items/enqueue-group", "POST", {
                               library: g.library,
                               grandparent_title: g.group_title,
@@ -353,7 +348,7 @@ export function MediaExplorer({
                             });
                             toast(`Queued ${r.queued} item(s)`);
                             onRefreshStatus();
-                          }}
+                          }, toast)}
                         >
                           {g.kind === "track" ? t("explorer.add_album") : g.kind === "movie" ? t("explorer.scan") : t("explorer.add_season")}
                         </button>
@@ -406,9 +401,6 @@ export function MediaExplorer({
                             <span className={`badge st-${it.queued ? "queued" : it.status}`}>
                               {t(statusKey)}
                             </span>
-                            {it.attempts > 0 && (it.status === "retry" || it.status === "exhausted") && (
-                              <span className="tabular-nums small">×{fmtNum(it.attempts)}</span>
-                            )}
                             {hasRetryInfo && <ScanFailurePopover key={serverId} serverId={serverId} itemKey={it.key}
                               error={it.last_error} finishedAt={it.updated_at} nextRetryAt={it.next_retry_at} />}
                           </div>
@@ -440,13 +432,13 @@ export function MediaExplorer({
                               <button
                                 type="button"
                                 className="btn btn-xs btn-primary"
-                                onClick={async () => {
+                                onClick={withFeedback(async () => {
                                   await serverApi(serverId, "/control/reset-retries", "POST", { keys: [it.key] });
                                   await serverApi(serverId, "/items/enqueue", "POST", { keys: [it.key], front: true });
                                   toast(`Retrying ${it.title}`);
                                   void loadExplorer();
                                   onRefreshStatus();
-                                }}
+                                }, toast)}
                               >
                                 <RotateCcw size={12} aria-hidden="true" />
                                 <span>{t("explorer.retry")}</span>
@@ -454,12 +446,12 @@ export function MediaExplorer({
                               <button
                                 type="button"
                                 className="btn btn-xs btn-primary"
-                                onClick={async () => {
+                                onClick={withFeedback(async () => {
                                   await serverApi(serverId, "/items/skip", "POST", { key: it.key, skip: true });
                                   toast(`Blocklisted ${it.title}`);
                                   void loadExplorer();
                                   onRefreshStatus();
-                                }}
+                                }, toast)}
                               >
                                 <ShieldBan size={12} aria-hidden="true" />
                                 <span>{t("explorer.skip")}</span>
@@ -470,12 +462,12 @@ export function MediaExplorer({
                               <button
                                 type="button"
                                 className="btn btn-xs btn-primary"
-                                onClick={async () => {
+                                onClick={withFeedback(async () => {
                                   await serverApi(serverId, "/items/enqueue", "POST", { keys: [it.key], front: true });
                                   toast(`Queued ${it.title}`);
                                   void loadExplorer();
                                   onRefreshStatus();
-                                }}
+                                }, toast)}
                               >
                                 <Play size={12} aria-hidden="true" />
                                 <span>{t("explorer.scan")}</span>
@@ -483,12 +475,12 @@ export function MediaExplorer({
                               <button
                                 type="button"
                                 className="btn btn-xs btn-primary"
-                                onClick={async () => {
+                                onClick={withFeedback(async () => {
                                   await serverApi(serverId, "/items/skip", "POST", { key: it.key, skip: !it.skipped });
                                   toast(it.skipped ? `Unblocked ${it.title}` : `Blocklisted ${it.title}`);
                                   void loadExplorer();
                                   onRefreshStatus();
-                                }}
+                                }, toast)}
                               >
                                 {it.skipped ? <ShieldCheck size={12} aria-hidden="true" /> : <ShieldBan size={12} aria-hidden="true" />}
                                 <span>{it.skipped ? t("explorer.unskip") : t("explorer.skip")}</span>

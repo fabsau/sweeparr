@@ -201,7 +201,6 @@ export interface ScannerConfig {
   webhook_pickup_wait_seconds?: number;
   arr_path_mappings?: PathMapping[];
   hold_playing_items: boolean;
-  hold_modified_files: boolean;
   path_mappings: PathMapping[];
   log_retention_days: number;
   history_retention_days: number;
@@ -230,7 +229,7 @@ export interface UploadState {
   demo?: boolean;
   backfill?: boolean;
   summary?: { waiting: number; pending: number; active: number; failed: number; completed: number; pending_bytes: number };
-  active?: { id: number; bytes: number; speed: number; eta?: number };
+  active?: { id: number; title?: string; kind?: string; total_bytes?: number; bytes: number; speed: number; eta?: number };
 }
 
 export interface ServerStatus {
@@ -371,6 +370,9 @@ export interface OIDCSettings {
 }
 
 export interface SecuritySettings {
+  trusted_proxies?: string[];
+  proxy_auth_origins?: string[];
+  direct_http?: boolean;
   session_ip_binding: boolean;
   session_ttl_hours: number;
   debug_logging: boolean;
@@ -399,3 +401,5 @@ export interface VersionInfo {
   published_at?: string;
   checked_at?: string;
 }
+
+export type SettingsCategory = "display" | "servers" | "scanner" | "webhooks" | "system";

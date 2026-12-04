@@ -8,7 +8,7 @@ import type { UploadJob, UploadState } from "../types";
 import { useLocaleFormat } from "../utils/format";
 
 const statuses = ["waiting_scan", "queued", "uploading", "retry", "uploaded", "failed"];
-const operationKinds = ["upload", "replication", "whiteout"];
+const operationKinds = ["upload", "replication", "move", "whiteout"];
 const badgeClass: Record<string, string> = {
   waiting_scan: "pending", queued: "queued", uploading: "active", retry: "retry", uploaded: "complete", failed: "exhausted",
 };
@@ -30,9 +30,14 @@ export function UploadsView({ serverId, state, version, canScan, canManage, toas
   const [sort, setSort] = useState("created_desc");
   const [status, setStatus] = useState<string[]>([]);
   const [kinds, setKinds] = useState<string[]>([]);
-  const [section, setSection] = useState<"uploader" | "syncer">("uploader");
+  const [search, setSearch] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  useEffect(() => {
+    const timer = window.setTimeout(() => { setSearchQuery(search); setPage(1); }, 250);
+    return () => window.clearTimeout(timer);
+  }, [search]);
   const [since, setSince] = useState("");
-  const applicableKinds = section === "uploader" ? ["upload"] : operationKinds.filter((kind) => kind !== "upload");
+  const applicableKinds = operationKinds;
   const [maintenance, setMaintenance] = useState<string[]>([]);
   const [task, setTask] = useState("");
   const [history, setHistory] = useState(() => new URLSearchParams(location.search).get("history") === "1");
@@ -51,12 +56,12 @@ export function UploadsView({ serverId, state, version, canScan, canManage, toas
     { id: "size", label: t("explorer.col.size"), width: 90, tablet: true, sort: sortBy("size", "desc") },
     { id: "created", label: t("upload.received"), width: 145, sort: sortBy("created", "desc") },
     { id: "finished", label: t("upload.finished"), width: 145, tablet: true, sort: sortBy("finished", "desc") },
-    ...(canScan ? [{ id: "actions", label: t("explorer.col.actions"), width: 95, tablet: true }] : []),
+    ...(canScan ? [{ id: "actions", label: t("explorer.col.actions"), width: 95, tablet: true, mobile: true }] : []),
   ]);
 
   const seconds = { "1h": 3600, "24h": 86400, "7d": 604800, "30d": 2592000 }[since];
   const queryParams = new URLSearchParams({
-    ...textFilter.params(), page: String(page), page_size: String(pageSize),
+    ...textFilter.params(), search: searchQuery, page: String(page), page_size: String(pageSize),
     sort, status: status.join(","), kind: (kinds.length ? kinds : applicableKinds).join(","), finished: String(history),
     since: seconds ? String(Math.floor(Date.now() / 1000 / 60) * 60 - seconds) : "",
   });
@@ -97,6 +102,7 @@ export function UploadsView({ serverId, state, version, canScan, canManage, toas
     try {
       await serverApi(serverId, `/uploads/maintenance/${encodeURIComponent(task)}`, "POST");
       setTask("");
+      toast(t("upload.action_done"));
     } catch (failure) {
       if (failure instanceof Error) toast(failure.message);
     } finally {
@@ -108,6 +114,7 @@ export function UploadsView({ serverId, state, version, canScan, canManage, toas
     setBusy(true);
     try {
       await serverApi(serverId, `/uploads/${id}/retry`, "POST");
+      toast(t("upload.action_done"));
     } catch (failure) {
       if (failure instanceof Error) toast(failure.message);
     } finally {
@@ -119,6 +126,7 @@ export function UploadsView({ serverId, state, version, canScan, canManage, toas
     setBusy(true);
     try {
       await serverApi(serverId, "/uploads/backlog", "POST");
+      toast(t("upload.action_done"));
     } catch (failure) {
       if (failure instanceof Error) toast(failure.message);
     } finally {
@@ -130,6 +138,7 @@ export function UploadsView({ serverId, state, version, canScan, canManage, toas
     setBusy(true);
     try {
       await serverApi(serverId, "/uploads/pause", "POST", { paused: !state?.paused });
+      toast(t("upload.action_done"));
     } catch (failure) {
       if (failure instanceof Error) toast(failure.message);
     } finally {
@@ -170,21 +179,15 @@ export function UploadsView({ serverId, state, version, canScan, canManage, toas
             )}
           </div>
         </div>
-        <div className="section-head-row">
-          <div className="tab-bar" role="tablist" aria-label={t("transfers.heading")}>
-            {(["uploader", "syncer"] as const).map((pane) => <button key={pane} type="button" role="tab"
-              aria-selected={section === pane} className={`tab-btn ${section === pane ? "active" : ""}`}
-              onClick={() => { setSection(pane); setKinds([]); setStatus([]); setPage(1); }}>
-              {t(`transfers.${pane}`)}
-            </button>)}
-          </div>
-          {canManage && <a className="btn btn-sm" href="/settings/transfers">{t("nav.settings")}</a>}
-        </div>
-        <div className="section-head-row">
+        <div className="explorer-toolbar">
+          <input type="search" aria-label={t("explorer.search_placeholder")} placeholder={t("explorer.search_placeholder")}
+            value={search} maxLength={256} onChange={(event) => setSearch(event.target.value)} />
           <Checkbox checked={history} label={t("upload.history")} onChange={(value) => { setHistory(value); setPage(1); }} />
           <TableTools layout={table} exportURL={exportURL}
             time={{ value: since, onChange: (value) => { setSince(value); setPage(1); } }}
-            reset={{ active: Boolean(history || since || status.length || kinds.length || textFilter.active || sort !== "created_desc"), onReset: () => {
+            reset={{ active: Boolean(search || history || since || status.length || kinds.length || textFilter.active || sort !== "created_desc"), onReset: () => {
+              setSearch("");
+              setSearchQuery("");
               setHistory(false);
               setStatus([]);
               setKinds([]);
@@ -204,7 +207,7 @@ export function UploadsView({ serverId, state, version, canScan, canManage, toas
             <span className="badge st-complete">{t("upload.status.uploaded")} · {fmtNum(state.summary.completed)}</span>
           </div>
         )}
-        {section === "syncer" && canManage && maintenance.length > 0 && (
+        {canManage && maintenance.length > 0 && (
           <div className="action-group">
             <SelectMenu compact ariaLabel={t("upload.maintenance")} value={task} onChange={setTask}
               options={[{ value: "", label: t("upload.maintenance") }, ...maintenance.map((name) => ({ value: name, label: name }))]} />
@@ -243,7 +246,7 @@ export function UploadsView({ serverId, state, version, canScan, canManage, toas
                       size: <td key="size">{fmtBytes(job.bytes)}</td>,
                       created: <td key="created">{fmtDateTime(job.created_at)}</td>,
                       finished: <td key="finished">{job.finished_at ? fmtDateTime(job.finished_at) : "—"}</td>,
-                      actions: <td key="actions">{retryAction(job)}</td>,
+                      actions: <td key="actions" className="table-action-cell">{retryAction(job)}</td>,
                     })}
                   </tr>
                 );

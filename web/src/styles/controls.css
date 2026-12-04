@@ -548,3 +548,25 @@ tr.selectable-row:focus-visible {
 .action-menu-context { display: grid; gap: 5px; padding: 8px; }
 .action-menu-context strong { min-width: 0; max-width: 100%; }
 .pause-quick-row .pause-until-resume { margin-inline-start: auto; color: var(--text); background: transparent; font-size: 19px; line-height: 1; }
+
+.auth-demo-card { margin-top: 16px; }
+.auth-demo-card > .btn { align-self: flex-start; margin-top: 4px; }
+.connection-state { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 24px; border: 1px solid var(--border); border-radius: var(--radius); color: var(--text); background: var(--surface-2); text-align: center; }
+.input-with-action { display: flex; width: 100%; gap: 6px; }
+.input-with-action > input { flex: 1; min-width: 0; width: 0; }
+.input-with-action > .btn { flex: 0 0 auto; }
+
+.inline-select { width: auto; }
+.session-button { color: var(--accent-ink); border-color: var(--border-strong); }
+.library-grants { flex-wrap: wrap; gap: 12px; }
+.library-grants.all-selected { opacity: .55; }
+
+.transfer-editor { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 14px; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+.transfer-editor legend { font-weight: 600; padding: 0 6px; font-size: 13px; }
+.transfer-target { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr) auto; gap: 8px; align-items: end; }
+.transfer-target > .btn { margin-bottom: 2px; }
+.transfer-flags { flex-wrap: wrap; gap: 16px; }
+.release-channel-controls { flex-wrap: wrap; margin-bottom: 10px; }
+.release-channel-controls .select-menu-wrap { width: auto; }
+
+.session-address { overflow-wrap: anywhere; min-width: 0; }

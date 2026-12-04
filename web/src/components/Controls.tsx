@@ -302,6 +302,7 @@ export function MultiSelectFilter({
   compact = false,
   align = "left",
   single = false,
+  icon,
 }: {
   label: string;
   options: { value: string; label: string }[];
@@ -310,6 +311,7 @@ export function MultiSelectFilter({
   compact?: boolean;
   align?: "left" | "right";
   single?: boolean;
+  icon?: ReactNode;
 }) {
   const { t } = useTranslation();
   const { fmtNum: fmtSel } = useLocaleFormat();
@@ -376,6 +378,7 @@ export function MultiSelectFilter({
           setOpen((v) => !v);
         }}
       >
+        {icon}
         {!compact && (
           <span>
             {label}

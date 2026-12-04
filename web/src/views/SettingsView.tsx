@@ -8,7 +8,7 @@ import { LANGUAGES, type Lang } from "../i18n";
 import { Checkbox, ConfirmModal, InfoPopover, NumberStepper, SelectMenu } from "../components/Controls";
 import { AddPlexServer } from "../components/AddPlexServer";
 import { LibrariesAndCapsCard, MediaServersCard } from "../components/ServerSettingsSection";
-import type { PathCheckResult, PathMapping, ScannerConfig, SecuritySettings, ServerStatus, ServerSummary } from "../types";
+import type { PathCheckResult, PathMapping, ScannerConfig, SecuritySettings, ServerStatus, ServerSummary, User, SettingsCategory } from "../types";
 
 function stripInstantFields(c: ScannerConfig): Omit<ScannerConfig, "theme" | "accent_color"> {
   const { theme: _t, accent_color: _a, ...rest } = c;
@@ -21,9 +21,11 @@ function stripInstantFields(c: ScannerConfig): Omit<ScannerConfig, "theme" | "ac
 
 export function SettingsView({
   serverId,
+  category = "scanner",
   servers,
   status,
   isAdmin,
+  user,
   demo = false,
   canScan,
   themeMode,
@@ -36,9 +38,11 @@ export function SettingsView({
   toast,
 }: {
   serverId: string;
+  category?: SettingsCategory;
   servers: ServerSummary[];
   status: ServerStatus;
   isAdmin: boolean;
+  user: User;
   demo?: boolean;
   canScan: boolean;
   themeMode: ThemeMode;
@@ -222,6 +226,7 @@ export function SettingsView({
         </div>
       )}
 
+      {category === "display" && <>
       {/* 1. Localization & Display */}
       <div className="card form-section">
         <h3>{t("settings.localization_display")}</h3>
@@ -332,13 +337,18 @@ export function SettingsView({
         </div>
       </div>
 
+      </>}
+
+      {category === "servers" && <>
       {/* 2. Media Servers */}
       <MediaServersCard
         serverId={serverId}
         servers={servers}
         canScan={canScan || isAdmin}
         iacLocked={iacLocked}
-        addButton={isAdmin ? <AddPlexServer demo={demo} enabled={!iacLocked && !demo} onAdded={async () => { await onServersChanged(); }} /> : undefined}
+        addButton={isAdmin ? <AddPlexServer user={user} demo={demo} enabled={!iacLocked && !demo} onAdded={async () => { await onServersChanged(); }} /> : undefined}
+        connectionEditor={isAdmin ? (server) => <AddPlexServer user={user} server={server} demo={demo} enabled={!iacLocked && !server.env_managed && !demo}
+          onAdded={async () => {await onServersChanged();toast(t("settings.connection_saved"));}} /> : undefined}
         onSelectServer={onSelectServer}
         onChangeCfg={updateCfg}
         onLibrariesDiscovered={(libs) => setDiscoveredLibs(libs)}
@@ -352,6 +362,9 @@ export function SettingsView({
         onChangeCfg={updateCfg}
       />
 
+      </>}
+
+      {category === "scanner" && <>
       {/* 4. Behavior & Debug */}
       <div className="card form-section">
         <h3>{t("settings.behavior_debug")}</h3>
@@ -459,63 +472,6 @@ export function SettingsView({
             />
           </div>
         </div>
-      </div>
-
-      <div className="card form-section">
-        <h3>{t("settings.app_behavior")}</h3>
-        <div className="switch-row">
-          <Checkbox
-            checked={cfg.dry_run}
-            disabled={!canEditScanner}
-            onChange={(checked) => updateCfg((p) => ({ ...p, dry_run: checked }))}
-            label={t("settings.dry_run")}
-          />
-          <InfoPopover title={t("settings.dry_run")} text={t("settings.dry_run.tip")} />
-        </div>
-        {isAdmin && (
-          <>
-            <div className="field-grid">
-              <div className="field">
-                {labelWithTip(t("settings.session_duration"), t("settings.session_duration.tip"))}
-                <NumberStepper
-                  ariaLabel={t("settings.session_duration")}
-                  min={1}
-                  max={8760}
-                  value={secDraft.session_ttl_hours}
-                  onChange={(session_ttl_hours) => setSecDraft((prev) => ({ ...prev, session_ttl_hours }))}
-                />
-              </div>
-            </div>
-            <div className="switch-row">
-              <Checkbox
-                checked={secDraft.session_ip_binding}
-                onChange={(checked) => setSecDraft((prev) => ({ ...prev, session_ip_binding: checked }))}
-                label={t("settings.session_ip_binding")}
-              />
-              <InfoPopover title={t("settings.session_ip_binding")} text={t("settings.session_ip_binding.tip")} />
-            </div>
-            <div className="switch-row">
-              <Checkbox checked={secDraft.debug_logging}
-                onChange={(debug_logging) => setSecDraft((prev) => ({ ...prev, debug_logging }))}
-                label={t("settings.debug_logging")} />
-              <InfoPopover title={t("settings.debug_logging")} text={t("settings.debug_logging.tip")} />
-            </div>
-            <div className="switch-row">
-              <Checkbox
-                checked={secDraft.update_check_enabled}
-                onChange={(checked) => setSecDraft((prev) => ({ ...prev, update_check_enabled: checked }))}
-                label={t("settings.update_check_enabled")}
-              />
-              {!secDraft.update_check_enabled && (
-                <span className="badge st-complete">{t("settings.update_check_offline_badge")}</span>
-              )}
-              <InfoPopover
-                title={t("settings.update_check_enabled")}
-                text={secDraft.update_check_enabled ? t("settings.update_check_enabled.tip") : t("settings.update_check_offline.tip")}
-              />
-            </div>
-          </>
-        )}
       </div>
 
       {/* 5. Playback Protection & Quiet Hours */}
@@ -640,6 +596,9 @@ export function SettingsView({
         </div>
       </div>
 
+      </>}
+
+      {category === "webhooks" && <>
       {/* 7. Webhooks & File Protection */}
       <div className="card form-section">
         <h3>{t("settings.webhooks_protection")}</h3>
@@ -671,15 +630,7 @@ export function SettingsView({
             />
             <InfoPopover title={t("settings.hold_playing_items")} text={t("settings.hold_playing_items.tip")} />
           </div>
-          <div className="field-label-row">
-            <Checkbox
-              checked={cfg.hold_modified_files ?? true}
-              disabled={!canEditScanner}
-              onChange={(checked) => updateCfg((p) => ({ ...p, hold_modified_files: checked }))}
-              label={t("settings.hold_modified_files")}
-            />
-            <InfoPopover title={t("settings.hold_modified_files")} text={t("settings.hold_modified_files.tip")} />
-          </div>
+
         </div>
         <div className="field-grid" style={{ marginTop: 8 }}>
           <div className="field">
@@ -894,6 +845,75 @@ export function SettingsView({
         </div>
       </div>
 
+      </>}
+
+      {category === "system" && <>
+      <div className="card form-section">
+        <h3>{t("settings.app_behavior")}</h3>
+        <div className="switch-row">
+          <Checkbox
+            checked={cfg.dry_run}
+            disabled={!canEditScanner}
+            onChange={(checked) => updateCfg((p) => ({ ...p, dry_run: checked }))}
+            label={t("settings.dry_run")}
+          />
+          <InfoPopover title={t("settings.dry_run")} text={t("settings.dry_run.tip")} />
+        </div>
+        {isAdmin && (
+          <>
+            <div className="field-grid">
+              <div className="field">
+                {labelWithTip(t("settings.session_duration"), t("settings.session_duration.tip"))}
+                <NumberStepper
+                  ariaLabel={t("settings.session_duration")}
+                  min={1}
+                  max={8760}
+                  value={secDraft.session_ttl_hours}
+                  onChange={(session_ttl_hours) => setSecDraft((prev) => ({ ...prev, session_ttl_hours }))}
+                />
+              </div>
+            </div>
+            <div className="switch-row">
+              <Checkbox
+                checked={secDraft.session_ip_binding}
+                onChange={(checked) => setSecDraft((prev) => ({ ...prev, session_ip_binding: checked }))}
+                label={t("settings.session_ip_binding")}
+              />
+              <InfoPopover title={t("settings.session_ip_binding")} text={t("settings.session_ip_binding.tip")} />
+            </div>
+            <div className="switch-row">
+              <Checkbox checked={secDraft.debug_logging}
+                onChange={(debug_logging) => setSecDraft((prev) => ({ ...prev, debug_logging }))}
+                label={t("settings.debug_logging")} />
+              <InfoPopover title={t("settings.debug_logging")} text={t("settings.debug_logging.tip")} />
+            </div>
+            <div className="switch-row">
+              <Checkbox
+                checked={secDraft.update_check_enabled}
+                onChange={(checked) => setSecDraft((prev) => ({ ...prev, update_check_enabled: checked }))}
+                label={t("settings.update_check_enabled")}
+              />
+              {!secDraft.update_check_enabled && (
+                <span className="badge st-complete">{t("settings.update_check_offline_badge")}</span>
+              )}
+              <InfoPopover
+                title={t("settings.update_check_enabled")}
+                text={secDraft.update_check_enabled ? t("settings.update_check_enabled.tip") : t("settings.update_check_offline.tip")}
+              />
+            </div>
+          </>
+        )}
+      </div>
+
+      {isAdmin && <section className="card form-section">
+        <div className="field-label-row"><h3>{t("settings.deployment_security")}</h3><InfoPopover text={t("settings.deployment_security.tip")} /></div>
+        <div className="field-grid">
+          <label className="field"><span>{t("settings.trusted_proxies")}</span><input readOnly value={secSaved.trusted_proxies?.join(", ") || "—"} /></label>
+          <label className="field"><span>{t("settings.proxy_auth_origins")}</span><input readOnly value={secSaved.proxy_auth_origins?.join(", ") || "—"} /></label>
+          <Checkbox checked={Boolean(secSaved.direct_http)} disabled onChange={() => {}} label={t("settings.direct_http")} />
+        </div>
+      </section>}
+
       {/* 8. Log & History Retention */}
       <div className="card form-section">
         <div className="section-head-row">
@@ -946,6 +966,8 @@ export function SettingsView({
           </div>
         </div>
       </div>
+
+      </>}
 
       {canScan && (
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
