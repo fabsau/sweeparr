@@ -21,6 +21,7 @@ import (
 
 type githubRelease struct {
 	Tag         string    `json:"tag_name"`
+	Draft       bool      `json:"draft"`
 	Body        string    `json:"body"`
 	PublishedAt time.Time `json:"published_at"`
 }
@@ -51,11 +52,21 @@ var versionCache struct {
 	release   githubRelease
 }
 
-var releaseHistoryCache struct {
-	sync.Mutex
-	repo      string
+type cachedReleaseHistory struct {
 	checkedAt time.Time
 	entries   []releaseNotes
+}
+
+var releaseHistoryCache struct {
+	sync.Mutex
+	repo     string
+	channels map[string]cachedReleaseHistory
+}
+
+func clearReleaseHistory() {
+	releaseHistoryCache.Lock()
+	releaseHistoryCache.channels = nil
+	releaseHistoryCache.Unlock()
 }
 
 var githubRepoName = regexp.MustCompile(`^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$`)
@@ -71,6 +82,7 @@ func clearUpdateCache() {
 	versionCache.Lock()
 	versionCache.checkedAt = time.Time{}
 	versionCache.Unlock()
+	clearReleaseHistory()
 }
 
 func updateRepo() string {
@@ -149,51 +161,71 @@ func readGitHubRelease(ctx context.Context, repo, current string) (rel githubRel
 	return rel, false
 }
 
-func releaseHistory(ctx context.Context, database *db.DB) ([]releaseNotes, error) {
+var prereleaseTag = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+-(dev|nightly)\.[0-9]+$`)
+
+func releaseChannel(tag string) string {
+	if githubReleaseTag.MatchString(tag) {
+		return "stable"
+	}
+	if match := prereleaseTag.FindStringSubmatch(tag); match != nil {
+		return match[1]
+	}
+	return ""
+}
+
+func releaseHistory(ctx context.Context, database *db.DB, channel string) ([]releaseNotes, error) {
 	repo := updateRepo()
 	releaseHistoryCache.Lock()
 	defer releaseHistoryCache.Unlock()
 	if !isUpdateCheckEnabled(database) {
 		return []releaseNotes{}, nil
 	}
-	if releaseHistoryCache.repo == repo && time.Since(releaseHistoryCache.checkedAt) < 6*time.Hour {
-		return releaseHistoryCache.entries, nil
+	if releaseHistoryCache.repo != repo {
+		releaseHistoryCache.repo = repo
+		releaseHistoryCache.channels = map[string]cachedReleaseHistory{}
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/repos/"+repo+"/releases?per_page=30", nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "Sweeparr")
-	resp, err := releaseClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	var releases []githubRelease
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("GitHub release history returned HTTP %d", resp.StatusCode)
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&releases); err != nil {
-		return nil, err
+	if cached, ok := releaseHistoryCache.channels[channel]; ok && time.Since(cached.checkedAt) < 6*time.Hour {
+		return cached.entries, nil
 	}
 	entries := make([]releaseNotes, 0, 10)
-	for _, release := range releases {
-		if !githubReleaseTag.MatchString(release.Tag) {
-			continue
+	for page := 1; page <= 5 && len(entries) < 10; page++ {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("https://api.github.com/repos/%s/releases?per_page=30&page=%d", repo, page), nil)
+		if err != nil {
+			return nil, err
 		}
-		body := []rune(release.Body)
-		entries = append(entries, releaseNotes{
-			Version:     version.Clean(release.Tag),
-			Changelog:   string(body[:min(len(body), 32<<10)]),
-			ReleaseURL:  "https://github.com/" + repo + "/releases/tag/" + release.Tag,
-			PublishedAt: release.PublishedAt,
-		})
-		if len(entries) == cap(entries) {
+		req.Header.Set("Accept", "application/vnd.github+json")
+		req.Header.Set("User-Agent", "Sweeparr")
+		resp, err := releaseClient.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		var releases []githubRelease
+		decodeErr := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&releases)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("GitHub release history returned HTTP %d", resp.StatusCode)
+		}
+		if decodeErr != nil {
+			return nil, decodeErr
+		}
+		for _, release := range releases {
+			if release.Draft || releaseChannel(release.Tag) != channel {
+				continue
+			}
+			body := []rune(release.Body)
+			entries = append(entries, releaseNotes{Version: version.Clean(release.Tag), Changelog: string(body[:min(len(body), 32<<10)]), ReleaseURL: "https://github.com/" + repo + "/releases/tag/" + release.Tag, PublishedAt: release.PublishedAt})
+			if len(entries) == 10 {
+				break
+			}
+		}
+		if len(releases) < 30 {
 			break
 		}
 	}
-	releaseHistoryCache.repo, releaseHistoryCache.checkedAt, releaseHistoryCache.entries = repo, time.Now(), entries
+	if releaseHistoryCache.channels == nil {
+		releaseHistoryCache.channels = map[string]cachedReleaseHistory{}
+	}
+	releaseHistoryCache.channels[channel] = cachedReleaseHistory{checkedAt: time.Now(), entries: entries}
 	return entries, nil
 }
 
@@ -219,19 +251,31 @@ func registerVersionRoutes(r chi.Router, database *db.DB, svc *auth.Service) {
 	r.Group(func(r chi.Router) {
 		r.Use(svc.RequireSessionOrAPIKey("admin"))
 		r.Get("/api/admin/update-check/history", func(w http.ResponseWriter, r *http.Request) {
+			channel := r.URL.Query().Get("channel")
+			if channel == "" {
+				channel = "stable"
+			}
+			if channel != "stable" && channel != "dev" && channel != "nightly" {
+				writeErr(w, http.StatusBadRequest, "Unknown release channel")
+				return
+			}
 			if !isUpdateCheckEnabled(database) {
 				writeJSON(w, http.StatusOK, []releaseNotes{})
 				return
 			}
 			if svc.Env().DemoMode {
 				info := demoVersionInfo(database)
+				if channel != "stable" {
+					writeJSON(w, http.StatusOK, []releaseNotes{{Version: "0.9.4-" + channel + ".1", Changelog: "## Sample prerelease notes\n\n- Demo transfer and scanner improvements"}})
+					return
+				}
 				writeJSON(w, http.StatusOK, []releaseNotes{
 					{Version: info.LatestVersion, Changelog: info.Changelog},
 					{Version: "0.9.2", Changelog: "## Sample release notes\n\n- Scanner status and library controls"},
 				})
 				return
 			}
-			releases, err := releaseHistory(r.Context(), database)
+			releases, err := releaseHistory(r.Context(), database, channel)
 			if err != nil {
 				writeErr(w, http.StatusBadGateway, "Could not load release history")
 				return
@@ -262,6 +306,7 @@ func registerVersionRoutes(r chi.Router, database *db.DB, svc *auth.Service) {
 			writeJSON(w, http.StatusOK, versionInfo(r.Context(), database, true, false))
 		})
 		r.Post("/api/admin/update-check/refresh", func(w http.ResponseWriter, r *http.Request) {
+			clearReleaseHistory()
 			if svc.Env().DemoMode {
 				writeJSON(w, http.StatusOK, demoVersionInfo(database))
 				return
