@@ -77,3 +77,11 @@ Saving the global authentication policy ends all browser sessions, including the
 Enroll a spare passkey before relying on passkey-only access. Another administrator can assist with replacement credentials when a permitted recovery route remains. There is no email recovery or automatic bypass of the configured requirements.
 
 API keys keep their explicit role, permission, server and library scopes for integrations. They cannot enroll browser credentials or change the global authentication policy. The public demo uses isolated sample data and keeps credential and authentication-policy changes disabled.
+
+### Forward-auth proxy and PWA resources
+
+Only configured `server.trusted_proxies` / `SWEEPARR_TRUSTED_PROXIES` may provide forwarding headers. Use exact proxy addresses or CIDRs; IPv4 and IPv6 are supported. Sessions record the first untrusted hop in the validated chain. Direct HTTP mode ignores proxy headers.
+
+For an authentication outpost, keep public static assets outside forwarding login redirects: `/manifest.webmanifest`, `/sw.js`, `/assets/*`, and icons. This does not exempt API routes from authentication. If an identity-provider origin must be allowed for manifest or connection redirects, set `server.proxy_auth_origins` / `SWEEPARR_PROXY_AUTH_ORIGINS` to exact HTTP(S) origins. Wildcards, paths and arbitrary CSP directives are rejected; scripts remain local. Settings → System displays these deployment-owned settings; restart after changing them.
+
+The PWA includes an iOS touch icon, standard favicon sizes and an Android maskable icon. Service workers and installation require a browser-supported secure context. Its offline response does not cache account or media data.

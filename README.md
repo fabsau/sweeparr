@@ -65,6 +65,9 @@ For an installation without a reverse proxy, publish port 8080 on your LAN, set 
 
 Use `ghcr.io/fabsau/sweeparr:latest` for approved stable releases. Version branch builds publish to `dev` and merged dependency updates publish to `nightly`. Pin an exact prerelease from GitHub Releases, such as `0.9.4-dev.42` or `0.9.4-nightly.43`. Nightly images carry the `io.github.fabsau.sweeparr.nightly=true` label.
 
+Images support **linux/amd64** and **linux/arm64**. Docker selects the correct platform automatically. Releases publish container images and notes; standalone binaries are not attached. The image links to this README through its OCI documentation annotation. [GHCR limits package descriptions to 512 characters of plain text](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#labelling-container-images), so the package uses a short description and links here for the full documentation. Build provenance is published as a separate registry attestation so the runnable image index contains only the two supported platforms.
+
+
 ## Demo
 
 Run `docker run --rm -p 127.0.0.1:8080:8080 -e SWEEPARR_DEMO_MODE=true ghcr.io/fabsau/sweeparr:latest` and open `http://localhost:8080`. The sign-in page shows the sample credentials. Demo mode ignores deployment configuration, keeps its data in memory, and uses a simulated server. Sample data resets automatically every 15 minutes. No volumes or Plex credentials are needed.
@@ -117,7 +120,7 @@ In **Plex Settings → Webhooks → Add Webhook**:
 
 ## Uploads after an import
 
-Sweeparr can queue exact local files from Sonarr, Radarr, and other supported import webhooks after Plex verifies them. Uploads are opt-in per media server. The Uploads page shows the queue, progress, ETA, and finished transfers. It also lets operators pause the queue and retry eligible jobs.
+Sweeparr can queue exact local files from Sonarr, Radarr, and other supported import webhooks after Plex verifies them. Uploads are opt-in per media server. Activity → Transfers shows the queue, progress, ETA, and finished transfers. It also lets operators pause the queue and retry eligible jobs.
 
 Configure the upload worker under `servers[].scanner.uploads` in YAML. Run an authenticated, dedicated rclone RC service on a private network. Give rclone and Sweeparr access to the same staging directory at the same path and with the same UID. Keep staging private and on the source filesystem. A staging directory inside a source mount is excluded from uploads. Sweeparr stages uploads with hard links, so the file is stored only once locally.
 
@@ -143,7 +146,6 @@ scanner:
         upload_kibps: 1024
         download_kibps: 4096
         torrent_upload_kibps: 512
-        rdt_download_mibps: 2
     download_clients:
       - name: usenet
         kind: sabnzbd
@@ -157,13 +159,14 @@ Each service-account entry names a remote in the rclone configuration that point
 
 Uploads retain the local file by default. To remove it after a verified copy, set `verified_remote_mount` on the mapping to the root of the corresponding cloud-only mount. Sweeparr verifies the full contents through that mount before removing the locked local file. Give this option a separate mount with a direct view of the destination. Mount verification reads the uploaded file and can consume download bandwidth.
 
-Download clients are optional. qBittorrent, Transmission and Deluge support both download and upload limits. For qBittorrent, supply a Web API key or set a username and point the secret file to its Web UI password. Transmission uses RPC credentials and Deluge uses its Web UI password. SABnzbd uses its full API key and supports download limits. RDTClient uses its native login to control the Bezzad per-download limit in MiB/s. Compatibility with other qBittorrent implementations requires the transfer-limit endpoints. When streams fall below the configured tiers, Sweeparr restores its previous client limits. Use a single Sweeparr server configuration to control each download client and rclone instance.
+Download clients are optional. qBittorrent, Transmission and Deluge support both download and upload limits. For qBittorrent, supply a Web API key or set a username and point the secret file to its Web UI password. Transmission uses RPC credentials and Deluge uses its Web UI password. SABnzbd uses its full API key and supports download limits. Configure RDTClient and Decypharr as `kind: qbittorrent`, using their qBittorrent-compatible endpoints. Bandwidth management requires support for the qBittorrent transfer-limit endpoints; unsupported endpoints are reported as integration failures. When streams fall below the configured tiers, Sweeparr restores its previous client limits. Use a single Sweeparr server configuration to control each download client and rclone instance.
 
 Use **Queue local backlog** to check existing catalog items against the same source mappings. Only files present on the configured local mount are eligible. Incomplete items go through the scanner before upload. Set `active_hours` with `from_hour` and `until_hour` to limit when new transfers start, using the server's local time.
 
-Optional `maintenance` jobs run on the configured rclone instance and appear in Uploads and upload history. Each job has a unique `name`, a `kind`, and `targets` with an rclone `remote` and non-root `prefix`. Set `every_minutes` to schedule a task or queue it from the Uploads page.
+Optional `maintenance` jobs run on the configured rclone instance and appear in Activity → Transfers and transfer history. Each job has a unique `name`, a `kind`, and `targets` with an rclone `remote` and non-root `prefix`. Set `every_minutes` to schedule a task or queue it from Activity → Transfers.
 
 - `replication` requires a `source` remote and prefix. It copies additions and changes. Set `mirror: true` and a bounded `max_deletes` to also remove extra destination files.
+- `move` requires exactly one destination and a bounded `max_deletes`. It snapshots a validated file list before moving each file through rclone. New files cannot expand an in-progress move.
 - `whiteout` requires a `marker_dir` and a bounded `max_deletes`. It processes empty UnionFS markers ending in `_HIDDEN~`. A marker is removed only after its target is absent from every configured remote. Directory markers require `allow_tree_deletes: true`, and their files count against the same deletion limit.
 - Use `dry_run: true` on a maintenance job to review its behavior before enabling writes.
 
@@ -171,3 +174,41 @@ Optional `maintenance` jobs run on the configured rclone instance and appear in 
 Reverse proxy client addresses are trusted only when the immediate proxy is listed in `server.trusted_proxies` or `SWEEPARR_TRUSTED_PROXIES` as IP addresses or CIDRs. Configure the exact proxy network. Direct HTTP uses connection peer addresses.
 
 Transfer mappings, service account remotes, exclusions and replication or whiteout tasks can be reviewed and edited under Settings → Transfers. Credential files and shared mounts must exist in the deployment. Advanced task configuration uses validated JSON.
+
+## Development publication
+
+Development remains on `codex/<version>`. An explicitly authorized branch push builds `<version>-dev.<run number>` and the `dev` image channel. Checked Dependabot merges build `<version>-nightly.<run number>` and `nightly`. Stable publication requires Fabio’s approval and a verified signed SemVer tag on main; only approved stable releases move `latest`.
+
+Prerelease tags are signed before any image is published. Configure a dedicated release signing identity in repository Actions settings: `RELEASE_SIGNING_KEY` (armored private signing key), optional `RELEASE_SIGNING_PASSPHRASE`, and the repository variable `RELEASE_SIGNING_EMAIL`. Register that public key and verify the matching email on the owning GitHub account. Publication stops if GitHub does not verify the signature. These are CI credentials, separate from a developer’s hardware signing key. Never export a hardware private key for CI.
+
+## Transfers and deployment ownership
+
+The **Settings → Transfers** forms edit source mappings, service-account rotation order, exclusions, verified removal mounts, age/retry policy, stream-count rate tiers, active hours, and scheduled replication/whiteout tasks. Activity → Transfers uses a single searchable, sortable table for all operations. A task interval of `0` disables its schedule; it can still be queued manually. Mirroring and whiteout deletion require an explicit deletion limit; new tasks start in dry-run mode.
+
+YAML owns rclone connection credentials, secret-file paths, download-client connections and container mounts. The UI shows those inputs read-only and stores transfer policy overrides locally. Mount the sources and private staging directory at the same paths in Sweeparr and rclone, on the same filesystem; use matching UID/GID. Use the existing path-access diagnostic to check translated media paths. Plex scanning and active-playback holds do not require media mounts.
+
+The native transfer engine runs Cloudplow-style uploads, account rotation, remote copies/mirrors/moves and UnionFS whiteout cleanup on your configured rclone services. It does not provision cloud VMs or send external notifications.
+
+Each source mapping can set `start_size_gib` (0 starts immediately), `check_interval_minutes` (0 uses one minute), `unthrottled`, `remove_empty_dir_depth` (0 disables cleanup), and an `after_upload_task`. Size thresholds count known pending local media in the upload queue, without walking entire filesystems. Once a size-triggered batch starts, it drains even as the remaining size falls. Source mappings must not overlap. Local empty-directory cleanup runs only after verified local file removal and always retains the source root.
+
+`error_rules` match returned job errors using `pattern`, `count`, `window_seconds` and `cooldown_minutes`. A matching account cooldown persists across restarts, while other accounts can continue. `quota_cooldown_minutes` controls ordinary quota errors; `stall_timeout_seconds: 0` disables progress-stall detection. Paused streams are excluded from bandwidth tiers; `ignore_local_streams` optionally excludes local playback too.
+
+Mappings and maintenance tasks accept `rclone_options` using global option names from `rclone rc options/get blocks=main` (for example `Transfers`, `Checkers`, `BufferSize`, `TPSLimit`). The forms provide key/value editing. Verification, immutable destinations, deletion limits and secret/log-dump settings cannot be overridden. Configure backend-specific flags, credentials and service-account remote aliases in the dedicated rclone deployment. Current transfers retain their starting policy; edits apply to later operations.
+
+### Direct HTTP, proxies and installed apps
+
+On a trusted network, set `server.public_url` to the HTTP address and `server.direct_http: true` (or `SWEEPARR_PUBLIC_URL` and `SWEEPARR_DIRECT_HTTP=true`). Password sign-in works without a proxy. Browsers require a secure context for passkeys, service workers and PWA installation, except for supported localhost development.
+
+Set `server.trusted_proxies` / `SWEEPARR_TRUSTED_PROXIES` to only the immediate proxy addresses or CIDRs, including IPv6 where applicable. Other peers cannot supply forwarding headers. Client IPs in sessions follow the trusted chain from the connection peer to the first untrusted hop. Settings → System displays these deployment-owned inputs.
+
+For forward-auth proxies, exempt public static resources (`/manifest.webmanifest`, `/sw.js`, `/assets/*`, and icons) from authentication redirects; API routes must retain authentication. If an identity-provider redirect needs a CSP exception, list exact origins in `server.proxy_auth_origins` / `SWEEPARR_PROXY_AUTH_ORIGINS`. Only manifest and connection destinations are extended; executable resources remain local. The installed app includes Android maskable and iOS touch icons and a network-only service worker with an offline message; authenticated data is not cached.
+
+**Breaking development configuration:** `hold_modified_files` and native `rdtclient`/`rdt_download_mibps` settings were removed. Keep `hold_playing_items` for playback protection and `webhook_hold_seconds` for import settling. Use `kind: qbittorrent` for compatible RDTClient/Decypharr APIs. Update YAML before restarting; no compatibility layer is provided.
+
+### Analysis and transfer activity
+
+The Overview engine has independent Media Analysis and Rclone Transfers controls. **Pause all** pauses both on the selected media server; running operations finish safely. Each section can also be paused or resumed independently. Status counters open the matching Queue or History filter.
+
+Activity uses one Queue for pending and running operations and one History for results, including uploads, replication, moves and whiteout cleanup. The Operation column distinguishes their work; transfer retries retain their verification and administrator checks. Filtering and sorting happen before pagination, and CSV/JSON exports include every matching operation. Clearing History removes analysis and finished transfer records without stopping pending jobs or deleting media files.
+
+Catalog status distinguishes analysis from upload results. A failed or pending file transfer remains visible alongside completed analysis. Date filters live in the table columns, including Added in the catalog; the shared toolbar stays on one row.

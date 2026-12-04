@@ -5,6 +5,18 @@ All notable changes to **Sweeparr** are documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and uses [Conventional Commits](https://www.conventionalcommits.org/).
 
 ## 0.9.4 development
+- Redesign the Overview engine with matching Media Analysis/Rclone panels, consistent linked counters and independent pause controls plus Pause all.
+- Merge transfer operations into Activity Queue and History; remove the Transfers tab. Use server-side combined search/sort/pagination and full exports, preserving safe operation-specific actions.
+- Show analysis/upload stages in catalog status; share column date filters including Added; keep table headers and toolbars on one row and shorten queue prioritization to Next.
+
+
+- Unify settings categories, user roles/server grants, session details/revocation, API-key timestamps, table controls and responsive row actions. Use one searchable transfer activity table with complete filtered exports.
+- Present Plex analysis and rclone transfers through shared operation panels; show offline streams explicitly and remove duplicate mobile stream and failure counters.
+- Add safe Plex connection editing, TLS verification and draft connection probes; cancel and wait for replaced workers before reconnecting status streams.
+- Expand structured transfer policy with size-triggered batches, per-operation rclone tuning, error cooldown rules, stall detection, source cleanup and bounded remote moves/follow-up tasks. Keep connections and credentials deployment-owned.
+- Allow exact proxy-auth CSP origins, expose proxy ownership, add Android/iOS PWA assets, and keep installed-app data network-only.
+- Run independent CI jobs in parallel, remove binary attachments, and prepare signed dev/nightly tags and a two-platform image index with separate provenance attestations. CI signing requires a configured registered signing identity.
+- **Breaking:** remove `hold_modified_files` and native `rdtclient`/`rdt_download_mibps` configuration. Playback holds use Plex media IDs without local file access; configure compatible torrent clients as `qbittorrent`. Upload source mappings must not overlap.
 
 - Account usernames are editable with fresh credential verification for username, email and password changes; OIDC email matching is opt-in and requires authenticated, explicit linking. Access groups global and SSO factor settings separately.
 - Redesign Account around identity details, an explicit password-change action, and separate passkey and TOTP enrollment.
