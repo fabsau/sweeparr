@@ -273,6 +273,15 @@ func (d *DB) DeleteSessionByTokenHash(hash string) error {
 	return err
 }
 
+func (d *DB) DeleteUserSession(userID, sessionID string) (bool, error) {
+	result, err := d.sql.Exec(`DELETE FROM sessions WHERE user_id=? AND id=?`, userID, sessionID)
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	return n > 0, err
+}
+
 func (d *DB) DeleteUserSessions(userID string) error {
 	_, err := d.sql.Exec(`DELETE FROM sessions WHERE user_id=?`, userID)
 	return err

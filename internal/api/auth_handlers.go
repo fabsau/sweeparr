@@ -593,7 +593,7 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 			for i := range req.LibraryGrants {
 				grant := &req.LibraryGrants[i]
 				grant.Library = config.SanitizeText(grant.Library, 128)
-				if grant.Library == "" || grant.Library == "*" || config.ValidateServerID(grant.ServerID) != nil ||
+				if grant.Library == "" || config.ValidateServerID(grant.ServerID) != nil ||
 					!auth.CanAccessServer(u, grant.ServerID) || (len(cleanServers) > 0 && !seen[grant.ServerID]) {
 					writeErr(w, http.StatusBadRequest, "A library grant must refer to an allowed server and a library name")
 					return
@@ -772,6 +772,20 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 				return
 			}
 			writeJSON(w, http.StatusOK, map[string]any{"sessions": sessions})
+		})
+
+		r.Delete("/api/users/{id}/sessions/{sessionID}", func(w http.ResponseWriter, r *http.Request) {
+			deleted, err := database.DeleteUserSession(chi.URLParam(r, "id"), chi.URLParam(r, "sessionID"))
+			if err != nil {
+				writeErr(w, http.StatusInternalServerError, "Could not revoke session")
+				return
+			}
+			if !deleted {
+				writeErr(w, http.StatusNotFound, "Session not found")
+				return
+			}
+			database.AddEventUser("", "info", "config", auth.UserFromContext(r.Context()).Username, "Revoked a user session")
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 		})
 
 		r.Post("/api/users/{id}/kill-sessions", func(w http.ResponseWriter, r *http.Request) {
