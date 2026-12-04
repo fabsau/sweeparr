@@ -80,8 +80,6 @@ func DownloadLimit(ctx context.Context, client config.DownloadClient, direction 
 			return 0, errors.New("Deluge returned an invalid bandwidth limit")
 		}
 		return int64(max(0, rate) * 1024), nil
-	case "rdtclient":
-		return rdtLimit(ctx, client, secret)
 	case "sabnzbd":
 		q := url.Values{"mode": {"queue"}, "limit": {"1"}, "output": {"json"}, "apikey": {secret}}
 		b, err := clientRequest(ctx, http.MethodGet, client.URL+"/api?"+q.Encode(), "", nil)
@@ -135,8 +133,6 @@ func SetDownloadLimit(ctx context.Context, client config.DownloadClient, directi
 		}
 		_, err := delugeCall(ctx, client, secret, "core.set_config", []any{map[string]float64{"max_" + direction + "_speed": rate}})
 		return err
-	case "rdtclient":
-		return setRDTLimit(ctx, client, secret, bytesPerSecond)
 	case "sabnzbd":
 		value := "0"
 		if bytesPerSecond > 0 {

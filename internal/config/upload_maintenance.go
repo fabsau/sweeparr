@@ -8,6 +8,8 @@ import (
 )
 
 type UploadMaintenance struct {
+	RcloneOptions    RcloneOptions  `yaml:"rclone_options" json:"rclone_options"`
+	Exclude          []string       `yaml:"exclude" json:"exclude"`
 	Name             string         `yaml:"name" json:"name"`
 	Kind             string         `yaml:"kind" json:"kind"`
 	Source           UploadRemote   `yaml:"source" json:"source"`
@@ -43,6 +45,17 @@ func (c *UploadConfig) validateMaintenance() error {
 	names := map[string]bool{}
 	for i := range c.Maintenance {
 		job := &c.Maintenance[i]
+		if err := ValidateRcloneOptions(job.RcloneOptions); err != nil {
+			return err
+		}
+		if len(job.Exclude) > 32 {
+			return fmt.Errorf("too many sync exclusions")
+		}
+		for _, pattern := range job.Exclude {
+			if _, err := path.Match(pattern, ""); err != nil || len(pattern) > 256 || HasControlChars(pattern) {
+				return fmt.Errorf("invalid sync exclusion")
+			}
+		}
 		if !uploadRemoteName.MatchString(job.Name) || names[job.Name] || job.EveryMinutes < 0 || job.EveryMinutes > 43200 ||
 			(job.EveryMinutes > 0 && job.EveryMinutes < 15) {
 			return fmt.Errorf("uploads.maintenance[%d]: invalid name or interval", i)
@@ -60,9 +73,12 @@ func (c *UploadConfig) validateMaintenance() error {
 			targets[target.String()] = true
 		}
 		switch job.Kind {
-		case "replication":
+		case "replication", "move":
 			if !job.Source.validate() || job.MarkerDir != "" || job.AllowTreeDeletes {
 				return fmt.Errorf("uploads.maintenance[%d]: replication requires a scoped source remote", i)
+			}
+			if job.Kind == "move" && (len(job.Targets) != 1 || job.Mirror) {
+				return fmt.Errorf("remote moves require exactly one destination and cannot mirror")
 			}
 			for _, target := range job.Targets {
 				if target.Remote == job.Source.Remote &&
@@ -79,10 +95,15 @@ func (c *UploadConfig) validateMaintenance() error {
 		default:
 			return fmt.Errorf("uploads.maintenance[%d]: unsupported maintenance kind", i)
 		}
-		if job.Mirror || job.Kind == "whiteout" {
+		if job.Mirror || job.Kind == "whiteout" || job.Kind == "move" {
 			if job.MaxDeletes < 1 || job.MaxDeletes > 1000 {
 				return fmt.Errorf("uploads.maintenance[%d]: destructive operations require a deletion limit between 1 and 1000", i)
 			}
+		}
+	}
+	for _, mapping := range c.Mappings {
+		if mapping.AfterUploadTask != "" && !names[mapping.AfterUploadTask] {
+			return fmt.Errorf("upload mapping refers to an unknown after-upload task")
 		}
 	}
 	return nil

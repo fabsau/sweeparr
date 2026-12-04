@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"strings"
 	"time"
@@ -84,9 +85,29 @@ func (d *DB) SetUploadScanReady(serverID string, id int64) error {
 }
 
 func (d *DB) AcquireUpload(serverID string) (UploadJob, error) {
-	return uploadRow(d.sql.QueryRow(`UPDATE upload_jobs SET status='uploading', attempts=attempts+1
-		WHERE id=(SELECT id FROM upload_jobs WHERE server_id=? AND status IN ('queued','retry') AND next_at<=? ORDER BY id LIMIT 1)
-		RETURNING `+uploadColumns, serverID, time.Now().Unix()))
+	return d.AcquireUploadForSources(serverID, nil)
+}
+
+func (d *DB) AcquireUploadForSources(serverID string, sources []string) (UploadJob, error) {
+	filter := ""
+	args := []any{serverID, time.Now().Unix()}
+	if sources != nil {
+		terms := []string{"kind!='upload'"}
+		for _, source := range sources {
+			terms = append(terms, "substr(source_path,1,length(?))=?")
+			prefix := strings.TrimRight(source, "/") + "/"
+			args = append(args, prefix, prefix)
+		}
+		filter = " AND (" + strings.Join(terms, " OR ") + ")"
+	}
+	return uploadRow(d.sql.QueryRow(`UPDATE upload_jobs SET status='uploading',attempts=attempts+1 WHERE id=(SELECT id FROM upload_jobs WHERE server_id=? AND status IN ('queued','retry') AND next_at<=?`+filter+` ORDER BY id LIMIT 1) RETURNING `+uploadColumns, args...))
+}
+
+func (d *DB) PendingUploadBytes(serverID, source string) (int64, error) {
+	var size int64
+	prefix := strings.TrimRight(source, "/") + "/"
+	err := d.sql.QueryRow(`SELECT COALESCE(SUM(bytes),0) FROM upload_jobs WHERE server_id=? AND status IN ('waiting_scan','queued','uploading','retry') AND substr(source_path,1,length(?))=?`, serverID, prefix, prefix).Scan(&size)
+	return size, err
 }
 
 func (d *DB) UpdateUpload(serverID string, id int64, status, message string, nextAt int64) error {
@@ -147,17 +168,20 @@ func appendUploadLibraries(clauses *[]string, args *[]any, libraries []string) {
 }
 
 type UploadFilters struct {
-	Title, Path, Status, Kind, Sort string
-	Finished                        bool
-	Since                           int64
-	Libraries                       []string
+	Search, Title, Path, Status, Kind, Sort string
+	Finished                                bool
+	Since                                   int64
+	Libraries                               []string
 }
 
-func (d *DB) UploadJobs(serverID string, page, pageSize int, filters UploadFilters) ([]UploadJob, int, error) {
-	page, pageSize = clampPagination(page, pageSize)
+func uploadQuery(serverID string, filters UploadFilters) (string, []any, string) {
 	clauses := []string{"server_id=?"}
 	args := []any{serverID}
 	appendUploadLibraries(&clauses, &args, filters.Libraries)
+	if filters.Search != "" {
+		clauses = append(clauses, "(instr(LOWER(title),LOWER(?))>0 OR instr(LOWER(source_path),LOWER(?))>0 OR instr(LOWER(library),LOWER(?))>0)")
+		args = append(args, filters.Search, filters.Search, filters.Search)
+	}
 	appendColumnText(&clauses, &args, "title", filters.Title)
 	appendColumnText(&clauses, &args, "source_path", filters.Path)
 	if filters.Since > 0 {
@@ -174,10 +198,6 @@ func (d *DB) UploadJobs(serverID string, page, pageSize int, filters UploadFilte
 		appendInClause(&clauses, &args, "kind", strings.Split(filters.Kind, ","))
 	}
 	where := strings.Join(clauses, " AND ")
-	var total int
-	if err := d.sql.QueryRow("SELECT COUNT(*) FROM upload_jobs WHERE "+where, args...).Scan(&total); err != nil {
-		return nil, 0, err
-	}
 	order := "id DESC"
 	switch filters.Sort {
 	case "kind_asc":
@@ -209,9 +229,39 @@ func (d *DB) UploadJobs(serverID string, page, pageSize int, filters UploadFilte
 	case "finished_desc":
 		order = "finished_at DESC,id DESC"
 	}
+	return where, args, order
+}
+
+func (d *DB) UploadJobs(serverID string, page, pageSize int, filters UploadFilters) ([]UploadJob, int, error) {
+	page, pageSize = clampPagination(page, pageSize)
+	where, args, order := uploadQuery(serverID, filters)
+	var total int
+	if err := d.sql.QueryRow("SELECT COUNT(*) FROM upload_jobs WHERE "+where, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
 	rows, err := d.sql.Query("SELECT "+uploadColumns+" FROM upload_jobs WHERE "+where+" ORDER BY "+order+" LIMIT ? OFFSET ?", append(args, pageSize, (page-1)*pageSize)...)
 	result, err := readUploadRows(rows, err)
 	return result, total, err
+}
+
+// Export streams the entire filtered result without pagination or a large slice.
+func (d *DB) WalkUploads(ctx context.Context, serverID string, filters UploadFilters, visit func(UploadJob) error) error {
+	where, args, order := uploadQuery(serverID, filters)
+	rows, err := d.sql.QueryContext(ctx, "SELECT "+uploadColumns+" FROM upload_jobs WHERE "+where+" ORDER BY "+order, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		job, err := uploadRow(rows)
+		if err != nil {
+			return err
+		}
+		if err := visit(job); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
 }
 
 func (d *DB) UploadSummary(serverID string) UploadSummary {

@@ -36,9 +36,7 @@ func (w *ServerWorker) reconcileDownloadLimits() {
 		for _, client := range clients {
 			ctx, cancel := context.WithTimeout(w.ctx, 8*time.Second)
 			requested := tier.DownloadKiBps * 1024
-			if client.Kind == "rdtclient" {
-				requested = tier.RDTDownloadMiBps * 1024 * 1024
-			}
+
 			err := w.reconcileClientLimit(ctx, client, "download", requested)
 			if supportsTorrentUploadLimit(client.Kind) {
 				if e := w.reconcileClientLimit(ctx, client, "upload", tier.TorrentUploadKiBps*1024); err == nil {

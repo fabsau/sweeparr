@@ -81,13 +81,20 @@ func (s JobStatus) QuotaExceeded() bool {
 		strings.Contains(detail, "upload limit")
 }
 
-func (c *Client) Start(ctx context.Context, localDir, staged, remote, destination, group string) (Job, error) {
+func (c *Client) Start(ctx context.Context, localDir, staged, remote, destination, group string, options config.RcloneOptions) (Job, error) {
+	configOptions := map[string]any{}
+	for key, value := range options {
+		configOptions[key] = value
+	}
+	configOptions["Immutable"] = true
+	configOptions["CheckSum"] = true
+	configOptions["LocalNoCheckUpdated"] = false
 	var job Job
 	err := c.call(ctx, "operations/copyfile", map[string]any{
 		"srcFs": localDir, "srcRemote": staged, "dstFs": remote + ":", "dstRemote": destination,
 		"_async": true, "_group": group,
 		// Treat an existing mismatched destination as a conflict.
-		"_config": map[string]any{"Immutable": true, "CheckSum": true, "LocalNoCheckUpdated": false},
+		"_config": configOptions,
 	}, &job)
 	if err != nil {
 		return Job{}, err

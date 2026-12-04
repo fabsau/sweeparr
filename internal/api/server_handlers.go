@@ -270,10 +270,8 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 			q := r.URL.Query()
 			page, _ := strconv.Atoi(q.Get("page"))
 			pageSize, _ := strconv.Atoi(q.Get("page_size"))
-			if export {
-				page, pageSize = 1, 250
-			}
-			items, total, err := database.UploadJobs(wk.Summary().ID, page, pageSize, db.UploadFilters{
+			filters := db.UploadFilters{
+				Search:    config.SanitizeText(q.Get("search"), 256),
 				Title:     config.SanitizeText(q.Get("column_title"), 128),
 				Path:      config.SanitizeText(q.Get("column_path"), 128),
 				Status:    config.SanitizeText(q.Get("status"), 80),
@@ -282,29 +280,55 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 				Finished:  q.Get("finished") == "true",
 				Since:     parseSince(q.Get("since")),
 				Libraries: auth.KeyAllowedLibrariesFromContext(r.Context()),
-			})
-			if err != nil {
-				writeErr(w, http.StatusInternalServerError, "could not read upload history")
-				return
 			}
 			if !export {
+				items, total, err := database.UploadJobs(wk.Summary().ID, page, pageSize, filters)
+				if err != nil {
+					writeErr(w, http.StatusInternalServerError, "could not read transfer history")
+					return
+				}
 				writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total})
 				return
 			}
+
+			w.Header().Set("Trailer", "X-Export-Status")
+			var visit func(db.UploadJob) error
+			var finish func() error
 			if q.Get("format") == "json" {
-				setExportFilename(w, "sweeparr-uploads", "json")
-				writeJSON(w, http.StatusOK, items)
+				setExportFilename(w, "sweeparr-transfers", "json")
+				w.Header().Set("Content-Type", "application/json; charset=utf-8")
+				_, _ = io.WriteString(w, "[")
+				first := true
+				encoder := json.NewEncoder(w)
+				visit = func(job db.UploadJob) error {
+					if !first {
+						if _, err := io.WriteString(w, ","); err != nil {
+							return err
+						}
+					}
+					first = false
+					return encoder.Encode(job)
+				}
+				finish = func() error { _, err := io.WriteString(w, "]"); return err }
+			} else {
+				setExportFilename(w, "sweeparr-transfers", "csv")
+				w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+				out := csv.NewWriter(w)
+				_ = out.Write([]string{"Received", "Title", "Operation", "Library", "Status", "Bytes", "Error"})
+				visit = func(job db.UploadJob) error {
+					return out.Write([]string{time.Unix(job.CreatedAt, 0).UTC().Format(time.RFC3339), csvSafe(job.Title), csvSafe(job.Kind), csvSafe(job.Library), csvSafe(job.Status), strconv.FormatInt(job.Bytes, 10), csvSafe(job.Error)})
+				}
+				finish = func() error { out.Flush(); return out.Error() }
+			}
+			if err := database.WalkUploads(r.Context(), wk.Summary().ID, filters, visit); err != nil {
+				w.Header().Set("X-Export-Status", "failed")
 				return
 			}
-			setExportFilename(w, "sweeparr-uploads", "csv")
-			w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-			out := csv.NewWriter(w)
-			_ = out.Write([]string{"Received", "Title", "Operation", "Library", "Status", "Bytes", "Error"})
-			for _, job := range items {
-				_ = out.Write([]string{time.Unix(job.CreatedAt, 0).UTC().Format(time.RFC3339), csvSafe(job.Title),
-					csvSafe(job.Kind), csvSafe(job.Library), csvSafe(job.Status), strconv.FormatInt(job.Bytes, 10), csvSafe(job.Error)})
+			if err := finish(); err != nil {
+				w.Header().Set("X-Export-Status", "failed")
+				return
 			}
-			out.Flush()
+			w.Header().Set("X-Export-Status", "complete")
 		}
 		r.Get("/api/servers/{serverID}/uploads", func(w http.ResponseWriter, r *http.Request) { uploadJobs(w, r, false) })
 		r.Get("/api/servers/{serverID}/uploads/export", func(w http.ResponseWriter, r *http.Request) { uploadJobs(w, r, true) })
@@ -648,7 +672,7 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 			writeJSON(w, http.StatusOK, map[string]any{"cleared": n})
 		})
 
-		r.Put("/api/servers/{serverID}/uploads/settings", func(w http.ResponseWriter, r *http.Request) {
+		r.With(authSvc.RequireSecurityVerification).Put("/api/servers/{serverID}/uploads/settings", func(w http.ResponseWriter, r *http.Request) {
 			wk, ok := requireWorker(w, r, mgr)
 			if !ok {
 				return

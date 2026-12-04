@@ -10,12 +10,15 @@ import (
 // TransferTuning is the subset of transfer policy that can be changed without
 // granting access to a new host, credential file or filesystem path.
 type TransferTuning struct {
-	Mappings      []config.UploadMapping     `json:"mappings,omitempty"`
-	Maintenance   []config.UploadMaintenance `json:"maintenance,omitempty"`
-	MinAgeSeconds int                        `json:"minimum_age_seconds"`
-	MaxAttempts   int                        `json:"max_attempts"`
-	Hours         *config.UploadHours        `json:"active_hours"`
-	StreamLimits  []config.UploadRate        `json:"stream_limits"`
+	IgnoreLocalStreams   bool                       `json:"ignore_local_streams"`
+	StallTimeoutSeconds  int                        `json:"stall_timeout_seconds"`
+	QuotaCooldownMinutes int                        `json:"quota_cooldown_minutes"`
+	Mappings             []config.UploadMapping     `json:"mappings,omitempty"`
+	Maintenance          []config.UploadMaintenance `json:"maintenance,omitempty"`
+	MinAgeSeconds        int                        `json:"minimum_age_seconds"`
+	MaxAttempts          int                        `json:"max_attempts"`
+	Hours                *config.UploadHours        `json:"active_hours"`
+	StreamLimits         []config.UploadRate        `json:"stream_limits"`
 }
 
 func (p TransferTuning) apply(base *config.UploadConfig) (*config.UploadConfig, error) {
@@ -25,7 +28,17 @@ func (p TransferTuning) apply(base *config.UploadConfig) (*config.UploadConfig, 
 	if err := config.ValidateTransferLimits(p.MinAgeSeconds, p.MaxAttempts, p.Hours, p.StreamLimits); err != nil {
 		return nil, err
 	}
-	out := *base
+	var out config.UploadConfig
+	raw, err := json.Marshal(base)
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, err
+	}
+	out.IgnoreLocalStreams = p.IgnoreLocalStreams
+	out.StallTimeoutSeconds = p.StallTimeoutSeconds
+	out.QuotaCooldownMinutes = p.QuotaCooldownMinutes
 	out.MinAgeSeconds = p.MinAgeSeconds
 	out.MaxAttempts = p.MaxAttempts
 	out.Hours = p.Hours

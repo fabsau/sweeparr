@@ -11,7 +11,12 @@ import (
 
 func (c *Client) Replicate(ctx context.Context, task config.UploadMaintenance, target config.UploadRemote, group string) (Job, error) {
 	method := "sync/copy"
-	options := map[string]any{"CheckSum": true, "DryRun": task.DryRun}
+	options := map[string]any{}
+	for key, value := range task.RcloneOptions {
+		options[key] = value
+	}
+	options["CheckSum"] = true
+	options["DryRun"] = task.DryRun
 	if task.Mirror {
 		var source struct {
 			Item *struct {
@@ -30,7 +35,7 @@ func (c *Client) Replicate(ctx context.Context, task config.UploadMaintenance, t
 	var job Job
 	err := c.call(ctx, method, map[string]any{
 		"srcFs": task.Source.String(), "dstFs": target.String(),
-		"_async": true, "_group": group, "_config": options,
+		"_async": true, "_group": group, "_config": options, "_filter": map[string]any{"ExcludeRule": task.Exclude},
 	}, &job)
 	if err != nil {
 		return Job{}, err
@@ -92,4 +97,45 @@ func (c *Client) DeleteWhiteout(ctx context.Context, target config.UploadRemote,
 	}
 	err := c.call(ctx, "operations/rmdirs", map[string]any{"fs": target.String(), "remote": filename, "leaveRoot": false}, nil)
 	return len(files), err
+}
+
+// MoveCandidates snapshots and validates a bounded file set before any remote
+// mutation; individual movefile calls cannot expand into newly arriving files.
+func (c *Client) MoveCandidates(ctx context.Context, task config.UploadMaintenance) ([]string, error) {
+	var listing struct {
+		List []struct {
+			Path string `json:"Path"`
+		} `json:"list"`
+	}
+	if err := c.call(ctx, "operations/list", map[string]any{"fs": task.Source.String(), "remote": "", "opt": map[string]bool{"recurse": true, "filesOnly": true}, "_filter": map[string]any{"ExcludeRule": task.Exclude}}, &listing); err != nil {
+		return nil, err
+	}
+	if len(listing.List) > task.MaxDeletes {
+		return nil, errors.New("remote mover source exceeds its deletion limit")
+	}
+	result := make([]string, 0, len(listing.List))
+	for _, item := range listing.List {
+		clean := path.Clean(item.Path)
+		if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || path.IsAbs(clean) || strings.ContainsAny(clean, `:\`) || config.HasControlChars(clean) {
+			return nil, errors.New("remote mover returned a path outside its source")
+		}
+		result = append(result, clean)
+	}
+	return result, nil
+}
+
+func (c *Client) MoveFile(ctx context.Context, task config.UploadMaintenance, target config.UploadRemote, name, group string) (Job, error) {
+	options := map[string]any{}
+	for key, value := range task.RcloneOptions {
+		options[key] = value
+	}
+	options["CheckSum"] = true
+	options["Immutable"] = true
+	options["DryRun"] = task.DryRun
+	var job Job
+	err := c.call(ctx, "operations/movefile", map[string]any{"srcFs": task.Source.String(), "srcRemote": name, "dstFs": target.String(), "dstRemote": name, "_config": options, "_async": true, "_group": group}, &job)
+	if err == nil && job.ID < 1 {
+		return Job{}, errors.New("rclone returned an invalid remote mover job")
+	}
+	return job, err
 }

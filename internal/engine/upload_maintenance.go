@@ -100,6 +100,33 @@ func (w *ServerWorker) performUploadMaintenance(ctx context.Context, cfg *config
 			return err
 		}
 	}
+	if task.Kind == "move" {
+		files, err := client.MoveCandidates(ctx, *task)
+		if err != nil {
+			return err
+		}
+		for _, name := range files {
+			group := fmt.Sprintf("sweeparr-%s-mover-%d-%x", w.rec.ID, job.ID, sha256.Sum256([]byte(name)))
+			remote, err := client.Running(ctx, group)
+			if err != nil {
+				return err
+			}
+			if remote.ID == 0 {
+				remote, err = client.MoveFile(ctx, *task, task.Targets[0], name, group)
+			}
+			if err != nil {
+				return err
+			}
+			status, err := w.waitUpload(ctx, client, remote, group, job.ID, rate, true)
+			if err != nil {
+				return err
+			}
+			if !status.Success {
+				return errors.New("remote mover failed; see the rclone service log")
+			}
+		}
+		return nil
+	}
 	for index, target := range task.Targets {
 		group := fmt.Sprintf("sweeparr-%s-maintenance-%d-%d", w.rec.ID, job.ID, index)
 		remote, err := client.Running(ctx, group)
@@ -112,7 +139,7 @@ func (w *ServerWorker) performUploadMaintenance(ctx context.Context, cfg *config
 				return err
 			}
 		}
-		status, err := w.waitUpload(ctx, client, remote, group, job.ID, rate)
+		status, err := w.waitUpload(ctx, client, remote, group, job.ID, rate, true)
 		if err != nil {
 			return err
 		}

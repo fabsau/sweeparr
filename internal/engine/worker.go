@@ -16,9 +16,10 @@ import (
 )
 
 type ServerWorker struct {
-	db      *db.DB
-	rec     db.ServerRecord
-	adapter media.Adapter
+	uploadRuleWindows map[string]uploadRuleWindow
+	db                *db.DB
+	rec               db.ServerRecord
+	adapter           media.Adapter
 
 	mu                 sync.RWMutex
 	cfg                config.ScannerConfig
