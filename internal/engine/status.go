@@ -467,3 +467,13 @@ func (w *ServerWorker) IngestItem(ctx context.Context, ratingKey, library string
 	w.bumpVersion(true)
 	return it, queued, nil
 }
+
+// CurrentItemKey supplies the activity projection without rebuilding status telemetry.
+func (w *ServerWorker) CurrentItemKey() string {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	if w.currentItem != nil {
+		return w.currentItem.Key
+	}
+	return ""
+}

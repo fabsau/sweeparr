@@ -79,6 +79,7 @@ func parseItemQuery(r *http.Request) db.ItemQuery {
 		ps = 500
 	}
 	return db.ItemQuery{
+		AddedSince: parseTimeRange(q.Get("added_since")),
 		ColumnText: parseTableText(q),
 		ServerID:   config.SanitizeText(chi.URLParam(r, "serverID"), 64),
 		Search:     config.SanitizeText(q.Get("search"), 256),
@@ -345,4 +346,12 @@ func renderStandaloneDocsHTML(baseURL string) string {
   <div id="list">%s</div>
 </body>
 </html>`, escBase, b.String())
+}
+
+func parseTimeRange(raw string) int64 {
+	seconds := map[string]int64{"1h": 3600, "24h": 86400, "7d": 604800, "30d": 2592000}[raw]
+	if seconds > 0 {
+		return time.Now().Unix() - seconds
+	}
+	return 0
 }

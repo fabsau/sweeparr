@@ -36,6 +36,7 @@ func setExportFilename(w http.ResponseWriter, name, extension string) {
 }
 
 func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mgr *engine.Manager) {
+	registerActivityRoutes(r, database, authSvc, mgr)
 	// --- Multi-Server Scanner Read Routes ---
 	r.Group(func(r chi.Router) {
 		r.Use(authSvc.RequireSessionOrAPIKey("read"))

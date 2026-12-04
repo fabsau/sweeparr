@@ -411,6 +411,7 @@ func (d *DB) ClearEvents(serverID string) error {
 }
 
 type ActivityCounts struct {
+	Queue     int `json:"queue"`
 	History   int `json:"history"`
 	Blocklist int `json:"blocklist"`
 	Logs      int `json:"logs"`
@@ -419,10 +420,11 @@ type ActivityCounts struct {
 func (d *DB) ActivityCounts(serverID string) (ActivityCounts, error) {
 	var totals ActivityCounts
 	err := d.sql.QueryRow(`SELECT
-		(SELECT COUNT(*) FROM scan_history WHERE server_id=?),
+		(SELECT COUNT(*) FROM items WHERE server_id=? AND skipped=0 AND (status IN ('pending','retry','scanning','active') OR priority_pos>0)) + (SELECT COUNT(*) FROM upload_jobs WHERE server_id=? AND status IN ('waiting_scan','queued','uploading','retry')),
+ (SELECT COUNT(*) FROM scan_history WHERE server_id=?) + (SELECT COUNT(*) FROM upload_jobs WHERE server_id=? AND status IN ('uploaded','failed')),
 		(SELECT COUNT(*) FROM items WHERE server_id=? AND skipped=1),
 		(SELECT COUNT(*) FROM events WHERE server_id=? OR server_id='')`,
-		serverID, serverID, serverID).Scan(&totals.History, &totals.Blocklist, &totals.Logs)
+		serverID, serverID, serverID, serverID, serverID, serverID).Scan(&totals.Queue, &totals.History, &totals.Blocklist, &totals.Logs)
 	return totals, err
 }
 

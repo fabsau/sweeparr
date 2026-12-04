@@ -219,6 +219,7 @@ func OpenAPISpec(baseURL string) map[string]any {
 		"responses":   map[string]any{"202": map[string]any{"description": "Maintenance task queued"}},
 	}}
 	addTransferSchemas(spec, paths, serverID)
+	addActivitySchemas(spec, paths, serverID)
 	for path, definition := range paths {
 		for method, raw := range definition.(map[string]any) {
 			operation, ok := raw.(map[string]any)

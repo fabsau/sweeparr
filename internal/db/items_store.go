@@ -13,34 +13,35 @@ import (
 )
 
 type MediaItem struct {
-	ServerID         string   `json:"server_id"`
-	Key              string   `json:"key"`
-	RatingKey        string   `json:"rating_key"`
-	Library          string   `json:"library"`
-	Kind             string   `json:"kind"`
-	Title            string   `json:"title"`
-	GrandparentTitle string   `json:"grandparent_title"`
-	ParentTitle      string   `json:"parent_title"`
-	Collection       string   `json:"collection"`
-	IsDVR            bool     `json:"is_dvr"`
-	ParentIndex      int      `json:"parent_index"`
-	ItemIndex        int      `json:"item_index"`
-	Bytes            int64    `json:"bytes"`
-	Parts            []string `json:"parts"`
-	Missing          []string `json:"missing"`
-	Status           string   `json:"status"`
-	Attempts         int      `json:"attempts"`
-	PriorityPos      int      `json:"priority_pos"`
-	Queued           bool     `json:"queued"`
-	Skipped          bool     `json:"skipped"`
-	NextRetryAt      int64    `json:"next_retry_at"`
-	LastError        string   `json:"last_error"`
-	QueuedBy         string   `json:"queued_by"`
-	QueuedReason     string   `json:"queued_reason"`
-	BlocklistedBy    string   `json:"blocklisted_by"`
-	BlocklistedAt    int64    `json:"blocklisted_at"`
-	AddedAt          int64    `json:"added_at"`
-	UpdatedAt        int64    `json:"updated_at"`
+	Transfer         *MediaTransferState `json:"transfer,omitempty"`
+	ServerID         string              `json:"server_id"`
+	Key              string              `json:"key"`
+	RatingKey        string              `json:"rating_key"`
+	Library          string              `json:"library"`
+	Kind             string              `json:"kind"`
+	Title            string              `json:"title"`
+	GrandparentTitle string              `json:"grandparent_title"`
+	ParentTitle      string              `json:"parent_title"`
+	Collection       string              `json:"collection"`
+	IsDVR            bool                `json:"is_dvr"`
+	ParentIndex      int                 `json:"parent_index"`
+	ItemIndex        int                 `json:"item_index"`
+	Bytes            int64               `json:"bytes"`
+	Parts            []string            `json:"parts"`
+	Missing          []string            `json:"missing"`
+	Status           string              `json:"status"`
+	Attempts         int                 `json:"attempts"`
+	PriorityPos      int                 `json:"priority_pos"`
+	Queued           bool                `json:"queued"`
+	Skipped          bool                `json:"skipped"`
+	NextRetryAt      int64               `json:"next_retry_at"`
+	LastError        string              `json:"last_error"`
+	QueuedBy         string              `json:"queued_by"`
+	QueuedReason     string              `json:"queued_reason"`
+	BlocklistedBy    string              `json:"blocklisted_by"`
+	BlocklistedAt    int64               `json:"blocklisted_at"`
+	AddedAt          int64               `json:"added_at"`
+	UpdatedAt        int64               `json:"updated_at"`
 }
 
 const itemSelectCols = `server_id, item_key, rating_key, library, kind, title, grandparent_title, parent_title, collection, is_dvr,
@@ -163,6 +164,7 @@ func (d *DB) UpsertItems(serverID string, items []MediaItem) error {
 }
 
 type ItemQuery struct {
+	AddedSince int64
 	ColumnText TableTextFilters
 	ServerID   string
 	Search     string
@@ -198,6 +200,9 @@ func (d *DB) QueryItems(q ItemQuery) (ItemPage, error) {
 	if err != nil {
 		return ItemPage{}, err
 	}
+	if err := d.mediaTransfers(q.ServerID, items); err != nil {
+		return ItemPage{}, err
+	}
 	return ItemPage{
 		Items:      items,
 		Total:      total,
@@ -221,6 +226,10 @@ func appendTokenSearch(clauses *[]string, args *[]any, rawSearch, concatExpr str
 func buildItemWhere(q ItemQuery) (string, []any) {
 	clauses := []string{"server_id=?"}
 	args := []any{q.ServerID}
+	if q.AddedSince > 0 {
+		clauses = append(clauses, "added_at>=?")
+		args = append(args, q.AddedSince)
+	}
 	if q.Search != "" {
 		appendTokenSearch(&clauses, &args, q.Search, "grandparent_title || ' ' || parent_title || ' ' || title || ' ' || collection || ' ' || library")
 	}
@@ -230,7 +239,27 @@ func buildItemWhere(q ItemQuery) (string, []any) {
 		appendInClause(&clauses, &args, "library", strings.Split(q.Library, ","))
 	}
 	if q.Status != "" {
-		appendInClause(&clauses, &args, "status", strings.Split(q.Status, ","))
+		analysis := []string{}
+		transfer := []string{}
+		for _, value := range strings.Split(q.Status, ",") {
+			if strings.HasPrefix(value, "transfer:") {
+				transfer = append(transfer, strings.TrimPrefix(value, "transfer:"))
+			} else {
+				analysis = append(analysis, value)
+			}
+		}
+		terms := []string{}
+		if len(analysis) > 0 {
+			parts := []string{}
+			appendInClause(&parts, &args, "status", analysis)
+			terms = append(terms, strings.Join(parts, " AND "))
+		}
+		if len(transfer) > 0 {
+			parts := []string{}
+			appendInClause(&parts, &args, "u.status", transfer)
+			terms = append(terms, "EXISTS(SELECT 1 FROM upload_jobs u WHERE u.server_id=items.server_id AND u.item_key=items.item_key AND u.kind='upload' AND "+strings.Join(parts, " AND ")+")")
+		}
+		clauses = append(clauses, "("+strings.Join(terms, " OR ")+")")
 	}
 	if q.Cap != "" {
 		capCol := map[string]string{
