@@ -14,7 +14,7 @@ It inspects your Plex libraries for missing media capabilities — **loudness, v
 - **Drive & Playback Protection**: Rolling GiB transfer budget, active stream & transcode pausing, quiet hours, currently-playing item holds, and recently-modified file holds with path mapping verification.
 - **Multi-Server & RBAC**: Manage multiple Plex servers with role-based access (`admin`, `operator`, `viewer`), per-user server scoping, and server/library-scoped API keys with expiration.
 - **Security Hardened**:
-  - WebAuthn **Passkeys**, multi-authenticator **TOTP MFA**, and **OIDC / SSO** with group-to-role mapping and account linking.
+  - WebAuthn **Passkeys**, multi-authenticator **TOTP MFA**, and **OIDC / SSO** with group-to-role mapping and account linking. Configure global sign-in requirements and optional local verification after SSO in Access; see [Authentication](docs/authentication.md).
   - **AES-256-GCM** encryption at rest for tokens and secrets, `SameSite=Strict` + IP-bound sessions, progressive login rate limiting, non-root / read-only container support, and strict CSP (`default-src 'self'`).
   - **Zero external resources**: All UI code, icons, styles, and translations are bundled into the Go binary (no CDNs, fonts, or telemetry). Update checks are **disabled by default** — outbound traffic goes to configured media servers and any integrations you enable (OIDC, uploads, download clients, and GitHub update checks). Inbound traffic serves the Web UI and webhooks (`Arr`, Plex, scripts).
 - **Modern UI & Exports**: Light and dark themes with selectable accent colors, responsive desktop/tablet/mobile layouts, drag-and-drop queue ordering, CSV/JSON exports, interactive OpenAPI docs, and 5 languages (`en`, `de`, `es`, `fr`, `it`).

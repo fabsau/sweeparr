@@ -24,7 +24,6 @@ export function AuthGate({ status, onSuccess }: Props) {
   const [busy, setBusy] = useState(false);
   const [setupStep, setSetupStep] = useState<1 | 2>(1);
   const [setupPasskeyAdded, setSetupPasskeyAdded] = useState(false);
-  const [setupDisablePw, setSetupDisablePw] = useState(false);
 
   async function handleSetup(e: React.FormEvent) {
     e.preventDefault();
@@ -73,9 +72,6 @@ export function AuthGate({ status, onSuccess }: Props) {
     setError("");
     setBusy(true);
     try {
-      if (setupPasskeyAdded && setupDisablePw) {
-        await api("/api/auth/password-login", "POST", { disabled: true, password });
-      }
       await onSuccess();
     } catch (err) {
       setError((err as Error).message);
@@ -152,17 +148,10 @@ export function AuthGate({ status, onSuccess }: Props) {
                 {error}
               </div>
             )}
-            <button type="button" className="btn" disabled={busy} onClick={() => void handleSetupPasskey()}>
+            <button type="button" className="btn" disabled={busy || setupPasskeyAdded} onClick={() => void handleSetupPasskey()}>
               <Fingerprint size={16} aria-hidden="true" />{" "}
-              {setupPasskeyAdded ? "Passkey Registered ✓" : t("security.passkey_register")}
+              {setupPasskeyAdded ? t("auth.passkey_registered") : t("security.passkey_register")}
             </button>
-            {setupPasskeyAdded && (
-              <Checkbox
-                checked={setupDisablePw}
-                onChange={setSetupDisablePw}
-                label={t("security.disable_pw_login")}
-              />
-            )}
             <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void finishSetupStep2()}>
               {setupPasskeyAdded ? t("confirm.confirm_btn") : t("auth.setup_skip_btn")}
             </button>
@@ -276,21 +265,21 @@ export function AuthGate({ status, onSuccess }: Props) {
             }}>{t("auth.demo_fill")}</button>
           </div>
         )}
-        <label className="field">
+        {(status.authentication_policy?.password_login_enabled !== false || status.authentication_policy?.allow_direct_passkey !== false) && <label className="field">
           <span>{t("auth.username")}</span>
-          <input name="username" autoComplete="username" value={username} onChange={(e) => setUsername(stripControlChars(e.target.value, 64))} maxLength={64} required autoFocus />
-        </label>
-        <label className="field">
+          <input name="username" autoComplete="username" value={username} onChange={(e) => setUsername(stripControlChars(e.target.value, 64))} maxLength={64} required={status.authentication_policy?.password_login_enabled !== false} autoFocus placeholder={status.authentication_policy?.password_login_enabled === false ? t("auth.optional") : undefined} />
+        </label>}
+        {status.authentication_policy?.password_login_enabled !== false && <label className="field">
           <span>{t("auth.password")}</span>
           <input name="password" autoComplete="current-password" type="password" value={password} onChange={(e) => setPassword(e.target.value.slice(0, 256))} maxLength={256} required />
-        </label>
+        </label>}
         <Checkbox checked={rememberMe} onChange={setRememberMe} label={t("auth.remember_me")} />
-        <button type="submit" className="btn btn-primary" disabled={busy}>
+        {status.authentication_policy?.password_login_enabled !== false && <button type="submit" className="btn btn-primary" disabled={busy}>
           {t("auth.signin")}
-        </button>
+        </button>}
 
         {(!status.demo_credentials && (canUsePasskeys || status.oidc_enabled)) && <div className="auth-divider">{t("auth.or")}</div>}
-        {canUsePasskeys && !status.demo_credentials && (
+        {canUsePasskeys && status.authentication_policy?.allow_direct_passkey !== false && !status.demo_credentials && (
           <button type="button" className="btn" onClick={handlePasskey} disabled={busy}>
             <Fingerprint size={16} aria-hidden="true" /> {t("auth.signin_passkey")}
           </button>

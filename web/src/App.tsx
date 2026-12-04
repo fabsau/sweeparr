@@ -114,89 +114,6 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { err: string }> 
   }
 }
 
-function ForcedPasswordChangeGate({
-  username,
-  onDone,
-  onSignOut,
-}: {
-  username: string;
-  onDone: () => Promise<void>;
-  onSignOut: () => Promise<void>;
-}) {
-  const { t } = useTranslation();
-  const [curPw, setCurPw] = useState("");
-  const [newPw, setNewPw] = useState("");
-  const [confirmPw, setConfirmPw] = useState("");
-  const [err, setErr] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    setErr("");
-    if (newPw !== confirmPw) {
-      setErr(t("auth.pw_mismatch"));
-      return;
-    }
-    setBusy(true);
-    try {
-      await api("/api/auth/password", "POST", { current_password: curPw, new_password: newPw });
-      await onDone();
-    } catch (ex) {
-      setErr((ex as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <main className="auth-shell">
-      <form className="auth-card" onSubmit={submit}>
-        <h2 style={{ margin: 0 }}>{t("auth.force_pw_title")}</h2>
-        <p className="small muted" style={{ margin: 0 }}>
-          {t("auth.force_pw_desc", { username })}
-        </p>
-        {err && <div className="err-banner">{err}</div>}
-        <input
-          type="password"
-          aria-label={t("security.current_pw")}
-          placeholder={t("security.current_pw")}
-          value={curPw}
-          onChange={(e) => setCurPw(e.target.value)}
-          required
-          autoFocus
-        />
-        <input
-          type="password"
-          aria-label={t("security.new_pw")}
-          placeholder={t("security.new_pw")}
-          value={newPw}
-          onChange={(e) => setNewPw(e.target.value)}
-          minLength={10}
-          required
-        />
-        <input
-          type="password"
-          aria-label={t("auth.confirm_pw")}
-          placeholder={t("auth.confirm_pw")}
-          value={confirmPw}
-          onChange={(e) => setConfirmPw(e.target.value)}
-          minLength={10}
-          required
-        />
-        <span className="small muted">{t("auth.password_hint", { min: 10 })}</span>
-        <div className="action-group" style={{ justifyContent: "space-between", marginTop: 4 }}>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={() => void onSignOut()}>
-            {t("sidebar.sign_out")}
-          </button>
-          <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>
-            {t("security.update_pw")}
-          </button>
-        </div>
-      </form>
-    </main>
-  );
-}
-
 export function App() {
   return (
     <ErrorBoundary>
@@ -360,16 +277,20 @@ function AppInner() {
         authenticated: false,
         mfa_pending: false,
         oidc_enabled: prev?.oidc_enabled ?? false,
+        authentication_policy: prev?.authentication_policy,
         demo_credentials: prev?.demo_credentials,
         user: null,
       }));
       setVersionInfo(null);
     };
+    const onPolicyChange = () => { void refreshAuth(); };
+    window.addEventListener("sweeparr:auth-policy-changed",onPolicyChange);
     window.addEventListener("popstate", onPop);
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
     window.addEventListener("sweeparr:unauthorized", onUnauthorized);
     return () => {
+      window.removeEventListener("sweeparr:auth-policy-changed",onPolicyChange);
       window.removeEventListener("popstate", onPop);
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
@@ -494,7 +415,7 @@ function AppInner() {
   useEffect(() => {
     void refreshAuth()
       .then((st) => {
-        if (st.authenticated) {
+        if (st.authenticated && !st.user?.must_change_password && !st.user?.enrollment_required) {
           return refreshServers();
         }
       })
@@ -502,7 +423,7 @@ function AppInner() {
   }, []);
 
   useEffect(() => {
-    if (!authStatus?.authenticated || !serverId) return;
+    if (!authStatus?.authenticated || authStatus.user?.enrollment_required || authStatus.user?.must_change_password || !serverId) return;
     const es = new EventSource(serverPath(serverId, "/stream"));
     es.addEventListener("status", (ev) => {
       try {
@@ -515,7 +436,7 @@ function AppInner() {
       void refreshStatus(serverId).catch(() => {});
     };
     return () => es.close();
-  }, [authStatus?.authenticated, serverId]);
+  }, [authStatus?.authenticated, authStatus?.user?.enrollment_required, authStatus?.user?.must_change_password, serverId]);
 
   if (loadError) {
     return (
@@ -545,25 +466,19 @@ function AppInner() {
         status={authStatus}
         onSuccess={async () => {
           const st = await refreshAuth();
-          if (st.authenticated && !st.user?.must_change_password) await refreshServers();
+          if (st.authenticated && !st.user?.must_change_password && !st.user?.enrollment_required) await refreshServers();
         }}
       />
     );
   }
 
-  if (authStatus.user.must_change_password) {
-    return (
-      <ForcedPasswordChangeGate
-        username={authStatus.user.username}
-        onDone={async () => {
-          await refreshAuth();
-        }}
-        onSignOut={async () => {
-          await api("/api/auth/logout", "POST");
-          await refreshAuth();
-        }}
-      />
-    );
+  if (authStatus.user.must_change_password || authStatus.user.enrollment_required) {
+    return <main className="auth-shell"><div className="security-setup">
+      <h1>{t("account.policy_notice_title")}</h1>
+      <Suspense fallback={<div>{t("app.loading")}</div>}><AccountView user={authStatus.user} authenticationPolicy={authStatus.authentication_policy}
+        oidcEnabled={authStatus.oidc_enabled} onUserRefresh={async () => { const next = await refreshAuth(); if (next.authenticated && !next.user?.enrollment_required && !next.user?.must_change_password) await refreshServers(); }} toast={toast} /></Suspense>
+      <button type="button" className="btn btn-ghost" onClick={async () => { await api("/api/auth/logout","POST"); await refreshAuth(); }}>{t("sidebar.sign_out")}</button>
+    </div></main>;
   }
 
   const canScan = authStatus.user.role === "admin" || authStatus.user.role === "operator";
@@ -971,6 +886,8 @@ function AppInner() {
           {view === "account" && (
             <AccountView
               user={authStatus.user}
+              authenticationPolicy={authStatus.authentication_policy}
+              demoMode={Boolean(authStatus.demo_credentials)}
               oidcEnabled={authStatus.oidc_enabled}
               onDirtyChange={setHasUnsavedChanges}
               onUserRefresh={async () => {

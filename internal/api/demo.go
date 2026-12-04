@@ -12,13 +12,13 @@ func demoRestrictions(next http.Handler) http.Handler {
 		path := r.URL.Path
 		if strings.HasPrefix(path, "/api/auth/") {
 			switch path {
-			case "/api/auth/login", "/api/auth/logout", "/api/auth/status", "/api/auth/me":
+			case "/api/auth/login", "/api/auth/logout", "/api/auth/status", "/api/auth/me", "/api/auth/mfa", "/api/auth/passkeys":
 			default:
 				writeErr(w, http.StatusForbidden, "This sign-in feature is disabled in demo mode")
 				return
 			}
 		}
-		if strings.HasPrefix(path, "/api/admin/oidc/") ||
+		if (path == "/api/admin/authentication-policy" && r.Method != http.MethodGet) || strings.HasPrefix(path, "/api/admin/oidc/") ||
 			(path == "/api/admin/oidc" && r.Method != http.MethodGet) ||
 			strings.HasPrefix(path, "/api/users/"+demo.UserID) {
 			writeErr(w, http.StatusForbidden, "This action is disabled in demo mode")

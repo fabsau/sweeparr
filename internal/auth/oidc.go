@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -34,7 +36,7 @@ type OIDCSettings struct {
 }
 
 type storedOIDC struct {
-	Enabled         *bool    `json:"enabled,omitempty"`
+	Enabled         bool     `json:"enabled"`
 	Issuer          string   `json:"issuer"`
 	ClientID        string   `json:"client_id"`
 	ClientSecretEnc string   `json:"client_secret_enc"`
@@ -57,10 +59,7 @@ func (s *Service) loadStoredOIDC() {
 	}
 	secret, _ := crypto.Decrypt(s.cfg.MasterKey, stored.ClientSecretEnc)
 	cfg := stored.config(secret)
-	enabled := cfg.OIDCEnabled()
-	if stored.Enabled != nil {
-		enabled = *stored.Enabled
-	}
+	enabled := stored.Enabled
 	s.oidcSettings, s.oidcEnabled = cfg, enabled
 	if err := s.applyOIDCConfig(cfg, enabled, nil); err != nil {
 		slog.Warn("failed to initialize stored OIDC provider", "error", err)
@@ -86,6 +85,17 @@ func (stored storedOIDC) config(secret string) config.EnvConfig {
 }
 
 func (s *Service) applyOIDCConfig(cfg config.EnvConfig, enabled bool, persist func() error) error {
+	users, err := s.db.ListUsers()
+	if err != nil {
+		return err
+	}
+	issuer := ""
+	if enabled {
+		issuer = cfg.OIDCIssuer
+	}
+	if err := validateSignInAvailability(s.AuthenticationPolicy(), users, issuer); err != nil {
+		return err
+	}
 	var verifier *oidc.IDTokenVerifier
 	var oauth *oauth2.Config
 	if enabled {
@@ -180,7 +190,7 @@ func (s *Service) UpdateOIDCSettings(enabled bool, issuer, clientID, clientSecre
 		}
 	}
 	st := storedOIDC{
-		Enabled:         &enabled,
+		Enabled:         enabled,
 		Issuer:          issuer,
 		ClientID:        config.SanitizeText(clientID, 256),
 		ClientSecretEnc: encSec,
@@ -295,6 +305,7 @@ func (s *Service) HandleOIDCCallback(ctx context.Context, state, code string, ip
 		return nil, "", false, false, errors.New("invalid OIDC nonce")
 	}
 	var claims struct {
+		AuthTime          int64  `json:"auth_time"`
 		Sub               string `json:"sub"`
 		Email             string `json:"email"`
 		PreferredUsername string `json:"preferred_username"`
@@ -302,6 +313,33 @@ func (s *Service) HandleOIDCCallback(ctx context.Context, state, code string, ip
 	}
 	if err := idToken.Claims(&claims); err != nil {
 		return nil, "", false, false, err
+	}
+
+	if claims.Sub == "" {
+		return nil, "", false, false, errors.New("Missing OIDC subject")
+	}
+
+	var rawClaims map[string]any
+	_ = idToken.Claims(&rawClaims)
+	groups := ExtractClaimsGroups(rawClaims, cfg.OIDCGroupsClaim)
+	mappedRole, allowed := cfg.EvaluateOIDCRole(groups)
+	if !allowed {
+		slog.Warn("oidc login denied by group policy", "username", claims.PreferredUsername, "groups", groups)
+		return nil, "", false, false, errors.New("user is not a member of any authorized OIDC group")
+	}
+
+	if st.Reauthenticate {
+		if claims.AuthTime < time.Now().Add(-5*time.Minute).Unix() || claims.AuthTime > time.Now().Add(30*time.Second).Unix() {
+			return nil, "", true, false, errors.New("SSO provider did not confirm a fresh sign-in")
+		}
+		u, err := s.db.GetUserByOIDC(cfg.OIDCIssuer, claims.Sub)
+		if err != nil || u == nil || u.ID != st.LinkUserID {
+			return nil, "", true, false, errors.New("Sign in with the SSO identity linked to this account")
+		}
+		if err := s.db.MarkSessionReauthenticated(st.SessionHash, u.ID); err != nil {
+			return nil, "", true, false, err
+		}
+		return u, "", true, false, nil
 	}
 
 	// Account-linking flow for an already signed-in Sweeparr user
@@ -318,15 +356,6 @@ func (s *Service) HandleOIDCCallback(ctx context.Context, state, code string, ip
 		}
 		u, err := s.db.GetUserByID(st.LinkUserID)
 		return u, "", true, false, err
-	}
-
-	var rawClaims map[string]any
-	_ = idToken.Claims(&rawClaims)
-	groups := ExtractClaimsGroups(rawClaims, cfg.OIDCGroupsClaim)
-	mappedRole, allowed := cfg.EvaluateOIDCRole(groups)
-	if !allowed {
-		slog.Warn("oidc login denied by group policy", "username", claims.PreferredUsername, "groups", groups)
-		return nil, "", false, false, errors.New("user is not a member of any authorized OIDC group")
 	}
 
 	u, err := s.db.GetUserByOIDC(cfg.OIDCIssuer, claims.Sub)
@@ -360,10 +389,13 @@ func (s *Service) HandleOIDCCallback(ctx context.Context, state, code string, ip
 		}
 		u = &newUser
 	} else if u.Role != mappedRole {
-		_ = s.db.UpdateUserRole(u.ID, mappedRole)
+		if err := s.db.UpdateUserRole(u.ID, mappedRole); err != nil {
+			return nil, "", false, false, err
+		}
 		u.Role = mappedRole
 	}
-	rawTok, _, err := s.issueSession(u.ID, "", ip...)
+	u = s.effectiveUser(u, "oidc")
+	rawTok, _, err := s.issueSession(u.ID, "oidc", s.loginStage(u, "oidc"), ip...)
 	return u, rawTok, false, st.RememberMe, err
 }
 
@@ -401,4 +433,64 @@ func ExtractClaimsGroups(raw map[string]any, claimName string) []string {
 	default:
 		return nil
 	}
+}
+
+// BindOIDCFlow binds linking and reauthentication to the initiating browser
+// session. The public callback also requires a matching HttpOnly state cookie.
+func (s *Service) BindOIDCFlow(target string, r *http.Request, reauthenticate bool) error {
+	parsed, err := url.Parse(target)
+	if err != nil {
+		return err
+	}
+	cookie, err := r.Cookie(SessionCookieName)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	state := parsed.Query().Get("state")
+	flow, ok := s.oidcStates[state]
+	if !ok {
+		return errors.New("Invalid SSO flow")
+	}
+	flow.SessionHash = crypto.HashToken(cookie.Value)
+	flow.Reauthenticate = reauthenticate
+	s.oidcStates[state] = flow
+	return nil
+}
+
+func (s *Service) ValidateOIDCBrowser(state string, r *http.Request) (bool, error) {
+	s.mu.Lock()
+	flow, ok := s.oidcStates[state]
+	s.mu.Unlock()
+	if !ok {
+		return false, errors.New("Invalid or expired SSO flow")
+	}
+	if flow.SessionHash != "" {
+		// SameSite=Strict session cookies are intentionally absent on an
+		// external provider's callback. The matching Lax state cookie binds this
+		// browser to the stored initiating session, which must still be active.
+
+		session, err := s.db.GetSessionByTokenHash(flow.SessionHash)
+		if err != nil || session == nil || session.UserID != flow.LinkUserID || session.MFAPending || session.ExpiresAt <= time.Now().Unix() || s.sessionIPMismatch(r, session) {
+			return false, errors.New("SSO session expired")
+		}
+	}
+	return flow.Reauthenticate, nil
+}
+
+func (s *Service) BeginOIDCReauthentication(u *db.User, r *http.Request) (string, error) {
+	target, err := s.beginOIDCFlow(u.ID, false)
+	if err != nil {
+		return "", err
+	}
+	if err := s.BindOIDCFlow(target, r, true); err != nil {
+		return "", err
+	}
+	parsed, _ := url.Parse(target)
+	query := parsed.Query()
+	query.Set("prompt", "login")
+	query.Set("max_age", "0")
+	parsed.RawQuery = query.Encode()
+	return parsed.String(), nil
 }

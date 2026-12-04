@@ -703,3 +703,13 @@ input:disabled, input[readonly], textarea:disabled, textarea[readonly], select:d
 .transfer-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin: 0; }
 .transfer-grid dt { color: var(--muted); font-size: 0.85em; }
 .transfer-grid dd { margin: 0; overflow-wrap: anywhere; }
+
+.account-identity { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 16px; margin: 0; }
+.account-identity dt { font-size: .85rem; color: var(--muted); margin-bottom: 4px; }
+.account-identity dd { margin: 0; overflow-wrap: anywhere; }
+.security-setup { width: min(100%, 760px); }
+.security-setup .page-view { padding: 0; }
+
+.authentication-policy-fields { display: grid; gap: 16px; }
+.authentication-policy-option { display: grid; gap: 5px; }
+.authentication-policy-option p { margin: 0; padding-inline-start: 28px; }

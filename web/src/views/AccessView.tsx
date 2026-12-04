@@ -1,3 +1,5 @@
+import { AuthenticationPolicyPanel } from "../components/AuthenticationPolicyPanel";
+import { useSecurityVerification } from "../components/SecurityVerification";
 import { ModalShell } from "../components/Modals";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -24,7 +26,6 @@ interface UserDraft {
   can_create_api_keys: boolean;
   require_mfa: boolean;
   require_passkey: boolean;
-  password_login_disabled: boolean;
 }
 
 function userToDraft(u: User): UserDraft {
@@ -34,7 +35,6 @@ function userToDraft(u: User): UserDraft {
     can_create_api_keys: Boolean(u.can_create_api_keys),
     require_mfa: Boolean(u.require_mfa),
     require_passkey: Boolean(u.require_passkey),
-    password_login_disabled: Boolean(u.password_login_disabled),
   };
 }
 
@@ -44,7 +44,6 @@ function draftsEqual(a: UserDraft, b: UserDraft): boolean {
     a.can_create_api_keys === b.can_create_api_keys &&
     a.require_mfa === b.require_mfa &&
     a.require_passkey === b.require_passkey &&
-    a.password_login_disabled === b.password_login_disabled &&
     JSON.stringify([...a.allowed_servers].sort()) === JSON.stringify([...b.allowed_servers].sort())
   );
 }
@@ -100,6 +99,7 @@ export function AccessView({
     username: string;
     password: string;
     display_name: string;
+    email: string;
     role: string;
     allowed_servers: string[];
     can_create_api_keys: boolean;
@@ -109,6 +109,7 @@ export function AccessView({
     username: "",
     password: "",
     display_name: "",
+    email: "",
     role: "viewer",
     allowed_servers: [],
     can_create_api_keys: false,
@@ -137,6 +138,13 @@ export function AccessView({
     password: string;
     mustChange: boolean;
   } | null>(null);
+
+  const [policyDirty, setPolicyDirty] = useState(false);
+  const {verify, dialog: verificationDialog} = useSecurityVerification(user);
+  async function secureApi<T>(path: string, method: string, body?: unknown): Promise<T> {
+    if (!await verify()) throw new Error(t("auth.verification_cancelled"));
+    return api<T>(path,method,body);
+  }
 
   const canCreateKeys = user.role === "admin" || Boolean(user.can_create_api_keys);
 
@@ -196,9 +204,9 @@ export function AccessView({
     (JSON.stringify(oidcDraft) !== JSON.stringify(oidcSaved) || oidcSecret.trim() !== "");
 
   useEffect(() => {
-    onDirtyChange?.(anyUserDirty || oidcDirty || Boolean(renameKey));
+    onDirtyChange?.(anyUserDirty || oidcDirty || policyDirty || Boolean(renameKey));
     return () => onDirtyChange?.(false);
-  }, [anyUserDirty, oidcDirty, renameKey, onDirtyChange]);
+  }, [anyUserDirty, oidcDirty, policyDirty, renameKey, onDirtyChange]);
 
   const roleOptions = [
     { value: "viewer", label: t("security.role_viewer") },
@@ -226,13 +234,12 @@ export function AccessView({
     if (!d) return;
     setSavingUserId(u.id);
     try {
-      await api(`/api/users/${u.id}`, "PATCH", {
+      await secureApi(`/api/users/${u.id}`, "PATCH", {
         role: d.role,
         allowed_servers: d.role === "admin" ? [] : d.allowed_servers,
         can_create_api_keys: d.role === "admin" ? true : d.can_create_api_keys,
         require_mfa: d.require_mfa,
         require_passkey: d.require_passkey,
-        password_login_disabled: d.password_login_disabled,
       });
       toast(t("access.user_saved", { username: u.username }));
       await load();
@@ -245,6 +252,8 @@ export function AccessView({
 
   return (
     <div className="page-view unified-page">
+      {user.role === "admin" && <AuthenticationPolicyPanel user={user} demoMode={demoMode} onDirtyChange={setPolicyDirty} toast={toast} />}
+      {verificationDialog}
       {/* Existing Users (Admin only) */}
       {user.role === "admin" && (
         <div className="card form-section">
@@ -310,8 +319,8 @@ export function AccessView({
                     <ActionMenu label={`${t("overview.actions_btn")} · ${u.username}`}>{(close) => [
                         { value: "password", label: t("access.set_password") },
                         { value: "mfa", label: t("access.reset_mfa"), disabled: mfaCount === 0 },
-                        { value: "passkeys", label: t("access.reset_passkey"), disabled: pkCount === 0 || (!u.has_password && !u.oidc_linked) },
-                        { value: "oidc", label: t("access.revoke_oidc"), disabled: !u.oidc_linked || (!u.has_password && pkCount === 0) },
+                        { value: "passkeys", label: t("access.reset_passkey"), disabled: pkCount === 0 || (!u.password_signin_allowed && !u.oidc_signin_available) },
+                        { value: "oidc", label: t("access.revoke_oidc"), disabled: !u.oidc_linked || (!u.password_signin_allowed && !u.passkey_signin_allowed) },
                         { value: "keys", label: t("access.revoke_user_keys"), disabled: userKeyCount === 0 },
                         { value: "sessions", label: t("access.kill_sessions"), disabled: sessCount === 0 },
                         ...(u.id !== user.id ? [{ value: "delete", label: t("queue.remove") }] : []),
@@ -327,17 +336,17 @@ export function AccessView({
                         const endpoint = `/api/users/${u.id}`;
                         const actions = {
                           mfa: { label: "access.reset_mfa", title: "access.reset_mfa_title", text: "access.reset_mfa_msg",
-                            run: () => api(endpoint + "/reset-auth", "POST", { mfa: true, passkeys: false }), done: "access.mfa_reset_done" },
+                            run: () => secureApi(endpoint + "/reset-auth", "POST", { mfa: true, passkeys: false }), done: "access.mfa_reset_done" },
                           passkeys: { label: "access.reset_passkey", title: "access.reset_passkey_title", text: "access.reset_passkey_msg",
-                            run: () => api(endpoint + "/reset-auth", "POST", { mfa: false, passkeys: true }), done: "access.passkey_reset_done" },
+                            run: () => secureApi(endpoint + "/reset-auth", "POST", { mfa: false, passkeys: true }), done: "access.passkey_reset_done" },
                           oidc: { label: "access.revoke_oidc", title: "access.revoke_oidc_title", text: "access.revoke_oidc_msg",
-                            run: () => api(endpoint + "/revoke-oidc", "POST"), done: "access.oidc_revoked" },
+                            run: () => secureApi(endpoint + "/revoke-oidc", "POST"), done: "access.oidc_revoked" },
                           keys: { label: "access.revoke_user_keys", title: "access.revoke_user_keys_title", text: "access.revoke_user_keys_msg",
-                            run: () => api(endpoint + "/api-keys", "DELETE"), done: "access.user_keys_revoked" },
+                            run: () => secureApi(endpoint + "/api-keys", "DELETE"), done: "access.user_keys_revoked" },
                           sessions: { label: "access.kill_sessions", title: "access.kill_sessions_title", text: "access.kill_sessions_msg",
-                            run: () => api(endpoint + "/kill-sessions", "POST"), done: "access.sessions_killed" },
+                            run: () => secureApi(endpoint + "/kill-sessions", "POST"), done: "access.sessions_killed" },
                           delete: { label: "queue.remove", title: "confirm.delete_user_title", text: "confirm.delete_user_msg",
-                            run: () => api(endpoint, "DELETE"), done: "access.user_deleted" },
+                            run: () => secureApi(endpoint, "DELETE"), done: "access.user_deleted" },
                         };
                         const action = actions[command as keyof typeof actions];
                         if (!action) return;
@@ -377,16 +386,7 @@ export function AccessView({
                     />
                     <InfoPopover title={t("access.require_passkey")} text={t("access.require_passkey.tip")} />
                   </span>
-                  <span className="field-label-row">
-                    <Checkbox
-                      checked={draft.password_login_disabled}
-                      disabled={pkCount === 0 || u.password_login_disabled}
-                      onChange={(checked) => patchDraft(u.id, { password_login_disabled: checked })}
-                      label={t("security.disable_pw_login")}
-                    />
-                    <InfoPopover title={t("security.disable_pw_login")}
-                      text={pkCount === 0 ? t("access.disable_pw_requires_passkey") : t("security.disable_pw_irreversible")} />
-                  </span>
+
                 </div>
 
                 {draft.role !== "admin" && servers.length > 0 && (
@@ -443,6 +443,8 @@ export function AccessView({
                 onChange={(e) => setNewUser({ ...newUser, username: stripControlChars(e.target.value, 64) })}
               />
             </div>
+              <input type="email" aria-label={t("account.email")} placeholder={t("account.email")}
+                maxLength={254} value={newUser.email} onChange={(event) => setNewUser({...newUser,email:event.target.value})} />
             <div className="field">
               <label className="small muted" htmlFor="new-user-pw">
                 {t("auth.password")}
@@ -540,11 +542,12 @@ export function AccessView({
               className="btn btn-sm btn-primary"
               onClick={async () => {
                 try {
-                  await api("/api/users", "POST", newUser);
+                  await secureApi("/api/users", "POST", newUser);
                   setNewUser({
                     username: "",
                     password: "",
                     display_name: "",
+                    email: "",
                     role: "viewer",
                     allowed_servers: [],
                     can_create_api_keys: false,
@@ -961,7 +964,7 @@ export function AccessView({
                 onClick={async () => {
                   setOidcTesting(true);
                   try {
-                    await api("/api/admin/oidc/test", "POST", { issuer: oidcDraft.issuer.trim() });
+                    await secureApi("/api/admin/oidc/test", "POST", { issuer: oidcDraft.issuer.trim() });
                     toast(t("access.oidc_test_ok"));
                   } catch (err) {
                     toast((err as Error).message);
@@ -980,7 +983,7 @@ export function AccessView({
                 onClick={async () => {
                   setOidcSaving(true);
                   try {
-                    await api("/api/admin/oidc", "PUT", {
+                    await secureApi("/api/admin/oidc", "PUT", {
                       ...oidcDraft,
                       client_secret: oidcSecret,
                       admin_groups: oidcDraft.admin_groups.split(",").map((group) => group.trim()).filter(Boolean),
@@ -1050,7 +1053,7 @@ export function AccessView({
                 className="btn btn-sm btn-primary"
                 onClick={async () => {
                   try {
-                    await api(`/api/users/${pwModal.user.id}/password`, "POST", {
+                    await secureApi(`/api/users/${pwModal.user.id}/password`, "POST", {
                       password: pwModal.password,
                       must_change: pwModal.mustChange,
                     });

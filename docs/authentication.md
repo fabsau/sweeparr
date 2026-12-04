@@ -1,0 +1,61 @@
+# Authentication
+
+Account manages your identity and credentials. Settings → Access manages sign-in rules for the instance.
+
+## Development breaking change
+
+This 0.9.4 development redesign requires a **fresh development database**. There is no migration or compatibility layer for the previous authentication schema or account-level sign-in settings. Existing development databases are not automatically deleted or converted.
+
+The account-level password-disable and passkey-policy endpoints have been removed. User access updates use `PATCH /api/users/{id}`; separate role, server-access and policy endpoints have been removed. Changing a password uses fresh verification followed by `POST /api/auth/password` with `new_password`.
+
+## Account
+
+The account page shows your username, email address and display name. Email is already stored in SQLite. It is profile information, not a recovery mechanism; Sweeparr does not send password-reset emails.
+
+Use **Change password** to open the password form. An SSO or passkey account can use **Set password** when the global policy allows password sign-in. Password changes require identity verification, confirm the new password twice in the UI, and end existing sessions.
+
+Passkeys and TOTP authenticators have separate enrollment and removal actions. They do not carry account-specific switches for disabling passwords or choosing direct passkey sign-in.
+
+## Global policy
+
+These settings apply to administrators and other accounts. Direct passkey sign-in and password sign-in are enabled by default; additional requirements are off by default.
+
+| Setting | Behavior |
+| --- | --- |
+| Allow password sign-in | Enables passwords for accounts that have one. Turning it off retains password hashes; turning it on makes those passwords usable again. |
+| Allow direct passkey sign-in | Allows a passkey to start a sign-in without a password. Passkeys can still verify password sign-in when this option is off. |
+| Require MFA (TOTP) after passkey sign-in | Accounts with passkeys must enroll TOTP and provide a code. Password sign-in cannot bypass that requirement. |
+| Require TOTP for every account | Requires a local TOTP code after password, passkey or SSO sign-in. |
+| Require a passkey for every account | Requires a passkey after password or SSO sign-in, or allows direct passkey sign-in when enabled. |
+| Require TOTP after SSO | Adds a local TOTP prompt specifically to SSO sign-in, independently of requirements for other methods. |
+| Require a passkey after SSO | Adds a local passkey prompt specifically to SSO sign-in. Enable both SSO options to require a passkey followed by TOTP. |
+
+Per-account **Enforce MFA** and **Enforce Passkey** add requirements to the instance-wide minimum. They cannot relax a global rule. SSO-specific options add requirements to SSO; requirements for every account still apply.
+
+An administrator can set requirements before users enroll. After verifying their existing credentials, users who lack a required factor can only complete account setup. They cannot use scanner routes, administer users, or create API keys until enrollment is complete.
+
+Turning off a primary sign-in route is rejected if any account would have no remaining route. A passkey registration that has only started does not count. An SSO link counts only when it matches the configured, available provider. Disabling or changing the provider is subject to the same check.
+
+## Sign-in combinations
+
+| Entry point | Default behavior | Additional requirements |
+| --- | --- | --- |
+| Password | Password alone when no second factor is enrolled. Otherwise, verify an enrolled TOTP authenticator or passkey. | A required passkey must be verified first. A required TOTP code must also be verified. |
+| Direct passkey | Verify the passkey with a PIN or biometrics. | TOTP when required by the global or account policy. |
+| SSO | The configured identity provider signs the user in. | Local passkey and/or TOTP prompts selected in Access, plus global and account requirements. |
+
+The SSO options allow provider-only sign-in, SSO plus TOTP, SSO plus passkey, or SSO plus both. Enabling OIDC does not automatically disable local verification.
+
+New passkeys require discoverable credentials and user verification. The optional username on a passkey-only sign-in screen also supports a named credential lookup. WebAuthn requires HTTPS, except for browser-supported localhost development.
+
+## Security changes and recovery
+
+Enrollment, password changes and administrator account changes use a shared identity-verification flow. Confirm an enabled password and each enrolled factor type. Verification belongs to the current session and expires after five minutes. An account whose only primary method is SSO must complete a fresh provider sign-in; enrolled TOTP is still verified. Calling the verification endpoint cannot extend that provider proof indefinitely.
+
+TOTP codes are accepted once per time step, atomically in SQLite, including across concurrent sessions and restarts. Use a fresh code after using one to sign in. Incomplete MFA sessions expire within ten minutes; completed sessions use the configured session lifetime. Enrollment and passkey challenges expire and cannot be reused.
+
+Saving the global authentication policy ends all browser sessions, including the administrator’s current session, so everyone signs in through the new policy. Changing account access or resetting credentials ends that account’s sessions. Removing a required final authenticator or the last allowed primary method is blocked. Administrative resets retain requirements, so the next sign-in must enroll replacements before application access resumes.
+
+Enroll a spare passkey before relying on passkey-only access. Another administrator can assist with replacement credentials when a permitted recovery route remains. There is no email recovery or automatic bypass of the configured requirements.
+
+API keys keep their explicit role, permission, server and library scopes for integrations. They cannot enroll browser credentials or change the global authentication policy. The public demo uses isolated sample data and keeps credential and authentication-policy changes disabled.

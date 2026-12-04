@@ -57,9 +57,9 @@ func (s *Service) BeginPasskeyRegister(u *db.User, label string) (any, string, e
 		return nil, "", err
 	}
 	creation, sessData, err := s.wa.BeginRegistration(wu, webauthn.WithAuthenticatorSelection(protocol.AuthenticatorSelection{
-		ResidentKey:        protocol.ResidentKeyRequirementPreferred,
-		RequireResidentKey: protocol.ResidentKeyNotRequired(),
-		UserVerification:   protocol.VerificationPreferred,
+		ResidentKey:        protocol.ResidentKeyRequirementRequired,
+		RequireResidentKey: protocol.ResidentKeyRequired(),
+		UserVerification:   protocol.VerificationRequired,
 	}))
 	if err != nil {
 		return nil, "", err
@@ -110,9 +110,12 @@ func (s *Service) FinishPasskeyRegister(u *db.User, challengeID string, r *http.
 }
 
 func (s *Service) BeginPasskeyLogin(username string) (any, string, error) {
+	if !s.AuthenticationPolicy().AllowDirectPasskey {
+		return nil, "", errors.New("Direct passkey sign-in is disabled in Access")
+	}
 	uname := strings.TrimSpace(username)
 	if uname == "" {
-		assertion, sessData, err := s.wa.BeginDiscoverableLogin()
+		assertion, sessData, err := s.wa.BeginDiscoverableLogin(webauthn.WithUserVerification(protocol.VerificationRequired))
 		if err != nil {
 			return nil, "", errors.New("authentication failed")
 		}
@@ -129,14 +132,15 @@ func (s *Service) BeginPasskeyLogin(username string) (any, string, error) {
 		return assertion, cid, nil
 	}
 	u, err := s.db.GetUserByUsername(uname)
-	if err != nil || u == nil || (u.HasPassword && !u.AllowDirectPasskey) {
+	u = s.EffectiveUser(u)
+	if err != nil || u == nil || !s.AuthenticationPolicy().AllowDirectPasskey {
 		return nil, "", errors.New("authentication failed")
 	}
 	wu, err := s.loadWAUser(u)
 	if err != nil || len(wu.creds) == 0 {
 		return nil, "", errors.New("authentication failed")
 	}
-	assertion, sessData, err := s.wa.BeginLogin(wu)
+	assertion, sessData, err := s.wa.BeginLogin(wu, webauthn.WithUserVerification(protocol.VerificationRequired))
 	if err != nil {
 		return nil, "", errors.New("authentication failed")
 	}
@@ -198,25 +202,17 @@ func (s *Service) FinishPasskeyLogin(challengeID string, r *http.Request) (*db.U
 			return nil, "", errors.New("authentication failed")
 		}
 	}
-	if u.HasPassword && !u.AllowDirectPasskey {
+	u = s.EffectiveUser(u)
+	if !s.AuthenticationPolicy().AllowDirectPasskey {
 		return nil, "", errors.New("authentication failed")
 	}
 	slog.Info("passkey login succeeded", "username", u.Username)
-	if cred != nil {
-		for i, existing := range wu.creds {
-			if string(existing.ID) == string(cred.ID) && i < len(wu.recIDs) {
-				if b, err := json.Marshal(cred); err == nil {
-					_ = s.db.UpdatePasskeyJSON(wu.recIDs[i], string(b))
-				}
-				break
-			}
-		}
+	if err := s.persistPasskeyAssertion(wu, cred); err != nil {
+		return nil, "", err
 	}
-	stage := ""
-	if u.TOTPEnabled && (u.PasskeyRequireMFA || u.RequireMFA) {
-		stage = "passkey"
-	}
-	rawTok, _, err := s.issueSession(u.ID, stage, RequestClientIP(r), r.UserAgent())
+
+	stage := s.loginStage(u, "passkey")
+	rawTok, _, err := s.issueSession(u.ID, "passkey", stage, RequestClientIP(r), r.UserAgent())
 	return u, rawTok, err
 }
 
@@ -226,7 +222,7 @@ func (s *Service) BeginPasskeyStepUp(u *db.User) (any, string, error) {
 
 func (s *Service) BeginLoginPasskeyMFA(r *http.Request) (any, string, error) {
 	u, session, err := s.pendingLogin(r)
-	if err != nil || session.MFAStage != "password" || u.PasskeyCount == 0 {
+	if err != nil || (session.MFAStage != "password" && session.MFAStage != "oidc") || u.PasskeyCount == 0 {
 		return nil, "", errors.New("authentication failed")
 	}
 	return s.beginPasskeyAssertion(u, "mfa:"+session.ID)
@@ -234,7 +230,7 @@ func (s *Service) BeginLoginPasskeyMFA(r *http.Request) (any, string, error) {
 
 func (s *Service) FinishLoginPasskeyMFA(r *http.Request, id string, assertion []byte) error {
 	u, session, err := s.pendingLogin(r)
-	if err != nil || session.MFAStage != "password" {
+	if err != nil || (session.MFAStage != "password" && session.MFAStage != "oidc") {
 		return errors.New("authentication failed")
 	}
 	if err := s.finishPasskeyAssertion(u, "mfa:"+session.ID, id, assertion, r); err != nil {
@@ -243,7 +239,7 @@ func (s *Service) FinishLoginPasskeyMFA(r *http.Request, id string, assertion []
 	if u.RequireMFA && u.TOTPEnabled {
 		return s.db.MarkSessionPasskeyVerified(session.ID)
 	}
-	return s.db.CompleteSessionMFA(session.ID)
+	return s.db.CompleteSessionMFA(session.ID, time.Now().Add(s.SessionTTL()).Unix())
 }
 
 func (s *Service) beginPasskeyAssertion(u *db.User, purpose string) (any, string, error) {
@@ -251,7 +247,7 @@ func (s *Service) beginPasskeyAssertion(u *db.User, purpose string) (any, string
 	if err != nil || len(wu.creds) == 0 {
 		return nil, "", errors.New("no passkeys registered")
 	}
-	assertion, sessData, err := s.wa.BeginLogin(wu)
+	assertion, sessData, err := s.wa.BeginLogin(wu, webauthn.WithUserVerification(protocol.VerificationRequired))
 	if err != nil {
 		return nil, "", err
 	}
@@ -297,15 +293,21 @@ func (s *Service) finishPasskeyAssertion(u *db.User, purpose, challengeID string
 	if err != nil {
 		return errors.New("passkey verification failed")
 	}
-	if cred != nil {
-		for i, existing := range wu.creds {
-			if string(existing.ID) == string(cred.ID) && i < len(wu.recIDs) {
-				if b, err := json.Marshal(cred); err == nil {
-					_ = s.db.UpdatePasskeyJSON(wu.recIDs[i], string(b))
-				}
-				break
+	return s.persistPasskeyAssertion(wu, cred)
+}
+
+func (s *Service) persistPasskeyAssertion(wu webAuthnUser, cred *webauthn.Credential) error {
+	if cred == nil || cred.Authenticator.CloneWarning {
+		return errors.New("Passkey verification failed; use another credential")
+	}
+	for i, existing := range wu.creds {
+		if bytes.Equal(existing.ID, cred.ID) && i < len(wu.recIDs) {
+			encoded, err := json.Marshal(cred)
+			if err != nil {
+				return err
 			}
+			return s.db.UpdatePasskeyJSON(wu.recIDs[i], string(encoded))
 		}
 	}
-	return nil
+	return errors.New("Passkey is no longer registered")
 }

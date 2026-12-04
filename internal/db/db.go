@@ -45,22 +45,30 @@ func (d *DB) migrate() error {
 	stmts := []string{
 		`CREATE TABLE IF NOT EXISTS users (
 			id TEXT PRIMARY KEY,
-			username TEXT NOT NULL UNIQUE,
+			username TEXT NOT NULL COLLATE NOCASE UNIQUE,
 			display_name TEXT NOT NULL DEFAULT '',
 			email TEXT NOT NULL DEFAULT '',
 			password_hash TEXT NOT NULL DEFAULT '',
 			role TEXT NOT NULL DEFAULT 'viewer',
 			oidc_subject TEXT NOT NULL DEFAULT '',
 			oidc_issuer TEXT NOT NULL DEFAULT '',
-			totp_secret_enc TEXT NOT NULL DEFAULT '',
-			totp_enabled INTEGER NOT NULL DEFAULT 0,
+			allowed_servers_json TEXT NOT NULL DEFAULT '[]',
+			can_create_api_keys INTEGER NOT NULL DEFAULT 0,
+			require_mfa INTEGER NOT NULL DEFAULT 0,
+			require_passkey INTEGER NOT NULL DEFAULT 0,
+			must_change_password INTEGER NOT NULL DEFAULT 0,
 			created_at INTEGER NOT NULL
 		);`,
-		`CREATE INDEX IF NOT EXISTS idx_users_oidc ON users(oidc_issuer, oidc_subject);`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_oidc ON users(oidc_issuer, oidc_subject) WHERE oidc_subject<>'';`,
 		`CREATE TABLE IF NOT EXISTS sessions (
 			id TEXT PRIMARY KEY,
 			user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
 			token_hash TEXT NOT NULL UNIQUE,
+			ip_address TEXT NOT NULL DEFAULT '',
+			user_agent TEXT NOT NULL DEFAULT '',
+			login_method TEXT NOT NULL,
+			reauth_at INTEGER NOT NULL DEFAULT 0,
+			mfa_stage TEXT NOT NULL DEFAULT '',
 			mfa_pending INTEGER NOT NULL DEFAULT 0,
 			expires_at INTEGER NOT NULL,
 			created_at INTEGER NOT NULL
@@ -189,6 +197,7 @@ func (d *DB) migrate() error {
 			user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
 			name TEXT NOT NULL DEFAULT 'Authenticator',
 			secret_enc TEXT NOT NULL,
+			last_used_step INTEGER NOT NULL DEFAULT -1,
 			created_at INTEGER NOT NULL
 		);`,
 		`CREATE TABLE IF NOT EXISTS scan_history (
@@ -214,19 +223,15 @@ func (d *DB) migrate() error {
 			return fmt.Errorf("migrate: %w", err)
 		}
 	}
+	for _, query := range []string{`SELECT login_method,reauth_at,mfa_stage FROM sessions LIMIT 0`, `SELECT last_used_step FROM user_mfa LIMIT 0`} {
+		rows, err := d.sql.Query(query)
+		if err != nil {
+			return fmt.Errorf("development authentication schema changed; use a fresh development database: %w", err)
+		}
+		rows.Close()
+	}
+
 	// Idempotent column additions for existing installations
-	_, _ = d.sql.Exec(`ALTER TABLE users ADD COLUMN password_login_disabled INTEGER NOT NULL DEFAULT 0`)
-	_, _ = d.sql.Exec(`ALTER TABLE users ADD COLUMN allow_direct_passkey INTEGER NOT NULL DEFAULT 0`)
-	_, _ = d.sql.Exec(`ALTER TABLE sessions ADD COLUMN mfa_stage TEXT NOT NULL DEFAULT ''`)
-	_, _ = d.sql.Exec(`ALTER TABLE sessions ADD COLUMN user_agent TEXT NOT NULL DEFAULT ''`)
-	_, _ = d.sql.Exec(`ALTER TABLE users ADD COLUMN passkey_require_mfa INTEGER NOT NULL DEFAULT 0`)
-	_, _ = d.sql.Exec(`ALTER TABLE users ADD COLUMN allowed_servers_json TEXT NOT NULL DEFAULT '[]'`)
-	_, _ = d.sql.Exec(`ALTER TABLE users ADD COLUMN can_create_api_keys INTEGER NOT NULL DEFAULT 1`)
-	_, _ = d.sql.Exec(`ALTER TABLE users ADD COLUMN require_mfa INTEGER NOT NULL DEFAULT 0`)
-	_, _ = d.sql.Exec(`ALTER TABLE users ADD COLUMN require_passkey INTEGER NOT NULL DEFAULT 0`)
-	_, _ = d.sql.Exec(`ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0`)
-	_, _ = d.sql.Exec(`UPDATE users SET password_hash='', must_change_password=0 WHERE password_login_disabled=1 AND password_hash<>''`)
-	_, _ = d.sql.Exec(`ALTER TABLE sessions ADD COLUMN ip_address TEXT NOT NULL DEFAULT ''`)
 	_, _ = d.sql.Exec(`ALTER TABLE api_keys ADD COLUMN allowed_servers_json TEXT NOT NULL DEFAULT '[]'`)
 	_, _ = d.sql.Exec(`ALTER TABLE api_keys ADD COLUMN allowed_libraries_json TEXT NOT NULL DEFAULT '[]'`)
 	_, _ = d.sql.Exec(`ALTER TABLE api_keys ADD COLUMN expires_at INTEGER NOT NULL DEFAULT 0`)

@@ -24,6 +24,8 @@ function useModalA11y(open: boolean, onClose: () => void) {
     }
 
     const onKey = (e: KeyboardEvent) => {
+      const dialogs = document.querySelectorAll('[aria-modal="true"]');
+      if (dialogs.length && dialogs[dialogs.length - 1] !== modalRef.current) return;
       if (e.key === "Escape") {
         e.preventDefault();
         closeRef.current();

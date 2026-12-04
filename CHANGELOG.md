@@ -4,6 +4,14 @@ All notable changes to **Sweeparr** are documented in this file.
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and uses [Conventional Commits](https://www.conventionalcommits.org/).
 
+## 0.9.4 development
+
+- Redesign Account around identity details, an explicit password-change action, and separate passkey and TOTP enrollment.
+- Move sign-in choices to a global Access policy. Enable direct passkey sign-in by default and configure local TOTP and passkey verification after SSO independently.
+- Enforce required enrollment before application access, verify security changes, prevent removal of required credentials, and reject sign-in policy changes that would lock out accounts.
+- Require passkey user verification and add persistent TOTP replay protection, expiring challenges, and session revocation after security changes.
+- **Breaking:** replace the development authentication schema and remove obsolete account-level policy and duplicate user-access endpoints. Use a fresh development database; no legacy migration is provided. See [Authentication](docs/authentication.md).
+
 ## [0.9.3](https://github.com/fabsau/sweeparr/compare/v0.9.2...v0.9.3) (2026-11-30)
 
 - Customize history columns and their order. Smaller screens show fewer columns and provide touch controls for reordering. History errors appear alongside scan status.

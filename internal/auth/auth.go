@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/mail"
 	"strconv"
 	"strings"
 	"sync"
@@ -14,6 +15,7 @@ import (
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/google/uuid"
+	"github.com/pquerna/otp"
 	"github.com/pquerna/otp/totp"
 	"golang.org/x/crypto/bcrypt"
 	"golang.org/x/oauth2"
@@ -48,13 +50,21 @@ type WebAuthnChallenge struct {
 }
 
 type OIDCState struct {
-	RememberMe bool
-	Nonce      string
-	LinkUserID string
-	ExpiresAt  time.Time
+	RememberMe     bool
+	Nonce          string
+	Reauthenticate bool
+	SessionHash    string
+	LinkUserID     string
+	ExpiresAt      time.Time
+}
+
+type TOTPEnrollment struct {
+	Secret    string
+	ExpiresAt time.Time
 }
 
 type Service struct {
+	policy       AuthenticationPolicy
 	db           *db.DB
 	cfg          config.EnvConfig
 	wa           *webauthn.WebAuthn
@@ -68,7 +78,7 @@ type Service struct {
 	oidcUpdateMu sync.Mutex
 	waSessions   map[string]WebAuthnChallenge
 	oidcStates   map[string]OIDCState
-	pendingTOTP  map[string]string
+	pendingTOTP  map[string]TOTPEnrollment
 }
 
 func (s *Service) Env() config.EnvConfig {
@@ -91,7 +101,10 @@ func NewService(database *db.DB, cfg config.EnvConfig) (*Service, error) {
 		wa:          wa,
 		waSessions:  map[string]WebAuthnChallenge{},
 		oidcStates:  map[string]OIDCState{},
-		pendingTOTP: map[string]string{},
+		pendingTOTP: map[string]TOTPEnrollment{},
+	}
+	if err := s.initAuthenticationPolicy(); err != nil {
+		return nil, fmt.Errorf("authentication policy: %w", err)
 	}
 	s.oidcManaged = cfg.ConfigManaged || cfg.OIDCEnabled()
 	if cfg.OIDCEnabled() && !cfg.DemoMode {
@@ -150,8 +163,11 @@ func (s *Service) SetupAdmin(username, password, displayName string, ip ...strin
 	if err := s.db.CreateUser(u); err != nil {
 		return nil, "", err
 	}
-	rawTok, _, err := s.issueSession(u.ID, "", ip...)
-	return &u, rawTok, err
+	rawTok, _, err := s.issueSession(u.ID, "password", "", ip...)
+	if err == nil {
+		err = s.db.MarkSessionReauthenticated(crypto.HashToken(rawTok), u.ID)
+	}
+	return s.EffectiveUser(&u), rawTok, err
 }
 
 // CanAccessServer enforces per-server RBAC.
@@ -175,7 +191,17 @@ func CanAccessServer(u *db.User, serverID string) bool {
 	return false
 }
 
-func (s *Service) CreateUser(username, password, displayName, email, role string, allowedServers ...[]string) (*db.User, error) {
+type UserOptions struct {
+	AllowedServers   []string
+	CanCreateAPIKeys *bool
+	RequireMFA       bool
+	RequirePasskey   bool
+}
+
+func (s *Service) CreateUser(username, password, displayName, email, role string, options UserOptions) (*db.User, error) {
+	if !s.AuthenticationPolicy().PasswordLoginEnabled {
+		return nil, errors.New("Enable password sign-in in Access to provision a local account, or provision through SSO")
+	}
 	username = strings.TrimSpace(username)
 	if len(username) < 2 {
 		return nil, errors.New("username (>=2 chars) is required")
@@ -187,12 +213,25 @@ func (s *Service) CreateUser(username, password, displayName, email, role string
 		role = RoleViewer
 	}
 	var allowed []string
-	if len(allowedServers) > 0 && role != RoleAdmin {
-		allowed = config.SanitizeStringSlice(allowedServers[0], 128, 64)
+	if role != RoleAdmin {
+		allowed = config.SanitizeStringSlice(options.AllowedServers, 128, 64)
 	}
 	if allowed == nil {
 		allowed = []string{}
 	}
+	email = strings.TrimSpace(email)
+	if email != "" {
+		address, err := mail.ParseAddress(email)
+		if err != nil || address.Address != email || len(email) > 254 {
+			return nil, errors.New("Enter a valid email address")
+		}
+	}
+	canKeys := role != RoleViewer
+	if options.CanCreateAPIKeys != nil {
+		canKeys = *options.CanCreateAPIKeys
+	}
+	canKeys = canKeys || role == RoleAdmin
+
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), 12)
 	if err != nil {
 		return nil, err
@@ -205,7 +244,9 @@ func (s *Service) CreateUser(username, password, displayName, email, role string
 		PasswordHash:     string(hash),
 		Role:             role,
 		AllowedServers:   allowed,
-		CanCreateAPIKeys: role != RoleViewer,
+		CanCreateAPIKeys: canKeys,
+		RequireMFA:       options.RequireMFA,
+		RequirePasskey:   options.RequirePasskey,
 		CreatedAt:        time.Now().Unix(),
 	}
 	if err := s.db.CreateUser(u); err != nil {
@@ -216,22 +257,20 @@ func (s *Service) CreateUser(username, password, displayName, email, role string
 
 func (s *Service) LoginPassword(username, password string, ip ...string) (*db.User, string, bool, error) {
 	u, err := s.db.GetUserByUsername(strings.TrimSpace(username))
-	if err != nil || u == nil || u.PasswordHash == "" || u.PasswordLoginDisabled {
+	u = s.EffectiveUser(u)
+	if err != nil || u == nil || !u.HasPassword {
 		return nil, "", false, errors.New("invalid credentials")
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password)); err != nil {
 		return nil, "", false, errors.New("invalid credentials")
 	}
-	stage := ""
-	if u.TOTPEnabled || u.PasskeyCount > 0 {
-		stage = "password"
-	}
-	rawTok, _, err := s.issueSession(u.ID, stage, ip...)
+	stage := s.loginStage(u, "password")
+	rawTok, _, err := s.issueSession(u.ID, "password", stage, ip...)
 	return u, rawTok, stage != "", err
 }
 
 func (s *Service) VerifyUserPassword(u *db.User, password string) error {
-	if u == nil || u.PasswordLoginDisabled || u.PasswordHash == "" {
+	if u == nil || !u.HasPassword || u.PasswordHash == "" {
 		return errors.New("No password is enabled")
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password)); err != nil {
@@ -242,6 +281,9 @@ func (s *Service) VerifyUserPassword(u *db.User, password string) error {
 
 // VerifyCredentialRemoval checks every sign-in factor the account has enrolled.
 func (s *Service) VerifyCredentialRemoval(u *db.User, password, code, challengeID string, assertion []byte, r *http.Request) error {
+	if !u.HasPassword && u.PasskeyCount == 0 && (u.OIDCSubject == "" || s.RequireRecentVerification(r) != nil) {
+		return errors.New("Verify with your SSO provider before changing security settings")
+	}
 	if u.HasPassword {
 		if err := s.VerifyUserPassword(u, password); err != nil {
 			return errors.New("Password confirmation required")
@@ -254,51 +296,30 @@ func (s *Service) VerifyCredentialRemoval(u *db.User, password, code, challengeI
 		if err := s.FinishPasskeyStepUp(u, challengeID, assertion, r); err != nil {
 			return errors.New("Passkey verification required")
 		}
-	} else if !u.HasPassword && !u.TOTPEnabled {
-		return errors.New("No credential available to verify this change")
 	}
 	return nil
 }
 
-func (s *Service) ChangePassword(userID, currentPassword, newPassword, mfaCode, passkeyChallengeID string, passkeyAssertion []byte, r *http.Request, policy *db.PasskeyPolicy) error {
+func (s *Service) ChangePassword(userID, newPassword string, r *http.Request) error {
 	u, err := s.db.GetUserByID(userID)
 	if err != nil || u == nil {
-		return errors.New("user not found")
+		return errors.New("User not found")
+	}
+	if !s.AuthenticationPolicy().PasswordLoginEnabled {
+		return errors.New("Password sign-in is disabled in Access")
 	}
 	if err := ValidatePasswordStrength(newPassword, u.Username); err != nil {
 		return err
 	}
-	if u.PasswordHash != "" && !u.PasswordLoginDisabled {
-		if err := bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(currentPassword)); err != nil {
-			return errors.New("current password is incorrect")
-		}
+	if err := s.RequireRecentVerification(r); err != nil {
+		return err
 	}
-	if !u.HasPassword && u.PasskeyCount > 0 {
-		if u.TOTPEnabled && (u.PasskeyRequireMFA || u.RequireMFA) && !s.VerifyTOTPCode(u, mfaCode) {
-			return errors.New("Authenticator code required")
-		}
-		if err := s.FinishPasskeyStepUp(u, passkeyChallengeID, passkeyAssertion, r); err != nil {
-			return errors.New("Passkey verification is required to set a new password")
-		}
-	} else if u.TOTPEnabled || u.PasskeyCount > 0 {
-		verified := false
-		if strings.TrimSpace(mfaCode) != "" && s.VerifyTOTPCode(u, mfaCode) {
-			verified = true
-		}
-		if !verified && strings.TrimSpace(passkeyChallengeID) != "" && len(passkeyAssertion) > 0 && r != nil {
-			if s.FinishPasskeyStepUp(u, passkeyChallengeID, passkeyAssertion, r) == nil {
-				verified = true
-			}
-		}
-		if !verified {
-			return errors.New("2FA or passkey verification is required to change password")
-		}
-	}
+
 	hash, err := bcrypt.GenerateFromPassword([]byte(newPassword), 12)
 	if err != nil {
 		return err
 	}
-	return s.db.UpdateUserPassword(userID, u.PasswordHash, string(hash), policy)
+	return s.db.UpdateUserPassword(userID, u.PasswordHash, string(hash))
 }
 
 func (s *Service) pruneChallengesLocked() {
@@ -315,7 +336,7 @@ func (s *Service) pruneChallengesLocked() {
 	}
 }
 
-func (s *Service) issueSession(userID string, mfaStage string, ip ...string) (string, *db.Session, error) {
+func (s *Service) issueSession(userID, method, mfaStage string, ip ...string) (string, *db.Session, error) {
 	s.db.PruneExpiredSessions()
 	raw, hash, err := crypto.RandomToken(32)
 	if err != nil {
@@ -329,15 +350,19 @@ func (s *Service) issueSession(userID string, mfaStage string, ip ...string) (st
 		userAgent = config.SanitizeText(ip[1], 512)
 	}
 	sess := db.Session{
-		ID:         uuid.NewString(),
-		UserID:     userID,
-		TokenHash:  hash,
-		IPAddress:  clientIP,
-		UserAgent:  userAgent,
-		MFAStage:   mfaStage,
-		MFAPending: mfaStage != "",
-		ExpiresAt:  time.Now().Add(s.SessionTTL()).Unix(),
-		CreatedAt:  time.Now().Unix(),
+		ID:          uuid.NewString(),
+		UserID:      userID,
+		TokenHash:   hash,
+		IPAddress:   clientIP,
+		UserAgent:   userAgent,
+		LoginMethod: method,
+		MFAStage:    mfaStage,
+		MFAPending:  mfaStage != "",
+		ExpiresAt:   time.Now().Add(s.SessionTTL()).Unix(),
+		CreatedAt:   time.Now().Unix(),
+	}
+	if mfaStage != "" {
+		sess.ExpiresAt = min(sess.ExpiresAt, time.Now().Add(10*time.Minute).Unix())
 	}
 	if err := s.db.CreateSession(sess); err != nil {
 		return "", nil, err
@@ -371,7 +396,7 @@ func (s *Service) SetSessionCookie(w http.ResponseWriter, r *http.Request, rawTo
 	maxAge := 0
 	if remember {
 		if session, err := s.db.GetSessionByTokenHash(crypto.HashToken(rawToken)); err == nil && session != nil {
-			maxAge = max(1, int(session.ExpiresAt-time.Now().Unix()))
+			maxAge = max(1, int(s.SessionTTL().Seconds()))
 		}
 	}
 	http.SetCookie(w, &http.Cookie{
@@ -411,21 +436,31 @@ func (s *Service) BeginTOTPEnroll(u *db.User) (secret string, otpauthURL string,
 		return "", "", err
 	}
 	s.mu.Lock()
-	s.pendingTOTP[u.ID] = key.Secret()
+	for id, enrollment := range s.pendingTOTP {
+		if time.Now().After(enrollment.ExpiresAt) || len(s.pendingTOTP) > 512 {
+			delete(s.pendingTOTP, id)
+		}
+	}
+	s.pendingTOTP[u.ID] = TOTPEnrollment{Secret: key.Secret(), ExpiresAt: time.Now().Add(5 * time.Minute)}
 	s.mu.Unlock()
 	return key.Secret(), key.URL(), nil
 }
 
 func (s *Service) ConfirmTOTPEnroll(u *db.User, name, code string) (*db.UserMFA, error) {
 	s.mu.Lock()
-	secret := s.pendingTOTP[u.ID]
-	s.mu.Unlock()
-	if secret == "" {
+	enrollment := s.pendingTOTP[u.ID]
+	secret := enrollment.Secret
+	if secret == "" || time.Now().After(enrollment.ExpiresAt) {
+		delete(s.pendingTOTP, u.ID)
+		s.mu.Unlock()
 		return nil, errors.New("no pending MFA enrollment")
 	}
 	if !totp.Validate(strings.TrimSpace(code), secret) {
+		s.mu.Unlock()
 		return nil, errors.New("invalid 6-digit authenticator code")
 	}
+	delete(s.pendingTOTP, u.ID)
+	s.mu.Unlock()
 	enc, err := crypto.Encrypt(s.cfg.MasterKey, secret)
 	if err != nil {
 		return nil, err
@@ -444,9 +479,6 @@ func (s *Service) ConfirmTOTPEnroll(u *db.User, name, code string) (*db.UserMFA,
 	if err := s.db.AddUserMFA(rec); err != nil {
 		return nil, err
 	}
-	s.mu.Lock()
-	delete(s.pendingTOTP, u.ID)
-	s.mu.Unlock()
 	return &rec, nil
 }
 
@@ -461,8 +493,18 @@ func (s *Service) VerifyTOTPCode(u *db.User, code string) bool {
 	mfas, err := s.db.ListUserMFA(u.ID)
 	if err == nil {
 		for _, m := range mfas {
-			if sec, err := crypto.Decrypt(s.cfg.MasterKey, m.SecretEnc); err == nil && totp.Validate(clean, sec) {
-				return true
+			secret, err := crypto.Decrypt(s.cfg.MasterKey, m.SecretEnc)
+			if err != nil {
+				continue
+			}
+			// Atomically consume the matching time step, across sessions and restarts.
+			now := time.Now()
+			for _, offset := range []int{0, -1, 1} {
+				at := now.Add(time.Duration(offset) * 30 * time.Second)
+				valid, _ := totp.ValidateCustom(clean, secret, at, totp.ValidateOpts{Period: 30, Skew: 0, Digits: otp.DigitsSix, Algorithm: otp.AlgorithmSHA1})
+				if valid && s.db.ConsumeTOTP(m.ID, at.Unix()/30) {
+					return true
+				}
 			}
 		}
 	}
@@ -487,7 +529,7 @@ func (s *Service) pendingLogin(r *http.Request) (*db.User, *db.Session, error) {
 	if err != nil || u == nil {
 		return nil, nil, errors.New("authentication failed")
 	}
-	return u, sess, nil
+	return s.effectiveUser(u, sess.LoginMethod), sess, nil
 }
 
 func (s *Service) sessionIPMismatch(r *http.Request, sess *db.Session) bool {
@@ -500,7 +542,7 @@ func (s *Service) sessionIPMismatch(r *http.Request, sess *db.Session) bool {
 
 func (s *Service) CanVerifyLoginPasskey(r *http.Request) bool {
 	u, sess, err := s.pendingLogin(r)
-	return err == nil && sess.MFAStage == "password" && u.PasskeyCount > 0
+	return err == nil && (sess.MFAStage == "password" || sess.MFAStage == "oidc") && u.PasskeyCount > 0
 }
 
 func (s *Service) CanVerifyLoginTOTP(r *http.Request) bool {
@@ -509,7 +551,7 @@ func (s *Service) CanVerifyLoginTOTP(r *http.Request) bool {
 }
 
 func allowsLoginTOTP(u *db.User, sess *db.Session) bool {
-	return u.TOTPEnabled && !(sess.MFAStage == "password" && u.RequirePasskey && u.PasskeyCount > 0)
+	return u.TOTPEnabled && !((sess.MFAStage == "password" || sess.MFAStage == "oidc") && u.RequirePasskey && u.PasskeyCount > 0)
 }
 
 func (s *Service) VerifyLoginTOTP(r *http.Request, code string) (*db.User, error) {
@@ -520,7 +562,7 @@ func (s *Service) VerifyLoginTOTP(r *http.Request, code string) (*db.User, error
 	if !s.VerifyTOTPCode(u, code) {
 		return nil, errors.New("invalid authenticator code")
 	}
-	if err := s.db.CompleteSessionMFA(sess.ID); err != nil {
+	if err := s.db.CompleteSessionMFA(sess.ID, time.Now().Add(s.SessionTTL()).Unix()); err != nil {
 		return nil, err
 	}
 	return u, nil
@@ -649,6 +691,7 @@ func (s *Service) Authenticate(r *http.Request) (*db.User, []string, []string, [
 	if err != nil || u == nil {
 		return nil, nil, nil, nil, false, false
 	}
+	u = s.effectiveUser(u, sess.LoginMethod)
 	if sess.MFAPending {
 		return u, nil, nil, nil, true, true
 	}
@@ -688,6 +731,10 @@ func (s *Service) requireAuth(requiredScope string, sessionOnly bool) func(http.
 			}
 			if len(keyLibs) > 0 && !strings.HasPrefix(r.URL.Path, "/api/v1/") {
 				http.Error(w, `{"detail":"Library-scoped API keys may only use /api/v1"}`, http.StatusForbidden)
+				return
+			}
+			if isCookie && (u.EnrollmentRequired || u.MustChangePassword) && !enrollmentRoute(r) {
+				http.Error(w, `{"detail":"Complete account security setup first"}`, http.StatusForbidden)
 				return
 			}
 			if isCookie && u.MustChangePassword && !strings.HasPrefix(r.URL.Path, "/api/auth/") {
@@ -818,5 +865,5 @@ func (s *Service) AdminSetPassword(userID, newPassword string, mustChange bool) 
 	if err := s.db.AdminSetUserPassword(userID, string(hash), mustChange); err != nil {
 		return err
 	}
-	return s.db.DeleteUserSessions(userID)
+	return nil
 }

@@ -32,6 +32,7 @@ func NewRouter(database *db.DB, authSvc *auth.Service, mgr *engine.Manager, webF
 	r.Use(middleware.Compress(5))
 	r.Use(requestLoggerMiddleware)
 	r.Use(securityHeadersMiddleware)
+	r.Use(authenticationCSRFMiddleware)
 	if authSvc.Env().DemoMode {
 		r.Use(demoRestrictions)
 	}

@@ -1,3 +1,13 @@
+export interface AuthenticationPolicy {
+  password_login_enabled: boolean;
+  allow_direct_passkey: boolean;
+  passkey_require_mfa: boolean;
+  require_mfa: boolean;
+  require_passkey: boolean;
+  oidc_require_mfa: boolean;
+  oidc_require_passkey: boolean;
+}
+
 export interface User {
   id: string;
   username: string;
@@ -6,10 +16,11 @@ export interface User {
   role: "admin" | "operator" | "viewer";
   allowed_servers?: string[];
   totp_enabled: boolean;
-  password_login_disabled?: boolean;
   has_password?: boolean;
-  passkey_require_mfa?: boolean;
-  allow_direct_passkey?: boolean;
+  password_configured?: boolean;
+  enrollment_required?: boolean;
+  can_remove_last_totp?: boolean;
+  can_remove_last_passkey?: boolean;
   can_create_api_keys?: boolean;
   require_mfa?: boolean;
   require_passkey?: boolean;
@@ -18,11 +29,15 @@ export interface User {
   passkey_count?: number;
   session_count?: number;
   oidc_linked?: boolean;
+  oidc_signin_available?: boolean;
+  password_signin_allowed?: boolean;
+  passkey_signin_allowed?: boolean;
   created_at: number;
 }
 
 export interface AuthStatus {
   demo_credentials?: { username: string; password: string; reset_at?: number } | null;
+  authentication_policy?: AuthenticationPolicy;
   needs_setup: boolean;
   authenticated: boolean;
   mfa_pending: boolean;
