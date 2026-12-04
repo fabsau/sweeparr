@@ -43,11 +43,10 @@ const ApiDocsView = lazy(() => import("./views/ApiDocsView").then((module) => ({
 const OverviewView = lazy(() => import("./views/OverviewView").then((module) => ({ default: module.OverviewView })));
 const QueueView = lazy(() => import("./views/QueueView").then((module) => ({ default: module.QueueView })));
 const TransferSettingsView = lazy(() => import("./views/TransferSettingsView").then((module) => ({ default: module.TransferSettingsView })));
-const UploadsView = lazy(() => import("./views/UploadsView").then((module) => ({ default: module.UploadsView })));
 const SettingsView = lazy(() => import("./views/SettingsView").then((module) => ({ default: module.SettingsView })));
 
 type View = "overview" | "queue" | "settings" | "transfer-settings" | "access" | "account" | "docs";
-export type ActivityTab = "queue" | "history" | "blocklist" | "logs" | "uploads";
+export type ActivityTab = "queue" | "history" | "blocklist" | "logs";
 
 const VIEW_PATHS: Record<View, string> = {
   overview: "/overview",
@@ -61,7 +60,7 @@ const VIEW_PATHS: Record<View, string> = {
 
 function viewFromPathname(pathname: string): View {
   const seg = pathname.replace(/^\/+|\/+$/g, "").split("/")[0]?.toLowerCase() || "";
-  if (seg === "activity" || seg === "uploads") return "queue";
+  if (seg === "activity") return "queue";
   const section = pathname.replace(/^\/+|\/+$/g, "").split("/")[1];
   if (seg === "settings" && section === "transfers") return "transfer-settings";
   if (seg === "settings" && section === "access") return "access";
@@ -79,9 +78,8 @@ function settingsCategoryFromPathname(pathname:string):SettingsCategory {
 
 function activityTabFromPathname(pathname: string): ActivityTab {
   const parts = pathname.replace(/^\/+|\/+$/g, "").split("/");
-  if (parts[0] === "uploads") return "uploads";
   const sub = (parts[0]?.toLowerCase() === "activity" ? parts[1] : "")?.toLowerCase() || "";
-  if (sub === "history" || sub === "blocklist" || sub === "logs" || sub === "queue" || sub === "uploads") {
+  if (sub === "history" || sub === "blocklist" || sub === "logs" || sub === "queue") {
     return sub;
   }
   return "queue";
@@ -154,7 +152,6 @@ function AppInner() {
   const [activityTab, setActivityTab] = useState<ActivityTab>(() =>
     typeof window !== "undefined" ? activityTabFromPathname(window.location.pathname) : "queue"
   );
-  const [historyStatusFilter, setHistoryStatusFilter] = useState<string>("");
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [versionInfo, setVersionInfo] = useState<VersionInfo | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
@@ -333,16 +330,10 @@ function AppInner() {
     }
   }
 
-  function navigateToHistory(statusFilter: string) {
-    setHistoryStatusFilter(statusFilter);
-    setActivityTab("history");
-    setHasUnsavedChanges(false);
-    setMobileMenuOpen(false);
-    setView("queue");
-    const targetPath = "/activity/history";
-    if (window.location.pathname !== targetPath) {
-      window.history.pushState({ view: "queue", tab: "history" }, "", targetPath);
-    }
+  function navigateToActivity(tab:"queue"|"history",operation="",status="") {
+    setActivityTab(tab);setHasUnsavedChanges(false);setMobileMenuOpen(false);setView("queue");
+    const query=new URLSearchParams();if(operation)query.set("operation",operation);if(status)query.set("status",status);
+    window.history.pushState({view:"queue",tab},"",`/activity/${tab}${query.size?`?${query}`:""}`);
   }
 
   function navigateTo(next: View, e?: MouseEvent, category?: SettingsCategory) {
@@ -818,14 +809,8 @@ function AppInner() {
               onConfirmIgnoreCurrent={openConfirmIgnoreCurrent}
               onConfirmInterrupt={openConfirmInterrupt}
               onConfirmScanLib={openConfirmScanLib}
-              onNavigateHistory={navigateToHistory}
-              onNavigateUploads={(event) => {
-                if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-                event.preventDefault();
-                setView("queue");
-                setActivityTab("uploads");
-                window.history.pushState({ view: "queue", tab: "uploads" }, "", "/activity/uploads");
-              }}
+              onNavigateActivity={navigateToActivity}
+              canManage={isAdmin}
               onRefreshStatus={() => void refreshStatus()}
               toast={toast}
             />
@@ -837,17 +822,12 @@ function AppInner() {
               libraries={status?.libraries || []}
               catalogVersion={status?.catalog_version || 0}
               canScan={canScan}
-              dateLocale={status?.config.datetime_locale || "de-DE"}
-              timeFormat={status?.config.time_format || "24h"}
               activeTab={activityTab}
-              uploads={activityTab === "uploads" ? <UploadsView key={serverId} serverId={serverId} state={status?.uploads}
-                version={status?.version} canScan={canScan} canManage={isAdmin} toast={toast} /> : undefined}
-              scanSummary={status?.daemon.scan_summary}
               onTabChange={handleActivityTabChange}
-              initialHistoryStatus={historyStatusFilter}
-              onConsumeHistoryStatus={() => setHistoryStatusFilter("")}
-              currentItemStartedAt={status?.daemon.current_item_started_at || 0}
-              pendingTriggers={status?.daemon.pending_triggers || []}
+              canManage={isAdmin}
+              version={status?.version || 0}
+              uploadState={status?.uploads}
+              pendingTriggers={status?.daemon.pending_triggers||[]}
               onConfirmSkip={openConfirmSkip}
               toast={toast}
             />

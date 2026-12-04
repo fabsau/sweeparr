@@ -442,7 +442,7 @@ export function MultiSelectFilter({
             </div>
             <div className="multiselect-list">
               {options.map((opt) => (
-                <div key={opt.value} className="multiselect-option" role="option" aria-selected={selected.includes(opt.value)}>
+                <div key={opt.value} className="multiselect-option" role="option" aria-label={opt.label} aria-selected={selected.includes(opt.value)}>
                   <Checkbox
                     checked={selected.includes(opt.value)}
                     onChange={() => toggle(opt.value)}

@@ -113,6 +113,7 @@ export interface LibrarySummary {
 }
 
 export interface MediaItem {
+  transfer?: {status:string;total:number};
   server_id: string;
   key: string;
   rating_key: string;
@@ -403,3 +404,5 @@ export interface VersionInfo {
 }
 
 export type SettingsCategory = "display" | "servers" | "scanner" | "webhooks" | "system";
+
+export type ActivityRow = import("./generated/openapi").components["schemas"]["ActivityRow"];

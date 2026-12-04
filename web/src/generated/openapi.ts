@@ -4,6 +4,74 @@
  */
 
 export interface paths {
+    "/api/servers/{serverID}/activity/history/clear": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Clear analysis and finished transfer history; preserve pending operations and files */
+        post: operations["post__api_servers_serverID_activity_history_clear"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/servers/{serverID}/activity/operations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the combined analysis and transfer queue or history */
+        get: operations["get__api_servers_serverID_activity_operations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/servers/{serverID}/activity/operations/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Stream all matching operations as CSV or JSON */
+        get: operations["get__api_servers_serverID_activity_operations_export"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/servers/{serverID}/control/pause-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Pause or resume analysis and transfers on one server */
+        post: operations["post__api_servers_serverID_control_pause_all"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/servers/{serverID}/uploads": {
         parameters: {
             query?: never;
@@ -386,6 +454,35 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        ActivityPage: {
+            items: components["schemas"]["ActivityRow"][];
+            total: number;
+            total_pages: number;
+        };
+        ActivityRow: {
+            actor: string;
+            added_caps: string[];
+            bytes: number;
+            can_retry: boolean;
+            detail: string;
+            duration_ms: number;
+            grandparent_title: string;
+            id: string;
+            item_index: number;
+            item_key: string;
+            kind: string;
+            library: string;
+            missing_caps: string[];
+            next_at: number;
+            operation: string;
+            parent_index: number;
+            parent_title: string;
+            priority: number;
+            record_id: number;
+            status: string;
+            time: number;
+            title: string;
+        };
         DownloadClient: {
             kind: string;
             name: string;
@@ -491,6 +588,123 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    post__api_servers_serverID_activity_history_clear: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                serverID: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description History cleared */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get__api_servers_serverID_activity_operations: {
+        parameters: {
+            query?: {
+                view?: string;
+                search?: string;
+                status?: string;
+                operation?: string;
+                library?: string;
+                capability?: string;
+                sort?: string;
+                since?: string;
+                column_title?: string;
+                column_actor?: string;
+                selection?: string;
+                page?: string;
+                page_size?: string;
+            };
+            header?: never;
+            path: {
+                serverID: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Matching operations */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivityPage"];
+                };
+            };
+        };
+    };
+    get__api_servers_serverID_activity_operations_export: {
+        parameters: {
+            query?: {
+                view?: string;
+                search?: string;
+                status?: string;
+                operation?: string;
+                library?: string;
+                capability?: string;
+                sort?: string;
+                since?: string;
+                column_title?: string;
+                column_actor?: string;
+                selection?: string;
+                page?: string;
+                page_size?: string;
+                format?: string;
+            };
+            header?: never;
+            path: {
+                serverID: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Complete filtered export; X-Export-Status trailer reports success or failure */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    post__api_servers_serverID_control_pause_all: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                serverID: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    paused: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Updated server status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     get__api_servers_serverID_uploads: {
         parameters: {
             query?: never;

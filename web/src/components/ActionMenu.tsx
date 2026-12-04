@@ -21,7 +21,7 @@ export function ActionMenu({ label, children }: {
     if (position) popup.current?.querySelector<HTMLElement>("[role=menuitem]:not(:disabled)")?.focus({ preventScroll: true });
   }, [position]);
   return <>
-    <button ref={trigger} type="button" className="btn btn-sm btn-primary action-menu-trigger"
+    <button ref={trigger} type="button" className="btn btn-sm action-menu-trigger"
       aria-expanded={Boolean(position)} aria-haspopup="menu" aria-controls={position ? id : undefined}
       aria-label={label} onClick={(event) => {
         if (position) {

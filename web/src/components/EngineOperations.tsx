@@ -1,52 +1,660 @@
-import { Activity, CloudUpload, Clock, Pause, Play, ShieldBan, SkipForward } from "lucide-react";
+import { IncomingOperations } from "./IncomingOperations";
+import { useEffect, useState, type ReactNode } from "react";
+import {
+  Activity,
+  CheckCircle2,
+  ChevronRight,
+  Clock3,
+  CloudUpload,
+  Inbox,
+  Pause,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  ShieldBan,
+  SkipForward,
+  Square,
+  TriangleAlert,
+} from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { ServerStatus } from "../types";
 import { formatItemTitle, serverApi } from "../api";
 import { useLocaleFormat } from "../utils/format";
-import { InfoPopover } from "./Controls";
-import { ScanStats } from "./ScanStats";
-import { useState, type ReactNode } from "react";
+import { ActionMenu } from "./ActionMenu";
+import { InfoPopover, SelectMenu } from "./Controls";
+import { OperationStatus } from "./OperationStatus";
 
-function OperationPanel({title,icon,state,actions,children}: {title:string;icon:ReactNode;state:ReactNode;actions?:ReactNode;children:ReactNode}) {
-  return <section className="operation-panel" aria-label={title}>
-    <div className="section-head-row"><h3 className="operation-title">{icon}{title}</h3><div className="action-group">{state}{actions}</div></div>
-    {children}
-  </section>;
-}
+export type ActivityDestination = (
+  tab: "queue" | "history",
+  operation?: string,
+  status?: string,
+) => void;
 
-export function EngineOperations({status,serverId,canScan,elapsed,pauseCountdown,onSkip,onBlock,onHistory,onTransfers,toast}: {
-  status:ServerStatus;serverId:string;canScan:boolean;elapsed:string;pauseCountdown:string;onSkip:()=>void;onBlock:()=>void;
-  onHistory:(status:string)=>void;onTransfers:(event:React.MouseEvent<HTMLAnchorElement>)=>void;toast:(message:string)=>void;
+function EngineMetric({
+  count,
+  label,
+  tone,
+  icon,
+  onClick,
+}: {
+  count: number;
+  label: string;
+  tone: string;
+  icon: ReactNode;
+  onClick: () => void;
 }) {
-  const {t}=useTranslation();const {fmtNum,fmtBytes}=useLocaleFormat();const [busy,setBusy]=useState(false);
-  const {daemon,plex,uploads}=status;const summary=uploads?.summary;const current=daemon.current_item;
-  const state=!plex.connected ? "disconnected" : daemon.paused ? "paused" : current || daemon.state === "scanning" ? "active" : ["budget_wait","quiet_hours","paused_streams","starting"].includes(daemon.state) ? daemon.state : "idle";
-  const active=uploads?.active;
-  const progress=active?.total_bytes ? Math.min(100,Math.round(active.bytes*100/active.total_bytes)) : undefined;
-  async function pauseTransfers(){setBusy(true);try {await serverApi(serverId,"/uploads/pause","POST",{paused:!uploads?.paused});toast(t("upload.action_done"));}catch(reason){toast((reason as Error).message);}finally{setBusy(false);}}
-  return <div className="engine-operations">
-    <OperationPanel title={t("overview.plex_operations")} icon={<Activity size={17} aria-hidden="true" />} state={<><span className={`badge st-${["budget_wait","quiet_hours","paused_streams"].includes(state) ? "paused" : state}`}>{t(`status.${state}`)}</span>{pauseCountdown && <span className="badge st-paused tabular-nums" title={t("overview.pause_duration")}>{pauseCountdown}</span>}{daemon.detail && <InfoPopover text={daemon.detail}/>}</>}>
-      {current ? <div className="operation-current"><div className="section-head-row"><strong title={formatItemTitle(current)}>{formatItemTitle(current)}</strong>
-        {elapsed && <span className="small muted tabular-nums field-label-row"><Clock size={12}/>{elapsed}</span>}</div>
-        <span className="small muted">{current.library}</span>
-        {canScan && <div className="action-group"><button type="button" className="btn btn-xs" onClick={onSkip}><SkipForward size={13}/>{t("overview.skip_current")}</button>
-          <button type="button" className="btn btn-xs" onClick={onBlock}><ShieldBan size={13}/>{t("overview.ignore_current")}</button></div>}
-      </div> : <span className="small muted">{plex.connected ? t("overview.all_caught_up") : t("modal.streams_offline")}</span>}
-      <ScanStats summary={daemon.scan_summary || {completed:0,retries:0,failed:0}} onSelect={(value)=>onHistory(value === "exhausted" ? "failed" : value)} />
-      {daemon.next_up && <div className="small muted operation-next">{t("overview.up_next")} <strong>{formatItemTitle(daemon.next_up)}</strong></div>}
-    </OperationPanel>
-    {(uploads?.enabled || uploads?.demo) && <OperationPanel title={t("overview.transfer_operations")} icon={<CloudUpload size={17} aria-hidden="true" />}
-      state={<span className={`badge st-${uploads.paused ? "paused" : active ? "active" : "pending"}`}>{t(uploads.paused ? "status.paused" : active ? "status.active" : "status.idle")}</span>}
-      actions={canScan && <button type="button" className="btn btn-xs" aria-label={t(uploads.paused ? "upload.resume" : "upload.pause")} disabled={busy} onClick={()=>void pauseTransfers()}>{uploads.paused ? <Play size={13}/> : <Pause size={13}/>}</button>}>
-      {active ? <div className="operation-current"><strong>{active.title || t("upload.status.uploading")}</strong><span className="small muted">{t(`upload.kind.${active.kind || "upload"}`)}</span>
-        <div className="progress-track" role="progressbar" aria-label={t("upload.progress")} aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100}><div className="progress-fill progress-amber" style={{width:`${progress ?? 100}%`}} /></div>
-        <span className="small muted tabular-nums">{progress != null ? `${progress}% · ` : ""}{fmtBytes(active.speed)}/s</span>
-      </div> : <span className="small muted">{t(uploads.paused ? "upload.pause" : "overview.all_caught_up")}</span>}
-      {summary && <div className="operation-metrics">{([
-        ["upload.status.waiting_scan",summary.waiting,"pending"],["upload.status.queued",summary.pending,"queued"],
-        ["upload.status.uploading",summary.active,"active"],["upload.status.failed",summary.failed,"exhausted"],
-      ] as const).map(([label,count,tone])=><span className="operation-metric" key={label}><strong className={`badge st-${tone}`}>{fmtNum(count)}</strong><span>{t(label)}</span></span>)}</div>}
-      <a className="btn btn-xs btn-ghost operation-link" href="/activity/uploads" onClick={onTransfers}>{t("nav.uploads")} →</a>
-    </OperationPanel>}
-  </div>;
+  const { fmtNum } = useLocaleFormat();
+  return (
+    <button
+      type="button"
+      className={`engine-metric engine-metric-${tone}`}
+      aria-label={`${fmtNum(count)} ${label}`}
+      onClick={onClick}
+    >
+      <span className="engine-metric-icon" aria-hidden="true">
+        {icon}
+      </span>
+      <strong>{fmtNum(count)}</strong>
+      <span className="engine-metric-label">{label}</span>
+      <ChevronRight size={12} aria-hidden="true" />
+    </button>
+  );
+}
+function EnginePanel({
+  title,
+  icon,
+  state,
+  detail,
+  controls,
+  metrics,
+  children,
+}: {
+  title: string;
+  icon: ReactNode;
+  state: string;
+  detail?: string;
+  controls?: ReactNode;
+  metrics: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <section className="engine-panel" aria-label={title}>
+      <header className="engine-panel-head">
+        <h3>
+          {icon}
+          {title}
+        </h3>
+        <div className="field-label-row">
+          <OperationStatus status={state} />
+          {detail && <InfoPopover text={detail} />}
+        </div>
+      </header>
+      <div className="engine-panel-content">{children}</div>
+      <div className="engine-metrics">{metrics}</div>
+      {controls && (
+        <footer className="engine-panel-controls">{controls}</footer>
+      )}
+    </section>
+  );
+}
+export function EngineOperations({
+  status,
+  serverId,
+  canScan,
+  canManage,
+  elapsed,
+  pauseCountdown,
+  onSkip,
+  onBlock,
+  onInterrupt,
+  onSync,
+  onNavigate,
+  onRefresh,
+  toast,
+}: {
+  status: ServerStatus;
+  serverId: string;
+  canScan: boolean;
+  canManage: boolean;
+  elapsed: string;
+  pauseCountdown: string;
+  onSkip: () => void;
+  onBlock: () => void;
+  onInterrupt: () => void;
+  onSync: () => void;
+  onNavigate: ActivityDestination;
+  onRefresh: () => void;
+  toast: (message: string) => void;
+}) {
+  const { t } = useTranslation();
+  const { fmtNum, fmtBytes, fmtFixed, fmtPct } = useLocaleFormat();
+  const [busy, setBusy] = useState(false);
+  const [tasks, setTasks] = useState<string[]>([]);
+  const [task, setTask] = useState("");
+  const { daemon, plex, uploads, totals, drive_budget: budget } = status;
+  const summary = uploads?.summary;
+  const current = daemon.current_item;
+  const transfersEnabled = Boolean(uploads?.enabled || uploads?.demo);
+  const allPaused = daemon.paused && (!transfersEnabled || uploads?.paused);
+  const analysisState = !plex.connected
+    ? "disconnected"
+    : daemon.paused
+      ? "paused"
+      : current || daemon.state === "scanning" || plex.activities > 0
+        ? "active"
+        : ["budget_wait", "quiet_hours", "paused_streams", "starting"].includes(
+              daemon.state,
+            )
+          ? daemon.state
+          : "idle";
+  const active = uploads?.active;
+  const progress = active?.total_bytes
+    ? Math.min(100, Math.round((active.bytes * 100) / active.total_bytes))
+    : undefined;
+  const scans = daemon.scan_summary || { completed: 0, retries: 0, failed: 0 };
+  async function act(path: string, body?: object) {
+    setBusy(true);
+    try {
+      await serverApi(serverId, path, "POST", body);
+      toast(t("operation.updated"));
+      onRefresh();
+    } catch (reason) {
+      toast((reason as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  useEffect(() => {
+    if (!canManage || !transfersEnabled) return;
+    let live = true;
+    void serverApi<{ names: string[] }>(serverId, "/uploads/maintenance")
+      .then((result) => {
+        if (live) setTasks(result.names);
+      })
+      .catch((reason) => {
+        if (live) toast((reason as Error).message);
+      });
+    return () => {
+      live = false;
+    };
+  }, [serverId, canManage, transfersEnabled]);
+  const metric = (
+    count: number,
+    label: string,
+    tone: string,
+    icon: ReactNode,
+    tab: "queue" | "history",
+    operation: string,
+    state: string,
+  ) => (
+    <EngineMetric
+      count={count}
+      label={t(label)}
+      tone={tone}
+      icon={icon}
+      onClick={() => onNavigate(tab, operation, state)}
+    />
+  );
+  return (
+    <>
+      <header className="engine-header">
+        <div className="field-label-row">
+          <h2>{t("overview.scanner_engine")}</h2>
+          <InfoPopover text={t("operation.pause_all_help")} />
+        </div>
+        {canScan && (
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={busy}
+            onClick={() =>
+              void act("/control/pause-all", { paused: !allPaused })
+            }
+          >
+            {allPaused ? <Play size={14} /> : <Pause size={14} />}{" "}
+            {t(allPaused ? "operation.resume_all" : "operation.pause_all")}
+          </button>
+        )}
+      </header>
+      <div
+        className={`engine-panels ${!transfersEnabled ? "engine-panels-single" : ""}`}
+      >
+        <EnginePanel
+          title={t("operation.analysis")}
+          icon={<Activity size={18} />}
+          state={analysisState}
+          detail={daemon.detail}
+          metrics={
+            <>
+              {metric(
+                totals.pending,
+                "operation.queued",
+                "neutral",
+                <Inbox size={15} />,
+                "queue",
+                "analysis",
+                "queued",
+              )}
+              {metric(
+                scans.completed,
+                "overview.stat_completed",
+                "complete",
+                <CheckCircle2 size={15} />,
+                "history",
+                "analysis",
+                "complete",
+              )}
+              {metric(
+                scans.retries,
+                "overview.stat_retries",
+                "retry",
+                <RotateCcw size={15} />,
+                "history",
+                "analysis",
+                "retry",
+              )}
+              {metric(
+                scans.failed,
+                "overview.stat_failed",
+                "failed",
+                <TriangleAlert size={15} />,
+                "history",
+                "analysis",
+                "failed",
+              )}
+            </>
+          }
+          controls={
+            canScan && (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={busy}
+                  onClick={() =>
+                    void act(
+                      daemon.paused ? "/control/resume" : "/control/pause",
+                      { duration_minutes: 0 },
+                    )
+                  }
+                >
+                  {daemon.paused ? <Play size={13} /> : <Pause size={13} />}{" "}
+                  {t(
+                    daemon.paused
+                      ? "operation.resume_analysis"
+                      : "operation.pause_analysis",
+                  )}
+                </button>
+                <ActionMenu label={t("operation.analysis_actions")}>
+                  {(close) => (
+                    <>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="dropdown-item menu-icon-item"
+                        onClick={() => {
+                          close();
+                          onSync();
+                        }}
+                      >
+                        <RefreshCw size={14} />
+                        {t("overview.refresh_libs")}
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="dropdown-item menu-icon-item"
+                        disabled={busy || !(totals.exhausted + totals.retry)}
+                        onClick={() => {
+                          close();
+                          void act("/control/reset-retries", {});
+                        }}
+                      >
+                        <RotateCcw size={14} />
+                        {t("queue.retry_all_failed")}
+                      </button>
+                      {plex.activities > 0 && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="dropdown-item menu-icon-item menu-danger"
+                          onClick={() => {
+                            close();
+                            onInterrupt();
+                          }}
+                        >
+                          <Square size={14} />
+                          {t("overview.interrupt")}
+                        </button>
+                      )}
+                      {!daemon.paused && (
+                        <>
+                          <div className="dropdown-title">
+                            {t("overview.pause_duration")}
+                          </div>
+                          <div className="pause-quick-row">
+                            {[15, 60, 240].map((minutes) => (
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="btn btn-xs"
+                                key={minutes}
+                                onClick={() => {
+                                  close();
+                                  void act("/control/pause", {
+                                    duration_minutes: minutes,
+                                  });
+                                }}
+                              >
+                                {minutes < 60
+                                  ? `${minutes}m`
+                                  : `${minutes / 60}h`}
+                              </button>
+                            ))}
+                          </div>
+                        </>
+                      )}
+                    </>
+                  )}
+                </ActionMenu>
+              </>
+            )
+          }
+        >
+          <div className="engine-current">
+            <span className="engine-eyebrow">
+              {t(
+                current || analysisState === "active"
+                  ? "operation.current"
+                  : "operation.no_active",
+              )}
+            </span>
+            <strong className="engine-current-title">
+              {current
+                ? formatItemTitle(current)
+                : t(
+                    plex.connected
+                      ? daemon.paused
+                        ? "operation.analysis_paused"
+                        : analysisState !== "idle"
+                          ? `operation.status.${analysisState}`
+                          : totals.pending > 0
+                            ? "operation.ready_analysis"
+                            : "overview.all_caught_up"
+                      : "modal.streams_offline",
+                  )}
+            </strong>
+            <div className="engine-current-meta">
+              {current && <span>{current.library}</span>}
+              {elapsed && (
+                <span className="field-label-row tabular-nums">
+                  <Clock3 size={12} />
+                  {elapsed}
+                </span>
+              )}
+              {pauseCountdown && (
+                <span>
+                  {t("operation.resumes_in", { time: pauseCountdown })}
+                </span>
+              )}
+            </div>
+            {current && canScan && (
+              <div className="action-group">
+                <button type="button" className="btn btn-xs" onClick={onSkip}>
+                  <SkipForward size={13} />
+                  {t("overview.skip_current")}
+                </button>
+                <button type="button" className="btn btn-xs" onClick={onBlock}>
+                  <ShieldBan size={13} />
+                  {t("overview.ignore_current")}
+                </button>
+              </div>
+            )}
+          </div>
+          {daemon.next_up && (
+            <div className="engine-next">
+              <span>{t("overview.up_next")}</span>
+              <strong>{formatItemTitle(daemon.next_up)}</strong>
+            </div>
+          )}
+          <IncomingOperations
+            triggers={daemon.pending_triggers || []}
+            serverId={serverId}
+            canScan={canScan}
+            onChanged={onRefresh}
+            toast={toast}
+          />
+          <div className="engine-detail">
+            <div className="section-head-row">
+              <span className="field-label-row">
+                {t("overview.drive_budget")}
+                <InfoPopover text={t("overview.drive_budget.tip")} />
+              </span>
+              <span className="tabular-nums">
+                {fmtFixed(budget.used_gib, 1)} / {fmtNum(budget.budget_gib)} GiB
+              </span>
+            </div>
+            <div
+              className="progress-track"
+              role="progressbar"
+              aria-label={t("overview.drive_budget")}
+              aria-valuenow={Math.round(Math.min(100, budget.percent))}
+              aria-valuemin={0}
+              aria-valuemax={100}
+            >
+              <div
+                className="progress-fill progress-amber"
+                style={{ width: `${Math.min(100, budget.percent)}%` }}
+              />
+            </div>
+          </div>
+          {daemon.indexing && (
+            <div className="engine-detail">
+              <span>
+                {t("overview.indexing_lib", {
+                  library: daemon.index_progress.library,
+                })}
+              </span>
+              <span>
+                {fmtNum(daemon.index_progress.done)} /{" "}
+                {fmtNum(daemon.index_progress.total)}
+              </span>
+            </div>
+          )}
+          {plex.activity_list?.map((activity) => (
+            <div className="engine-detail" key={activity.uuid}>
+              <div className="section-head-row">
+                <span>
+                  {activity.title} {activity.subtitle}
+                </span>
+                <span>
+                  {activity.progress < 0
+                    ? t("status.active")
+                    : fmtPct(activity.progress, 0)}
+                </span>
+              </div>
+              <div className="progress-track">
+                <div
+                  className="progress-fill progress-green"
+                  style={{
+                    width: `${activity.progress < 0 ? 100 : activity.progress}%`,
+                  }}
+                />
+              </div>
+            </div>
+          ))}
+        </EnginePanel>
+        {transfersEnabled && (
+          <EnginePanel
+            title={t("operation.transfers")}
+            icon={<CloudUpload size={18} />}
+            state={uploads?.paused ? "paused" : active ? "active" : "idle"}
+            metrics={
+              <>
+                {metric(
+                  (summary?.waiting || 0) + (summary?.pending || 0),
+                  "operation.queued",
+                  "neutral",
+                  <Inbox size={15} />,
+                  "queue",
+                  "upload,replication,move,whiteout",
+                  "waiting,queued,retry",
+                )}
+                {metric(
+                  summary?.completed || 0,
+                  "overview.stat_completed",
+                  "complete",
+                  <CheckCircle2 size={15} />,
+                  "history",
+                  "upload,replication,move,whiteout",
+                  "complete",
+                )}
+                {metric(
+                  summary?.active || 0,
+                  "operation.running",
+                  "active",
+                  <Activity size={15} />,
+                  "queue",
+                  "upload,replication,move,whiteout",
+                  "active",
+                )}
+                {metric(
+                  summary?.failed || 0,
+                  "overview.stat_failed",
+                  "failed",
+                  <TriangleAlert size={15} />,
+                  "history",
+                  "upload,replication,move,whiteout",
+                  "failed",
+                )}
+              </>
+            }
+            controls={
+              canScan && (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={busy}
+                    onClick={() =>
+                      void act("/uploads/pause", { paused: !uploads?.paused })
+                    }
+                  >
+                    {uploads?.paused ? <Play size={13} /> : <Pause size={13} />}{" "}
+                    {t(
+                      uploads?.paused
+                        ? "operation.resume_transfers"
+                        : "operation.pause_transfers",
+                    )}
+                  </button>
+                  {canManage && (
+                    <ActionMenu label={t("operation.transfer_actions")}>
+                      {(close) => (
+                        <>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="dropdown-item menu-icon-item"
+                            disabled={
+                              busy || uploads?.demo || uploads?.backfill
+                            }
+                            onClick={() => {
+                              close();
+                              void act("/uploads/backlog");
+                            }}
+                          >
+                            <Inbox size={14} />
+                            {t(
+                              uploads?.backfill
+                                ? "upload.backlog_running"
+                                : "upload.backlog",
+                            )}
+                          </button>
+                        </>
+                      )}
+                    </ActionMenu>
+                  )}
+                </>
+              )
+            }
+          >
+            <div className="engine-current">
+              <span className="engine-eyebrow">
+                {t(active ? "operation.current" : "operation.no_active")}
+              </span>
+              <strong className="engine-current-title">
+                {active
+                  ? active.title || t(`upload.kind.${active.kind || "upload"}`)
+                  : t(
+                      uploads?.paused
+                        ? "operation.transfers_paused"
+                        : summary?.pending || summary?.waiting
+                          ? "operation.ready_transfer"
+                          : "overview.all_caught_up",
+                    )}
+              </strong>
+              {active && (
+                <>
+                  <div className="engine-current-meta">
+                    <span>{t(`upload.kind.${active.kind || "upload"}`)}</span>
+                    <span className="tabular-nums">
+                      {progress != null ? `${progress}% · ` : ""}
+                      {fmtBytes(active.speed)}/s
+                    </span>
+                  </div>
+                  <div
+                    className="progress-track"
+                    role="progressbar"
+                    aria-label={t("upload.progress")}
+                    aria-valuenow={progress}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                  >
+                    <div
+                      className="progress-fill progress-green"
+                      style={{ width: `${progress ?? 100}%` }}
+                    />
+                  </div>
+                </>
+              )}
+            </div>
+            {summary && (
+              <div className="engine-detail section-head-row">
+                <span>{t("operation.waiting_analysis")}</span>
+                <span className="tabular-nums">{fmtNum(summary.waiting)}</span>
+              </div>
+            )}
+            {canManage && canScan && tasks.length > 0 && (
+              <div className="engine-task-picker">
+                <SelectMenu
+                  compact
+                  ariaLabel={t("upload.maintenance")}
+                  value={task}
+                  onChange={setTask}
+                  options={[
+                    { value: "", label: t("upload.maintenance") },
+                    ...tasks.map((name) => ({ value: name, label: name })),
+                  ]}
+                />
+                <button
+                  type="button"
+                  className="btn btn-xs"
+                  disabled={!task || busy || uploads?.demo}
+                  onClick={() => {
+                    void act(
+                      `/uploads/maintenance/${encodeURIComponent(task)}`,
+                    );
+                    setTask("");
+                  }}
+                >
+                  <Play size={12} />
+                  {t("upload.queue_task")}
+                </button>
+              </div>
+            )}
+          </EnginePanel>
+        )}
+      </div>
+    </>
+  );
 }

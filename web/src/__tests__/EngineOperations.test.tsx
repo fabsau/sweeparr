@@ -1,0 +1,273 @@
+import { IncomingOperations } from "../components/IncomingOperations";
+import type { PendingArrTrigger } from "../types";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { EngineOperations } from "../components/EngineOperations";
+import { DataTableHead, useTableLayout } from "../components/DataTable";
+import type { ServerStatus } from "../types";
+import { serverApi } from "../api";
+vi.mock("react-i18next", () => ({
+  useTranslation: () => ({
+    t: (key: string) => key,
+    i18n: { resolvedLanguage: "en" },
+  }),
+  initReactI18next: { type: "3rdParty", init: () => {} },
+}));
+vi.mock("../api", () => ({
+  serverApi: vi.fn().mockResolvedValue({ names: [] }),
+  formatItemTitle: (item: { title: string }) => item.title,
+}));
+const status = {
+  daemon: {
+    paused: false,
+    state: "idle",
+    current_item: null,
+    next_up: null,
+    scan_summary: { completed: 7, retries: 2, failed: 1 },
+  },
+  plex: { connected: true, activities: 0, activity_list: [] },
+  uploads: {
+    enabled: true,
+    paused: false,
+    summary: { waiting: 2, pending: 3, active: 0, failed: 1, completed: 8 },
+  },
+  totals: { pending: 5, retry: 2, exhausted: 1 },
+  drive_budget: { used_gib: 0, budget_gib: 100, percent: 0 },
+} as unknown as ServerStatus;
+const callbacks = () => ({
+  onSkip: vi.fn(),
+  onBlock: vi.fn(),
+  onInterrupt: vi.fn(),
+  onSync: vi.fn(),
+  onNavigate: vi.fn(),
+  onRefresh: vi.fn(),
+  toast: vi.fn(),
+});
+describe("engine control boundaries", () => {
+  it("pauses both engines only with Pause all and pauses analysis independently", async () => {
+    const props = callbacks();
+    render(
+      <EngineOperations
+        {...props}
+        status={status}
+        serverId="test"
+        canScan
+        canManage={false}
+        elapsed=""
+        pauseCountdown=""
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "operation.pause_all" }),
+    );
+    await waitFor(() =>
+      expect(serverApi).toHaveBeenCalledWith(
+        "test",
+        "/control/pause-all",
+        "POST",
+        { paused: true },
+      ),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "operation.pause_analysis" }),
+      ).toBeEnabled(),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "operation.pause_analysis" }),
+    );
+    await waitFor(() =>
+      expect(serverApi).toHaveBeenCalledWith("test", "/control/pause", "POST", {
+        duration_minutes: 0,
+      }),
+    );
+  });
+  it("counter links keep analysis and transfer histories separate within the same Activity view", () => {
+    const props = callbacks();
+    render(
+      <EngineOperations
+        {...props}
+        status={status}
+        serverId="test"
+        canScan={false}
+        canManage={false}
+        elapsed=""
+        pauseCountdown=""
+      />,
+    );
+    const panels = screen.getAllByRole("region");
+    fireEvent.click(
+      within(panels[0]).getByRole("button", {
+        name: /7 overview.stat_completed/,
+      }),
+    );
+    expect(props.onNavigate).toHaveBeenCalledWith(
+      "history",
+      "analysis",
+      "complete",
+    );
+    fireEvent.click(
+      within(panels[1]).getByRole("button", {
+        name: /8 overview.stat_completed/,
+      }),
+    );
+    expect(props.onNavigate).toHaveBeenCalledWith(
+      "history",
+      "upload,replication,move,whiteout",
+      "complete",
+    );
+  });
+  it("shows Resume all only when both engines are paused", () => {
+    render(
+      <EngineOperations
+        {...callbacks()}
+        status={{
+          ...status,
+          daemon: { ...status.daemon, paused: true },
+          uploads: { ...status.uploads!, paused: false },
+        }}
+        serverId="test"
+        canScan
+        canManage={false}
+        elapsed=""
+        pauseCountdown=""
+      />,
+    );
+    expect(
+      screen.getByRole("button", { name: "operation.pause_all" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "operation.resume_all" }),
+    ).not.toBeInTheDocument();
+  });
+});
+describe("shared column filters", () => {
+  it("uses the same filter control for date and text columns; date filters support clearing", () => {
+    const onChange = vi.fn();
+    function Header() {
+      const layout = useTableLayout("time-test", [
+        {
+          id: "added",
+          label: "Added",
+          width: 120,
+          mobile: true,
+          time: { value: "", onChange },
+        },
+        {
+          id: "title",
+          label: "Title",
+          width: 150,
+          mobile: true,
+          textFilter: { value: "", onChange: vi.fn() },
+        },
+      ]);
+      return (
+        <table>
+          <DataTableHead
+            layout={layout}
+            sort=""
+            defaultSort=""
+            onSort={() => {}}
+          />
+        </table>
+      );
+    }
+    render(<Header />);
+    const buttons = screen.getAllByRole("button", { name: "table.filter" });
+    expect(buttons).toHaveLength(2);
+    expect(buttons[0]).toHaveClass("multiselect-btn-compact");
+    expect(buttons[1]).toHaveClass("multiselect-btn-compact");
+    fireEvent.click(buttons[0]);
+    fireEvent.click(screen.getByRole("checkbox", { name: "filter.time_24h" }));
+    expect(onChange).toHaveBeenCalledWith("24h");
+  });
+});
+
+describe("active and incoming operations", () => {
+  it("keeps skip and blocklist tied to the current media item", () => {
+    const props = callbacks();
+    const active = {
+      ...status,
+      daemon: {
+        ...status.daemon,
+        current_item: {
+          title: "Current movie",
+          library: "Movies",
+        } as ServerStatus["daemon"]["current_item"],
+      },
+    };
+    render(
+      <EngineOperations
+        {...props}
+        status={active}
+        serverId="test"
+        canScan
+        canManage={false}
+        elapsed="00:42"
+        pauseCountdown=""
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "overview.skip_current" }),
+    );
+    expect(props.onSkip).toHaveBeenCalledOnce();
+    fireEvent.click(
+      screen.getByRole("button", { name: "overview.ignore_current" }),
+    );
+    expect(props.onBlock).toHaveBeenCalledOnce();
+  });
+  it("recognizes externally running media analysis", () => {
+    const props = callbacks();
+    render(
+      <EngineOperations
+        {...props}
+        status={{ ...status, plex: { ...status.plex, activities: 1 } }}
+        serverId="test"
+        canScan={false}
+        canManage={false}
+        elapsed=""
+        pauseCountdown=""
+      />,
+    );
+    const analysis = screen.getByRole("region", { name: "operation.analysis" });
+    expect(within(analysis).getByText("operation.current")).toBeInTheDocument();
+    expect(
+      within(analysis).getAllByText("operation.status.active").length,
+    ).toBeGreaterThan(0);
+  });
+  it("preserves the incoming webhook flush action", async () => {
+    const onChanged = vi.fn();
+    const toast = vi.fn();
+    const trigger = {
+      id: "incoming",
+      source: "sonarr",
+      library: "TV Shows",
+      dir: "/media/show",
+      file_count: 2,
+      fires_at: Date.now() / 1000 + 60,
+      state: "debouncing",
+    } as PendingArrTrigger;
+    render(
+      <IncomingOperations
+        triggers={[trigger]}
+        serverId="test"
+        canScan
+        onChanged={onChanged}
+        toast={toast}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "arr.flush_now" }));
+    await waitFor(() => expect(onChanged).toHaveBeenCalledOnce());
+    expect(serverApi).toHaveBeenCalledWith(
+      "test",
+      "/arr-triggers/flush",
+      "POST",
+    );
+  });
+});
