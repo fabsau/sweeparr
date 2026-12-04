@@ -57,6 +57,7 @@ type EnvConfig struct {
 	PublicURL          string
 	DirectHTTP         bool
 	TrustedProxies     []netip.Prefix
+	ProxyAuthOrigins   []string
 	SessionTTL         time.Duration
 	MasterKey          [32]byte
 }
@@ -261,6 +262,13 @@ func LoadEnv() (EnvConfig, error) {
 	}
 
 	var proxyErr error
+	for _, raw := range splitCSV(os.Getenv("SWEEPARR_PROXY_AUTH_ORIGINS")) {
+		origin, err := ValidateOrigin(raw)
+		if err != nil {
+			return EnvConfig{}, fmt.Errorf("SWEEPARR_PROXY_AUTH_ORIGINS: %w", err)
+		}
+		env.ProxyAuthOrigins = append(env.ProxyAuthOrigins, origin)
+	}
 	env.TrustedProxies, proxyErr = ParseTrustedProxies(splitCSV(os.Getenv("SWEEPARR_TRUSTED_PROXIES")))
 	if proxyErr != nil {
 		return EnvConfig{}, fmt.Errorf("SWEEPARR_TRUSTED_PROXIES: %w", proxyErr)

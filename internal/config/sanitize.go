@@ -174,6 +174,14 @@ func ValidateOrigin(raw string) (string, error) {
 	if (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
 		return "", fmt.Errorf("origin %q must not contain path, query, or fragment", SanitizeText(s, 64))
 	}
+	if _, err := SanitizeHost(u.Hostname()); err != nil || strings.ContainsAny(u.Host, "*;'\" \\") {
+		return "", fmt.Errorf("invalid origin host")
+	}
+	if u.Port() != "" {
+		if _, err := ValidatePort(u.Port()); err != nil {
+			return "", err
+		}
+	}
 	return u.Scheme + "://" + u.Host, nil
 }
 

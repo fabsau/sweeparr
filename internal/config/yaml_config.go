@@ -51,18 +51,19 @@ type YAMLFile struct {
 }
 
 type YAMLServerSection struct {
-	PublicURL       string   `yaml:"public_url"`
-	DirectHTTP      *bool    `yaml:"direct_http"`
-	TrustedProxies  []string `yaml:"trusted_proxies"`
-	AllowedHosts    []string `yaml:"allowed_hosts"`
-	LogLevel        string   `yaml:"log_level"`
-	LogFormat       string   `yaml:"log_format"`
-	RPID            string   `yaml:"rp_id"`
-	RPDisplayName   string   `yaml:"rp_display_name"`
-	RPOrigins       []string `yaml:"rp_origins"`
-	SessionTTLHours int      `yaml:"session_ttl_hours"`
-	MasterKeyFile   string   `yaml:"master_key_file"`
-	MasterKey       string   `yaml:"master_key"`
+	PublicURL        string   `yaml:"public_url"`
+	DirectHTTP       *bool    `yaml:"direct_http"`
+	TrustedProxies   []string `yaml:"trusted_proxies"`
+	ProxyAuthOrigins []string `yaml:"proxy_auth_origins"`
+	AllowedHosts     []string `yaml:"allowed_hosts"`
+	LogLevel         string   `yaml:"log_level"`
+	LogFormat        string   `yaml:"log_format"`
+	RPID             string   `yaml:"rp_id"`
+	RPDisplayName    string   `yaml:"rp_display_name"`
+	RPOrigins        []string `yaml:"rp_origins"`
+	SessionTTLHours  int      `yaml:"session_ttl_hours"`
+	MasterKeyFile    string   `yaml:"master_key_file"`
+	MasterKey        string   `yaml:"master_key"`
 }
 
 type YAMLAuthSection struct {
@@ -283,6 +284,16 @@ func ApplyYAMLConfig(env *EnvConfig, path string) error {
 
 	if yf.Server.DirectHTTP != nil {
 		env.DirectHTTP = *yf.Server.DirectHTTP
+	}
+	if yf.Server.ProxyAuthOrigins != nil {
+		env.ProxyAuthOrigins = nil
+		for _, raw := range yf.Server.ProxyAuthOrigins {
+			origin, err := ValidateOrigin(raw)
+			if err != nil {
+				return fmt.Errorf("server.proxy_auth_origins: %w", err)
+			}
+			env.ProxyAuthOrigins = append(env.ProxyAuthOrigins, origin)
+		}
 	}
 	if yf.Server.TrustedProxies != nil {
 		proxies, err := ParseTrustedProxies(yf.Server.TrustedProxies)

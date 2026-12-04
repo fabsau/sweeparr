@@ -965,6 +965,9 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 
 		r.Get("/api/admin/security-settings", func(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, map[string]any{
+				"trusted_proxies":      authSvc.Env().TrustedProxies,
+				"proxy_auth_origins":   authSvc.Env().ProxyAuthOrigins,
+				"direct_http":          authSvc.Env().DirectHTTP,
 				"session_ip_binding":   authSvc.IsSessionIPBindingEnabled(),
 				"session_ttl_hours":    int(authSvc.SessionTTL().Hours()),
 				"update_check_enabled": isUpdateCheckEnabled(database),
