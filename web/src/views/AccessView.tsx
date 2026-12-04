@@ -827,7 +827,7 @@ export function AccessView({
         <div className="card form-section">
           <div className="section-head-row">
             <div className="field-label-row">
-              <h3>{t("access.oidc_heading")}</h3>
+              <h3>{t("access.oidc_heading")}</h3>{demoMode&&<span className="badge st-pending">{t("auth.demo_simulated")}</span>}
               <InfoPopover title={t("access.oidc_heading")} text={t("access.oidc.tip")} />
             </div>
 
@@ -837,7 +837,7 @@ export function AccessView({
             <span className="field-label-row">
               <Checkbox
                 checked={oidcDraft.enabled}
-                disabled={oidcDraft.env_managed || demoMode}
+                disabled={oidcDraft.env_managed}
                 onChange={(checked) => setOidcDraft({ ...oidcDraft, enabled: checked })}
                 label={t("access.oidc_enable")}
               />
@@ -846,14 +846,14 @@ export function AccessView({
             <span className="field-label-row">
               <Checkbox
                 checked={oidcDraft.auto_create}
-                disabled={oidcDraft.env_managed || demoMode}
+                disabled={oidcDraft.env_managed}
                 onChange={(checked) => setOidcDraft({ ...oidcDraft, auto_create: checked })}
                 label={t("access.oidc_auto_create")}
               />
               <InfoPopover title={t("access.oidc_auto_create")} text={t("access.oidc_auto_create.tip")} />
             </span>
             <span className="field-label-row">
-              <Checkbox checked={oidcDraft.email_matching} disabled={oidcDraft.env_managed || demoMode}
+              <Checkbox checked={oidcDraft.email_matching} disabled={oidcDraft.env_managed}
                 onChange={(checked)=>setOidcDraft({...oidcDraft,email_matching:checked})} label={t("access.oidc_email_matching")} />
               <InfoPopover title={t("access.oidc_email_matching")} text={t("access.oidc_email_matching.tip")} />
             </span>
@@ -868,7 +868,7 @@ export function AccessView({
               </div>
               <input
                 id="oidc-issuer"
-                readOnly={oidcDraft.env_managed || demoMode}
+                readOnly={oidcDraft.env_managed}
                 placeholder="https://auth.example.com/application/o/sweeparr/"
                 value={oidcDraft.issuer}
                 onChange={(e) => setOidcDraft({ ...oidcDraft, issuer: e.target.value })}
@@ -894,7 +894,7 @@ export function AccessView({
               </div>
               <input
                 id="oidc-client-id"
-                readOnly={oidcDraft.env_managed || demoMode}
+                readOnly={oidcDraft.env_managed}
                 value={oidcDraft.client_id}
                 onChange={(e) => setOidcDraft({ ...oidcDraft, client_id: e.target.value })}
               />
@@ -906,7 +906,7 @@ export function AccessView({
               </div>
               <input
                 id="oidc-client-secret"
-                readOnly={oidcDraft.env_managed || demoMode}
+                readOnly={oidcDraft.env_managed}
                 autoComplete="off" type="password"
                 placeholder={oidcDraft.has_client_secret ? t("access.oidc_secret_saved") : ""}
                 value={oidcSecret}
@@ -920,7 +920,7 @@ export function AccessView({
               </div>
               <input
                 id="oidc-groups-claim"
-                readOnly={oidcDraft.env_managed || demoMode}
+                readOnly={oidcDraft.env_managed}
                 placeholder="groups"
                 value={oidcDraft.groups_claim}
                 onChange={(e) => setOidcDraft({ ...oidcDraft, groups_claim: e.target.value })}
@@ -933,7 +933,7 @@ export function AccessView({
               </div>
               <input
                 id="oidc-admin-groups"
-                readOnly={oidcDraft.env_managed || demoMode}
+                readOnly={oidcDraft.env_managed}
                 placeholder="sweeparr-admins"
                 value={oidcDraft.admin_groups}
                 onChange={(e) => setOidcDraft({ ...oidcDraft, admin_groups: e.target.value })}
@@ -946,7 +946,7 @@ export function AccessView({
               </div>
               <input
                 id="oidc-op-groups"
-                readOnly={oidcDraft.env_managed || demoMode}
+                readOnly={oidcDraft.env_managed}
                 placeholder="sweeparr-operators"
                 value={oidcDraft.operator_groups}
                 onChange={(e) => setOidcDraft({ ...oidcDraft, operator_groups: e.target.value })}
@@ -959,7 +959,7 @@ export function AccessView({
               </div>
               <input
                 id="oidc-viewer-groups"
-                readOnly={oidcDraft.env_managed || demoMode}
+                readOnly={oidcDraft.env_managed}
                 placeholder="sweeparr-viewers"
                 value={oidcDraft.viewer_groups}
                 onChange={(e) => setOidcDraft({ ...oidcDraft, viewer_groups: e.target.value })}
@@ -970,7 +970,7 @@ export function AccessView({
               <button
                 type="button"
                 className="btn btn-sm btn-ghost"
-                disabled={demoMode || oidcTesting || !oidcDraft.issuer.trim()}
+                disabled={oidcTesting || !oidcDraft.issuer.trim()}
                 onClick={async () => {
                   setOidcTesting(true);
                   try {
@@ -989,7 +989,7 @@ export function AccessView({
               <button
                 type="button"
                 className="btn btn-sm btn-primary"
-                disabled={demoMode || oidcDraft.env_managed || oidcSaving || !oidcDirty}
+                disabled={oidcDraft.env_managed || oidcSaving || !oidcDirty}
                 onClick={async () => {
                   setOidcSaving(true);
                   try {
@@ -1020,14 +1020,14 @@ export function AccessView({
       {sessions && (
         <ModalShell open wide ariaLabel={`${t("access.session_details")} · ${sessions.username}`} onClose={() => setSessions(null)}>
             <div className="section-head-row"><span className="small muted field-label-row">{t("access.session_details")} · {sessions.username}{demoMode && <InfoPopover text={t("access.demo_sessions")}/>}</span>
-              <button type="button" className="btn btn-sm btn-danger" disabled={demoMode || sessionBusy || sessions.entries.length === 0}
+              <button type="button" className="btn btn-sm btn-danger" disabled={sessionBusy || sessions.entries.length === 0}
                 onClick={() => void revokeSession()}><LogOut size={14} aria-hidden="true" />{t("access.kill_sessions")}</button>
             </div>
             {sessions.entries.length === 0 && <p className="muted">{t("access.sessions_many", { count: 0 })}</p>}
             {sessions.entries.map((entry) => (
               <div key={entry.id} className="ro-info-card">
                 <div className="section-head-row"><strong className="mono session-address">{entry.ip_address || "—"}</strong>
-                  <button type="button" className="btn btn-sm btn-danger" disabled={demoMode || sessionBusy}
+                  <button type="button" className="btn btn-sm btn-danger" disabled={sessionBusy}
                     onClick={() => void revokeSession(entry.id)}><LogOut size={14} aria-hidden="true" />{t("access.revoke_session")}</button>
                 </div>
                 <span className="small" style={{ overflowWrap: "anywhere" }}>{entry.user_agent || "—"}</span>

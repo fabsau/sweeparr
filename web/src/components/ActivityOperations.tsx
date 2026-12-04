@@ -417,7 +417,7 @@ export function ActivityOperations({
           row.status !== "active" && (
             <button
               type="button"
-              className="btn btn-xs"
+              className="btn btn-xs btn-primary"
               disabled={busy}
               title={t("queue.move_to_top")}
               aria-label={`${t("queue.prioritize")} · ${title(row)}`}
@@ -430,7 +430,7 @@ export function ActivityOperations({
             </button>
           )}
         {row.operation === "analysis" && row.status === "active" && (
-          <button type="button" className="btn btn-xs" onClick={onSkip}>
+          <button type="button" className="btn btn-xs btn-primary" onClick={onSkip}>
             <SkipForward size={12} />
             {t("overview.skip_current")}
           </button>
@@ -438,7 +438,7 @@ export function ActivityOperations({
         {canRetry(row) && (
           <button
             type="button"
-            className="btn btn-xs"
+            className="btn btn-xs btn-primary"
             disabled={busy}
             aria-label={`${t("explorer.retry")} · ${title(row)}`}
             onClick={() =>
@@ -459,7 +459,7 @@ export function ActivityOperations({
         {row.operation === "analysis" && (
           <button
             type="button"
-            className="btn btn-xs"
+            className="btn btn-xs btn-primary"
             disabled={busy}
             aria-label={`${t("explorer.skip")} · ${title(row)}`}
             onClick={() =>
@@ -478,20 +478,9 @@ export function ActivityOperations({
       className="card form-section"
       aria-label={t(view === "queue" ? "queue.tab_queue" : "queue.tab_history")}
     >
-      {view === "history" && canScan && (
-        <div className="section-head-row">
-          <InfoPopover text={t("operation.history_help")} />
-          <button
-            type="button"
-            className="btn btn-sm btn-danger"
-            disabled={busy || !total}
-            onClick={() => setConfirmClear(true)}
-          >
-            <Trash2 size={13} />
-            {t("queue.clear_history")}
-          </button>
-        </div>
-      )}
+      <div className="section-head-row"><div className="field-label-row"><h3>{t(view==="history"?"queue.tab_history":"queue.tab_queue")}</h3><InfoPopover text={t(view==="history"?"operation.history_help":"queue.list.tip")}/></div>
+        {view==="history" && canScan && <button type="button" className="btn btn-sm btn-danger" disabled={busy || !total} onClick={()=>setConfirmClear(true)}><Trash2 size={13}/>{t("queue.clear_history")}</button>}
+      </div>
       <div className="explorer-toolbar">
         <input
           type="search"
@@ -544,7 +533,7 @@ export function ActivityOperations({
       >
         <button
           type="button"
-          className="btn btn-xs"
+          className="btn btn-xs btn-primary"
           disabled={busy || ![...selection.selected.values()].some(canRetry)}
           onClick={() => void bulk(true)}
         >
@@ -553,7 +542,7 @@ export function ActivityOperations({
         </button>
         <button
           type="button"
-          className="btn btn-xs"
+          className="btn btn-xs btn-primary"
           disabled={
             busy ||
             ![...selection.selected.values()].some(

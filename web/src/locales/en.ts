@@ -920,7 +920,7 @@ export const en: Record<string, string> = {
   "status.quiet_hours": "Quiet hours",
   "status.paused_streams": "Paused for playback",
   "status.starting": "Starting",
-  "access.demo_sessions": "Sample session metadata. Revocation is disabled in the demo; real visitor IPs and browsers are never exposed.",
+  "access.demo_sessions": "Session addresses and browser details are masked in the shared demo. Session revocation remains available.",
   "operation.analysis": "Media Analysis",
   "operation.transfers": "Rclone Transfers",
   "operation.pause_all": "Pause all",
@@ -969,4 +969,9 @@ export const en: Record<string, string> = {
   "operation.clear_history_help": "Clear analysis and finished transfer records? Pending and running operations and media files are kept.",
   "operation.ready_analysis": "Waiting for analysis",
   "operation.ready_transfer": "Waiting for next transfer",
+  "auth.demo_use_role": "Use {{role}} credentials",
+  "auth.demo_reset_now": "Reset",
+  "auth.demo_reset_failed": "Demo reset could not finish. Try Reset again.",
+  "auth.demo_simulated": "Simulated",
+  "auth.demo_changed": "Changed — Reset to restore",
 };

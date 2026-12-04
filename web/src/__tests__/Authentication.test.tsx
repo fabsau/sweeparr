@@ -166,3 +166,14 @@ describe("Account authentication", () => {
   expect(screen.getByRole("link", {name:"auth.signin_oidc"})).toBeInTheDocument();
  });
 });
+
+describe("demo role credentials",()=>{
+ it("fills the matching role account and keeps password changes private",()=>{
+  const accounts=[{role:"admin" as const,username:"demo-admin",password:"Generated-Admin!123456789"},{role:"operator" as const,username:"demo-operator",password:"Generated-Operator!987654321"},{role:"viewer" as const,username:"demo-viewer",password:""}];
+  render(<AuthGate status={{needs_setup:false,authenticated:false,mfa_pending:false,oidc_enabled:false,user:null,authentication_policy:policy,demo_credentials:{accounts}}} onSuccess={vi.fn()}/>);
+  for(const account of accounts.slice(0,2)){
+   const card=screen.getByRole("region",{name:`role.${account.role}`});const button=within(card).getByRole("button");expect(button).toHaveClass("btn-xs","btn-primary");fireEvent.click(button);expect(screen.getByLabelText("auth.username")).toHaveValue(account.username);expect(screen.getByLabelText("auth.password")).toHaveValue(account.password);
+  }
+  const changed=screen.getByRole("region",{name:"role.viewer"});expect(within(changed).getByRole("button")).toBeDisabled();expect(within(changed).getByText("auth.demo_changed")).toBeInTheDocument();
+ });
+});

@@ -920,7 +920,7 @@ export const fr: Record<string, string> = {
   "status.quiet_hours": "Heures calmes",
   "status.paused_streams": "En pause pour lecture",
   "status.starting": "Démarrage",
-  "access.demo_sessions": "Métadonnées de session fictives. La révocation est désactivée ; les IP et navigateurs réels ne sont jamais exposés.",
+  "access.demo_sessions": "Les adresses et navigateurs sont masqués dans la démo partagée. Les sessions peuvent être révoquées.",
   "operation.analysis": "Analyse des médias",
   "operation.transfers": "Transferts rclone",
   "operation.pause_all": "Tout suspendre",
@@ -969,4 +969,9 @@ export const fr: Record<string, string> = {
   "operation.clear_history_help": "Effacer les enregistrements d’analyse et de transferts terminés ? Les opérations en attente et en cours et les fichiers multimédias sont conservés.",
   "operation.ready_analysis": "En attente d’analyse",
   "operation.ready_transfer": "En attente du prochain transfert",
+  "auth.demo_use_role": "Utiliser les identifiants {{role}}",
+  "auth.demo_reset_now": "Réinitialiser",
+  "auth.demo_reset_failed": "La réinitialisation de la démo a échoué. Réessayez Réinitialiser.",
+  "auth.demo_simulated": "Simulé",
+  "auth.demo_changed": "Modifié — réinitialisez pour restaurer",
 };

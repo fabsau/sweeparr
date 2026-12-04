@@ -920,7 +920,7 @@ export const it: Record<string, string> = {
   "status.quiet_hours": "Ore silenziose",
   "status.paused_streams": "In pausa per riproduzione",
   "status.starting": "Avvio",
-  "access.demo_sessions": "Metadati sessione di esempio. La revoca è disattivata; IP e browser reali non vengono mai esposti.",
+  "access.demo_sessions": "Indirizzi e dettagli del browser sono mascherati nella demo condivisa. Le sessioni possono essere revocate.",
   "operation.analysis": "Analisi multimediale",
   "operation.transfers": "Trasferimenti rclone",
   "operation.pause_all": "Sospendi tutto",
@@ -969,4 +969,9 @@ export const it: Record<string, string> = {
   "operation.clear_history_help": "Eliminare i record di analisi e dei trasferimenti terminati? Le operazioni in attesa e in corso e i file multimediali vengono conservati.",
   "operation.ready_analysis": "In attesa di analisi",
   "operation.ready_transfer": "In attesa del prossimo trasferimento",
+  "auth.demo_use_role": "Usa le credenziali {{role}}",
+  "auth.demo_reset_now": "Reimposta",
+  "auth.demo_reset_failed": "Impossibile completare il ripristino della demo. Riprova Ripristina.",
+  "auth.demo_simulated": "Simulato",
+  "auth.demo_changed": "Modificata — reimposta per ripristinare",
 };

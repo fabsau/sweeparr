@@ -4,6 +4,7 @@ import {
   Activity,
   CheckCircle2,
   ChevronRight,
+  ChevronDown,
   Clock3,
   CloudUpload,
   Inbox,
@@ -21,7 +22,7 @@ import type { ServerStatus } from "../types";
 import { formatItemTitle, serverApi } from "../api";
 import { useLocaleFormat } from "../utils/format";
 import { ActionMenu } from "./ActionMenu";
-import { InfoPopover, SelectMenu } from "./Controls";
+import { InfoPopover } from "./Controls";
 import { OperationStatus } from "./OperationStatus";
 
 export type ActivityDestination = (
@@ -87,13 +88,11 @@ function EnginePanel({
         <div className="field-label-row">
           <OperationStatus status={state} />
           {detail && <InfoPopover text={detail} />}
+          {controls}
         </div>
       </header>
       <div className="engine-panel-content">{children}</div>
       <div className="engine-metrics">{metrics}</div>
-      {controls && (
-        <footer className="engine-panel-controls">{controls}</footer>
-      )}
     </section>
   );
 }
@@ -130,7 +129,6 @@ export function EngineOperations({
   const { fmtNum, fmtBytes, fmtFixed, fmtPct } = useLocaleFormat();
   const [busy, setBusy] = useState(false);
   const [tasks, setTasks] = useState<string[]>([]);
-  const [task, setTask] = useState("");
   const { daemon, plex, uploads, totals, drive_budget: budget } = status;
   const summary = uploads?.summary;
   const current = daemon.current_item;
@@ -205,7 +203,7 @@ export function EngineOperations({
         {canScan && (
           <button
             type="button"
-            className="btn btn-sm"
+            className="btn btn-sm btn-primary"
             disabled={busy}
             onClick={() =>
               void act("/control/pause-all", { paused: !allPaused })
@@ -227,13 +225,13 @@ export function EngineOperations({
           metrics={
             <>
               {metric(
-                totals.pending,
-                "operation.queued",
-                "neutral",
-                <Inbox size={15} />,
-                "queue",
+                scans.failed,
+                "overview.stat_failed",
+                "failed",
+                <TriangleAlert size={15} />,
+                "history",
                 "analysis",
-                "queued",
+                "failed",
               )}
               {metric(
                 scans.completed,
@@ -245,119 +243,123 @@ export function EngineOperations({
                 "complete",
               )}
               {metric(
-                scans.retries,
-                "overview.stat_retries",
-                "retry",
-                <RotateCcw size={15} />,
-                "history",
+                Math.max(0, totals.pending + totals.retry - (current ? 1 : 0)),
+                "operation.queued",
+                "neutral",
+                <Inbox size={15} />,
+                "queue",
                 "analysis",
-                "retry",
+                "queued,retry",
               )}
               {metric(
-                scans.failed,
-                "overview.stat_failed",
-                "failed",
-                <TriangleAlert size={15} />,
-                "history",
+                Math.max(current ? 1 : 0, plex.activities),
+                "operation.running",
+                "active",
+                <Activity size={15} />,
+                "queue",
                 "analysis",
-                "failed",
+                "active",
               )}
             </>
           }
           controls={
             canScan && (
-              <>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  disabled={busy}
-                  onClick={() =>
-                    void act(
-                      daemon.paused ? "/control/resume" : "/control/pause",
-                      { duration_minutes: 0 },
-                    )
-                  }
-                >
-                  {daemon.paused ? <Play size={13} /> : <Pause size={13} />}{" "}
-                  {t(
-                    daemon.paused
-                      ? "operation.resume_analysis"
-                      : "operation.pause_analysis",
-                  )}
-                </button>
-                <ActionMenu label={t("operation.analysis_actions")}>
-                  {(close) => (
-                    <>
+              <ActionMenu label={t("operation.analysis_actions")}>
+                {(close) => (
+                  <>
+                    {daemon.paused ? (
                       <button
                         type="button"
                         role="menuitem"
                         className="dropdown-item menu-icon-item"
+                        disabled={busy}
                         onClick={() => {
                           close();
-                          onSync();
+                          void act("/control/resume");
                         }}
                       >
-                        <RefreshCw size={14} />
-                        {t("overview.refresh_libs")}
+                        <Play size={13} />
+                        {t("operation.resume_analysis")}
                       </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="dropdown-item menu-icon-item"
-                        disabled={busy || !(totals.exhausted + totals.retry)}
-                        onClick={() => {
-                          close();
-                          void act("/control/reset-retries", {});
-                        }}
-                      >
-                        <RotateCcw size={14} />
-                        {t("queue.retry_all_failed")}
-                      </button>
-                      {plex.activities > 0 && (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className="dropdown-item menu-icon-item menu-danger"
-                          onClick={() => {
-                            close();
-                            onInterrupt();
-                          }}
-                        >
-                          <Square size={14} />
-                          {t("overview.interrupt")}
-                        </button>
-                      )}
-                      {!daemon.paused && (
-                        <>
-                          <div className="dropdown-title">
-                            {t("overview.pause_duration")}
-                          </div>
-                          <div className="pause-quick-row">
-                            {[15, 60, 240].map((minutes) => (
-                              <button
-                                type="button"
-                                role="menuitem"
-                                className="btn btn-xs"
-                                key={minutes}
-                                onClick={() => {
-                                  close();
-                                  void act("/control/pause", {
-                                    duration_minutes: minutes,
-                                  });
-                                }}
-                              >
-                                {minutes < 60
+                    ) : (
+                      <>
+                        <div className="dropdown-title field-label-row">
+                          <Pause size={13} />
+                          {t("overview.pause_duration")}
+                        </div>
+                        <div className="pause-quick-row">
+                          {[15, 60, 240, 1440, 0].map((minutes) => (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="btn btn-xs"
+                              key={minutes}
+                              disabled={busy}
+                              aria-label={
+                                minutes === 0
+                                  ? t("operation.pause_analysis")
+                                  : undefined
+                              }
+                              onClick={() => {
+                                close();
+                                void act("/control/pause", {
+                                  duration_minutes: minutes,
+                                });
+                              }}
+                            >
+                              {minutes === 0
+                                ? "∞"
+                                : minutes < 60
                                   ? `${minutes}m`
                                   : `${minutes / 60}h`}
-                              </button>
-                            ))}
-                          </div>
-                        </>
-                      )}
-                    </>
-                  )}
-                </ActionMenu>
-              </>
+                            </button>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                    <div className="menu-divider" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="dropdown-item menu-icon-item"
+                      onClick={() => {
+                        close();
+                        onSync();
+                      }}
+                    >
+                      <RefreshCw size={13} />
+                      {t("overview.refresh_libs")}
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="dropdown-item menu-icon-item"
+                      disabled={busy || !(totals.exhausted + totals.retry)}
+                      onClick={() => {
+                        close();
+                        void act("/control/reset-retries", {});
+                      }}
+                    >
+                      <RotateCcw size={13} />
+                      {t("queue.retry_all_failed")}
+                    </button>
+                    {plex.activities > 0 && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="dropdown-item menu-icon-item menu-danger"
+                        onClick={() => {
+                          close();
+                          onInterrupt();
+                        }}
+                      >
+                        <Square size={13} />
+                        {t("overview.interrupt")}
+                      </button>
+                    )}
+                  </>
+                )}
+              </ActionMenu>
             )
           }
         >
@@ -400,11 +402,19 @@ export function EngineOperations({
             </div>
             {current && canScan && (
               <div className="action-group">
-                <button type="button" className="btn btn-xs" onClick={onSkip}>
+                <button
+                  type="button"
+                  className="btn btn-xs btn-primary"
+                  onClick={onSkip}
+                >
                   <SkipForward size={13} />
                   {t("overview.skip_current")}
                 </button>
-                <button type="button" className="btn btn-xs" onClick={onBlock}>
+                <button
+                  type="button"
+                  className="btn btn-xs btn-primary"
+                  onClick={onBlock}
+                >
                   <ShieldBan size={13} />
                   {t("overview.ignore_current")}
                 </button>
@@ -492,13 +502,13 @@ export function EngineOperations({
             metrics={
               <>
                 {metric(
-                  (summary?.waiting || 0) + (summary?.pending || 0),
-                  "operation.queued",
-                  "neutral",
-                  <Inbox size={15} />,
-                  "queue",
+                  summary?.failed || 0,
+                  "overview.stat_failed",
+                  "failed",
+                  <TriangleAlert size={15} />,
+                  "history",
                   "upload,replication,move,whiteout",
-                  "waiting,queued,retry",
+                  "failed",
                 )}
                 {metric(
                   summary?.completed || 0,
@@ -510,6 +520,15 @@ export function EngineOperations({
                   "complete",
                 )}
                 {metric(
+                  (summary?.waiting || 0) + (summary?.pending || 0),
+                  "operation.queued",
+                  "neutral",
+                  <Inbox size={15} />,
+                  "queue",
+                  "upload,replication,move,whiteout",
+                  "waiting,queued,retry",
+                )}
+                {metric(
                   summary?.active || 0,
                   "operation.running",
                   "active",
@@ -518,63 +537,93 @@ export function EngineOperations({
                   "upload,replication,move,whiteout",
                   "active",
                 )}
-                {metric(
-                  summary?.failed || 0,
-                  "overview.stat_failed",
-                  "failed",
-                  <TriangleAlert size={15} />,
-                  "history",
-                  "upload,replication,move,whiteout",
-                  "failed",
-                )}
               </>
             }
             controls={
               canScan && (
-                <>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    disabled={busy}
-                    onClick={() =>
-                      void act("/uploads/pause", { paused: !uploads?.paused })
-                    }
-                  >
-                    {uploads?.paused ? <Play size={13} /> : <Pause size={13} />}{" "}
-                    {t(
-                      uploads?.paused
-                        ? "operation.resume_transfers"
-                        : "operation.pause_transfers",
-                    )}
-                  </button>
-                  {canManage && (
-                    <ActionMenu label={t("operation.transfer_actions")}>
-                      {(close) => (
+                <ActionMenu label={t("operation.transfer_actions")}>
+                  {(close) => (
+                    <>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="dropdown-item menu-icon-item"
+                        disabled={busy}
+                        onClick={() => {
+                          close();
+                          void act("/uploads/pause", {
+                            paused: !uploads?.paused,
+                          });
+                        }}
+                      >
+                        {uploads?.paused ? (
+                          <Play size={13} />
+                        ) : (
+                          <Pause size={13} />
+                        )}{" "}
+                        {t(
+                          uploads?.paused
+                            ? "operation.resume_transfers"
+                            : "operation.pause_transfers",
+                        )}
+                      </button>
+                      {canManage && (
                         <>
+                          <div className="menu-divider" />
                           <button
                             type="button"
                             role="menuitem"
                             className="dropdown-item menu-icon-item"
-                            disabled={
-                              busy || uploads?.demo || uploads?.backfill
-                            }
+                            disabled={busy || uploads?.backfill}
                             onClick={() => {
                               close();
                               void act("/uploads/backlog");
                             }}
                           >
-                            <Inbox size={14} />
+                            <Inbox size={13} />
                             {t(
                               uploads?.backfill
                                 ? "upload.backlog_running"
                                 : "upload.backlog",
                             )}
                           </button>
+                          {tasks.length > 0 && (
+                            <details className="engine-task-menu">
+                              <summary
+                                role="menuitem"
+                                className="dropdown-item menu-icon-item"
+                              >
+                                <Play size={13} />
+                                {t("upload.queue_task")}
+                                <ChevronDown size={13} />
+                              </summary>
+                              <div>
+                                {tasks.map((name) => (
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    className="dropdown-item menu-icon-item"
+                                    disabled={busy}
+                                    key={name}
+                                    onClick={() => {
+                                      close();
+                                      void act(
+                                        `/uploads/maintenance/${encodeURIComponent(name)}`,
+                                      );
+                                    }}
+                                  >
+                                    <Play size={12} />
+                                    {name}
+                                  </button>
+                                ))}
+                              </div>
+                            </details>
+                          )}
                         </>
                       )}
-                    </ActionMenu>
+                    </>
                   )}
-                </>
+                </ActionMenu>
               )
             }
           >
@@ -622,34 +671,6 @@ export function EngineOperations({
               <div className="engine-detail section-head-row">
                 <span>{t("operation.waiting_analysis")}</span>
                 <span className="tabular-nums">{fmtNum(summary.waiting)}</span>
-              </div>
-            )}
-            {canManage && canScan && tasks.length > 0 && (
-              <div className="engine-task-picker">
-                <SelectMenu
-                  compact
-                  ariaLabel={t("upload.maintenance")}
-                  value={task}
-                  onChange={setTask}
-                  options={[
-                    { value: "", label: t("upload.maintenance") },
-                    ...tasks.map((name) => ({ value: name, label: name })),
-                  ]}
-                />
-                <button
-                  type="button"
-                  className="btn btn-xs"
-                  disabled={!task || busy || uploads?.demo}
-                  onClick={() => {
-                    void act(
-                      `/uploads/maintenance/${encodeURIComponent(task)}`,
-                    );
-                    setTask("");
-                  }}
-                >
-                  <Play size={12} />
-                  {t("upload.queue_task")}
-                </button>
               </div>
             )}
           </EnginePanel>

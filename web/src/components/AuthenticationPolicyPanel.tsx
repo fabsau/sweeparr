@@ -46,9 +46,9 @@ export function AuthenticationPolicyPanel({user, demoMode, onDirtyChange, toast,
       finally {setBusy(false);}
     }}>
       {visibleFields.map(({key,label,help}) => <div key={key} className="authentication-policy-option">
-        <div className="field-label-row"><Checkbox checked={draft[key]} disabled={busy || demoMode} label={t(label)} onChange={(checked) => setDraft({...draft,[key]:checked})} /><InfoPopover title={t(label)} text={t(help)} /></div>
+        <div className="field-label-row"><Checkbox checked={draft[key]} disabled={busy} label={t(label)} onChange={(checked) => setDraft({...draft,[key]:checked})} /><InfoPopover title={t(label)} text={t(help)} /></div>
       </div>)}
-      <div className="modal-actions"><button type="submit" className="btn btn-primary" disabled={demoMode || busy || !dirty}>{t("settings.save")}</button></div>
+      <div className="modal-actions"><button type="submit" className="btn btn-primary" disabled={busy || !dirty}>{t("settings.save")}</button></div>
     </form>}
     {dialog}
   </section>;

@@ -76,11 +76,14 @@ describe("engine control boundaries", () => {
     );
     await waitFor(() =>
       expect(
-        screen.getByRole("button", { name: "operation.pause_analysis" }),
+        screen.getByRole("button", { name: "operation.analysis_actions" }),
       ).toBeEnabled(),
     );
     fireEvent.click(
-      screen.getByRole("button", { name: "operation.pause_analysis" }),
+      screen.getByRole("button", { name: "operation.analysis_actions" }),
+    );
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "operation.pause_analysis" }),
     );
     await waitFor(() =>
       expect(serverApi).toHaveBeenCalledWith("test", "/control/pause", "POST", {
@@ -269,5 +272,72 @@ describe("active and incoming operations", () => {
       "/arr-triggers/flush",
       "POST",
     );
+  });
+});
+
+describe("engine overview hierarchy", () => {
+  it("orders both engines Failed, Completed, Queued, Running and includes analysis retries in Queue", () => {
+    const props = callbacks();
+    render(
+      <EngineOperations
+        {...props}
+        status={status}
+        serverId="test"
+        canScan={false}
+        canManage={false}
+        elapsed=""
+        pauseCountdown=""
+      />,
+    );
+    const panels = screen.getAllByRole("region");
+    for (const panel of panels) {
+      const metrics = within(panel)
+        .getAllByRole("button")
+        .filter((button) => button.classList.contains("engine-metric"));
+      expect(
+        metrics.map((button) => button.textContent?.replace(/^\d+/, "")),
+      ).toEqual([
+        "overview.stat_failed",
+        "overview.stat_completed",
+        "operation.queued",
+        "operation.running",
+      ]);
+    }
+    fireEvent.click(
+      within(panels[0]).getByRole("button", { name: "7 operation.queued" }),
+    );
+    expect(props.onNavigate).toHaveBeenCalledWith(
+      "queue",
+      "analysis",
+      "queued,retry",
+    );
+  });
+  it("places yellow Actions in the panel header and hides pause durations until the menu opens", () => {
+    render(
+      <EngineOperations
+        {...callbacks()}
+        status={status}
+        serverId="test"
+        canScan
+        canManage={false}
+        elapsed=""
+        pauseCountdown=""
+      />,
+    );
+    const actions = screen.getByRole("button", {
+      name: "operation.analysis_actions",
+    });
+    expect(actions.closest("header")).toHaveClass("engine-panel-head");
+    expect(actions).toHaveClass("btn-primary");
+    expect(
+      screen.getByRole("button", { name: "operation.pause_all" }),
+    ).toHaveClass("btn-primary");
+    expect(
+      screen.queryByRole("menuitem", { name: "operation.pause_analysis" }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(actions);
+    expect(
+      screen.getByRole("menuitem", { name: "operation.pause_analysis" }),
+    ).toBeInTheDocument();
   });
 });

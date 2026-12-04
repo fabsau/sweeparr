@@ -52,6 +52,7 @@ export function AddPlexServer({ enabled, demo = false, server, user, onAdded }: 
       {!enabled && <InfoPopover text={t(demo ? "settings.plex_add_demo" : "settings.plex_add_disabled")} />}
     </div>
     <ModalShell open={open} ariaLabel={title} onClose={close} locked={busy}>
+      {demo && <span className="badge st-pending">{t("auth.demo_simulated")}</span>}
       <form className="form-section" onSubmit={(event) => {event.preventDefault();void submit(false);}} onChange={() => setTested(false)}>
         <label className="field"><span>{t("settings.plex_name")}</span>
           <input required value={name} onChange={(event) => setName(event.target.value)} maxLength={128} />

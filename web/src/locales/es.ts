@@ -920,7 +920,7 @@ export const es: Record<string, string> = {
   "status.quiet_hours": "Horario tranquilo",
   "status.paused_streams": "Pausado por reproducción",
   "status.starting": "Iniciando",
-  "access.demo_sessions": "Datos de sesión de ejemplo. La revocación está desactivada; nunca se muestran las IP ni navegadores reales.",
+  "access.demo_sessions": "Las direcciones y los datos del navegador están ocultos en la demo compartida. Se pueden revocar las sesiones.",
   "operation.analysis": "Análisis multimedia",
   "operation.transfers": "Transferencias rclone",
   "operation.pause_all": "Pausar todo",
@@ -969,4 +969,9 @@ export const es: Record<string, string> = {
   "operation.clear_history_help": "¿Borrar los registros de análisis y transferencias finalizadas? Se conservan las operaciones pendientes y en curso y los archivos multimedia.",
   "operation.ready_analysis": "Esperando análisis",
   "operation.ready_transfer": "Esperando la siguiente transferencia",
+  "auth.demo_use_role": "Usar credenciales de {{role}}",
+  "auth.demo_reset_now": "Restablecer",
+  "auth.demo_reset_failed": "No se pudo completar el restablecimiento de la demo. Intenta Restablecer de nuevo.",
+  "auth.demo_simulated": "Simulado",
+  "auth.demo_changed": "Modificada — restablece para restaurar",
 };

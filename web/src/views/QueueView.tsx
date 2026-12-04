@@ -320,9 +320,7 @@ function ActivityRecords({
   return (
     <section className="card form-section">
       <div className="section-head-row">
-        <InfoPopover
-          text={t(logs ? "logs.entries.tip" : "queue.blocklist.tip")}
-        />
+        <div className="field-label-row"><h3>{t(logs?"nav.logs":"queue.tab_blocklist")}</h3><InfoPopover text={t(logs?"logs.entries.tip":"queue.blocklist.tip")}/></div>
         <div className="action-group">
           <button type="button" className="btn btn-sm" onClick={refreshed}>
             <RefreshCw size={13} />
@@ -387,7 +385,7 @@ function ActivityRecords({
         >
           <button
             type="button"
-            className="btn btn-xs"
+            className="btn btn-xs btn-primary"
             disabled={busy}
             onClick={() => void unblock([...selection.selected.keys()])}
           >
@@ -488,7 +486,7 @@ function ActivityRecords({
                         <td key="actions" className="table-action-cell">
                           <button
                             type="button"
-                            className="btn btn-xs"
+                            className="btn btn-xs btn-primary"
                             disabled={busy}
                             onClick={() => void unblock([item.key])}
                           >

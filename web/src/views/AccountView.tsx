@@ -178,16 +178,16 @@ export function AccountView({
         {profileError && <p className="err-banner" role="alert">{profileError}</p>}
         <form className="account-profile-form" onSubmit={saveProfile}>
           <div className="field"><div className="field-label-row"><label htmlFor="account-username">{t("auth.username")}</label><InfoPopover title={t("auth.username")} text={t("account.identity_change_help")} /></div>
-            <input id="account-username" name="username" autoComplete="username" maxLength={64} required disabled={demoMode} value={username} onChange={(event)=>setUsername(stripControlChars(event.target.value,64))} />
+            <input id="account-username" name="username" autoComplete="username" maxLength={64} required disabled={false} value={username} onChange={(event)=>setUsername(stripControlChars(event.target.value,64))} />
           </div>
           <label className="field" htmlFor="account-display-name"><span>{t("auth.display_name")}</span>
             <input id="account-display-name" name="display_name" autoComplete="nickname" maxLength={128} value={displayName} onChange={(event)=>setDisplayName(stripControlChars(event.target.value,128))} />
           </label>
           <div className="field account-profile-email"><div className="field-label-row"><label htmlFor="account-email">{t("account.email")}</label><InfoPopover title={t("account.email")} text={t("account.email_help")} /></div>
-            <input id="account-email" type="email" name="email" autoComplete="email" disabled={demoMode} maxLength={254} value={email} onChange={(event)=>setEmail(event.target.value)} />
+            <input id="account-email" type="email" name="email" autoComplete="email" disabled={false} maxLength={254} value={email} onChange={(event)=>setEmail(event.target.value)} />
           </div>
           <div className="account-profile-actions">
-            <span className="field-label-row"><button type="button" className="btn btn-sm" disabled={!passwordsAllowed || demoMode}
+            <span className="field-label-row"><button type="button" className="btn btn-sm" disabled={!passwordsAllowed}
               onClick={() => {setPasswordError("");setPasswordOpen(true);}}>
               {hasPassword ? t("account.change_password") : t("account.set_password")}
             </button><InfoPopover title={t("auth.password")} text={`${!passwordsAllowed ? t("account.password_global_disabled") : hasPassword ? t("account.password_available") : t("account.password_unset")} ${t("account.global_policy_help")}`} /></span>
@@ -256,7 +256,7 @@ export function AccountView({
                 type="button"
                 className="btn btn-xs btn-danger"
                 aria-label="Delete"
-                disabled={demoMode || lastMfaRequired}
+                disabled={lastMfaRequired}
                 title={lastMfaRequired ? t("security.last_mfa_help") : undefined}
                 onClick={() => {
                   setConfirmAction({
@@ -284,7 +284,7 @@ export function AccountView({
             <button
               type="button"
               className="btn btn-sm btn-primary"
-              disabled={demoMode}
+              disabled={false}
               onClick={async () => {
                 try {
                   if (!await verify()) return;
@@ -369,7 +369,7 @@ export function AccountView({
           <button
             type="button"
             className="btn btn-sm btn-primary"
-            disabled={demoMode || !window.isSecureContext || !window.PublicKeyCredential}
+            disabled={!window.isSecureContext || !window.PublicKeyCredential}
             onClick={async () => {
               try {
                 if (!await verify()) return;
@@ -427,7 +427,7 @@ export function AccountView({
                 type="button"
                 className="btn btn-xs btn-danger"
                 aria-label="Delete"
-                disabled={demoMode || lastPasskeyRequired}
+                disabled={lastPasskeyRequired}
                 title={lastPasskeyRequired ? t("security.last_passkey_help") : undefined}
                 onClick={() => {
                   setConfirmAction({
@@ -460,7 +460,7 @@ export function AccountView({
         </div>
         <div className="action-group">
           {user.oidc_linked ? <span className="field-label-row">
-            <button type="button" className="btn btn-sm" disabled={demoMode||(!user.password_signin_allowed&&!user.passkey_signin_allowed)} onClick={()=>setConfirmAction({
+            <button type="button" className="btn btn-sm" disabled={(!user.password_signin_allowed&&!user.passkey_signin_allowed)} onClick={()=>setConfirmAction({
               open:true,title:t("account.oidc_unlink"),message:t("account.oidc_unlink_confirm"),onConfirm:async()=>{
                 if(!await verify())return;
                 await api("/api/auth/oidc/link","DELETE");await onUserRefresh();

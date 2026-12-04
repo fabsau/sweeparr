@@ -346,8 +346,8 @@ export function SettingsView({
         servers={servers}
         canScan={canScan || isAdmin}
         iacLocked={iacLocked}
-        addButton={isAdmin ? <AddPlexServer user={user} demo={demo} enabled={!iacLocked && !demo} onAdded={async () => { await onServersChanged(); }} /> : undefined}
-        connectionEditor={isAdmin ? (server) => <AddPlexServer user={user} server={server} demo={demo} enabled={!iacLocked && !server.env_managed && !demo}
+        addButton={isAdmin ? <AddPlexServer user={user} demo={demo} enabled={!iacLocked} onAdded={async () => { await onServersChanged(); }} /> : undefined}
+        connectionEditor={isAdmin ? (server) => <AddPlexServer user={user} server={server} demo={demo} enabled={!iacLocked && !server.env_managed}
           onAdded={async () => {await onServersChanged();toast(t("settings.connection_saved"));}} /> : undefined}
         onSelectServer={onSelectServer}
         onChangeCfg={updateCfg}

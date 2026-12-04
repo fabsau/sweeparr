@@ -36,7 +36,7 @@ export interface User {
 }
 
 export interface AuthStatus {
-  demo_credentials?: { username: string; password: string; reset_at?: number } | null;
+  demo_credentials?: { accounts: {username:string;password:string;role:User["role"]}[]; reset_at?: number } | null;
   authentication_policy?: AuthenticationPolicy;
   needs_setup: boolean;
   authenticated: boolean;

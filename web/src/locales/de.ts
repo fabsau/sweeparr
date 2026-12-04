@@ -920,7 +920,7 @@ export const de: Record<string, string> = {
   "status.quiet_hours": "Ruhezeiten",
   "status.paused_streams": "Wegen Wiedergabe pausiert",
   "status.starting": "Startet",
-  "access.demo_sessions": "Beispiel-Sitzungsdaten. Widerruf ist im Demo deaktiviert; echte Besucher-IPs und Browser werden nie angezeigt.",
+  "access.demo_sessions": "Sitzungsadressen und Browserdaten werden in der gemeinsamen Demo maskiert. Sitzungen können weiterhin beendet werden.",
   "operation.analysis": "Medienanalyse",
   "operation.transfers": "Rclone-Transfers",
   "operation.pause_all": "Alles pausieren",
@@ -969,4 +969,9 @@ export const de: Record<string, string> = {
   "operation.clear_history_help": "Analyse- und abgeschlossene Transferdatensätze löschen? Wartende und laufende Vorgänge sowie Mediendateien bleiben erhalten.",
   "operation.ready_analysis": "Wartet auf Analyse",
   "operation.ready_transfer": "Wartet auf nächsten Transfer",
+  "auth.demo_use_role": "{{role}}-Zugangsdaten verwenden",
+  "auth.demo_reset_now": "Zurücksetzen",
+  "auth.demo_reset_failed": "Der Demo-Reset konnte nicht abgeschlossen werden. Versuche Reset erneut.",
+  "auth.demo_simulated": "Simuliert",
+  "auth.demo_changed": "Geändert — zum Wiederherstellen zurücksetzen",
 };

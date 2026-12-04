@@ -738,3 +738,17 @@ input:disabled, input[readonly], textarea:disabled, textarea[readonly], select:d
 .incoming-operation { display:flex; align-items:center; flex-wrap:wrap; gap:8px; min-width:0; }
 .incoming-operation strong { font-size:12px; font-weight:500; overflow-wrap:anywhere; }
 .incoming-operation > :last-child { margin-left:auto; }
+
+.demo-login-account { display:grid; gap:8px; padding:12px; border:1px solid var(--border); border-radius:var(--radius-sm); }
+.demo-login-account h3 { margin:0; font-size:13px; font-weight:600; }
+.demo-login-account .btn { justify-self:start; }
+.demo-login-credentials { font-size:12px; line-height:1.6; overflow-wrap:anywhere; }
+.demo-reset-controls { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px; }
+.demo-reset-action { display:inline-flex; flex-direction:column; gap:4px; }
+.sidebar.collapsed .demo-reset-controls { justify-content:center; padding:6px 2px; }
+
+.engine-panel-head { flex-wrap:wrap; }
+.engine-panel-head > .field-label-row { margin-left:auto; }
+.engine-task-menu summary { list-style:none; cursor:pointer; }
+.engine-task-menu summary::-webkit-details-marker { display:none; }
+.engine-task-menu > div { padding-left:10px; }

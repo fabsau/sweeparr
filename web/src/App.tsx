@@ -1,3 +1,4 @@
+import { DemoResetButton } from "./components/DemoResetButton";
 import { enableInstalledApp } from "./pwa";
 import { Component, Suspense, lazy, useCallback, useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -643,6 +644,14 @@ function AppInner() {
           </button>
         </div>
 
+          {authStatus.demo_credentials?.reset_at && (
+            <div className="demo-reset-pill demo-reset-controls" title={t("auth.demo_resets")}>
+              {!sidebarCollapsed || mobileMenuOpen ? `${t("auth.demo_reset") } · ` : ""}
+              <span className="tabular-nums">{Math.floor(demoSeconds / 60)}:{String(demoSeconds % 60).padStart(2, "0")}</span>
+              <DemoResetButton/>
+            </div>
+          )}
+
         {/* Grouped Workspace Preferences: Theme -> Language -> Account */}
         <div className="sidebar-section-group">
           {(!sidebarCollapsed || mobileMenuOpen) && (
@@ -719,12 +728,6 @@ function AppInner() {
               onUpdate={setVersionInfo}
             />
           )}
-          {authStatus.demo_credentials?.reset_at && (
-            <div className="demo-reset-pill" title={t("auth.demo_resets")}>
-              {!sidebarCollapsed || mobileMenuOpen ? `${t("auth.demo_reset") } · ` : ""}
-              <span className="tabular-nums">{Math.floor(demoSeconds / 60)}:{String(demoSeconds % 60).padStart(2, "0")}</span>
-            </div>
-          )}
           <div className="sidebar-account-row">
           <a
             href={VIEW_PATHS.account}
@@ -783,7 +786,7 @@ function AppInner() {
         {serversLoaded && servers.length === 0 && (view === "overview" || view === "queue" || view === "settings") && (
           <div className="card" role="status" style={{ padding: 20 }}>
             <h3 style={{ marginTop: 0 }}>{t("error.no_servers")}</h3>
-            {view === "settings" && isAdmin && <div className="modal-actions"><AddPlexServer user={authStatus.user} demo={Boolean(authStatus.demo_credentials)} enabled={!authStatus.demo_credentials} onAdded={async () => { await refreshServers(); }} /></div>}
+            {view === "settings" && isAdmin && <div className="modal-actions"><AddPlexServer user={authStatus.user} demo={Boolean(authStatus.demo_credentials)} enabled={true} onAdded={async () => { await refreshServers(); }} /></div>}
           </div>
         )}
         {["settings", "transfer-settings", "access"].includes(view) && (
