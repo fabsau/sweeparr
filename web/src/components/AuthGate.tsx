@@ -1,3 +1,5 @@
+import { TOTPEnrollment } from "./TOTPEnrollment";
+import { useRecoveryCodes } from "./RecoveryCodes";
 import { DemoResetButton } from "./DemoResetButton";
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -18,6 +20,11 @@ interface Props {
 
 export function AuthGate({ status, onSuccess }: Props) {
   const { t } = useTranslation();
+  const recovery=useRecoveryCodes();
+  const [recovering,setRecovering]=useState(false);
+  const [recoveryPassword,setRecoveryPassword]=useState("");
+  const [recoveryCode,setRecoveryCode]=useState("");
+  const [setupTOTPAdded,setSetupTOTPAdded]=useState(false);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [rememberMe, setRememberMe] = useState(false);
@@ -70,8 +77,7 @@ export function AuthGate({ status, onSuccess }: Props) {
         datetime_locale: navLang,
         time_format: timeFmt,
       });
-      if (canUsePasskeys) setSetupStep(2);
-      else await onSuccess();
+      setSetupStep(2);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -100,6 +106,7 @@ export function AuthGate({ status, onSuccess }: Props) {
         att,
       );
       setSetupPasskeyAdded(true);
+      await recovery.ensure();
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -191,17 +198,33 @@ export function AuthGate({ status, onSuccess }: Props) {
     }
   }
 
+  if(recovering) return <main className="auth-shell"><form className="auth-card" onSubmit={async(event)=>{
+    event.preventDefault();setBusy(true);setError("");
+    try{await api("/api/auth/recover","POST",{username,password:recoveryPassword,code:recoveryCode});setRecoveryCode("");setRecoveryPassword("");await onSuccess();}
+    catch(reason){setError((reason as Error).message);}
+    finally{setBusy(false);}
+  }}>
+    <h1>{t("recovery.sign_in")}</h1><p className="small muted">{t("recovery.reset_help")}</p>
+    {error&&<div className="err-banner" role="alert">{error}</div>}
+    <label className="field"><span>{t("auth.username")}</span><input required autoComplete="username" value={username} maxLength={64} onChange={(event)=>setUsername(event.target.value)}/></label>
+    {!status.mfa_pending&&status.authentication_policy?.password_login_enabled!==false&&<label className="field"><span>{t("auth.password")}</span><input type="password" autoComplete="current-password" value={recoveryPassword} maxLength={256} onChange={(event)=>setRecoveryPassword(event.target.value)} required/></label>}
+    <p className="small muted">{t("recovery.primary_help")}</p>
+    <label className="field"><span>{t("recovery.code")}</span><input required type="password" autoComplete="off" value={recoveryCode} maxLength={40} onChange={(event)=>setRecoveryCode(event.target.value)}/></label>
+    <button className="btn btn-primary" disabled={busy}>{t("recovery.sign_in")}</button>
+    <button type="button" className="btn btn-ghost" disabled={busy} onClick={()=>{setRecovering(false);setRecoveryCode("");setRecoveryPassword("");setError("");}}>{t("modal.cancel")}</button>
+  </form></main>;
+
   if (status.needs_setup || setupStep === 2) {
     if (setupStep === 2) {
       return (
         <main className="auth-shell">
-          <div className="auth-card" aria-label={t("auth.setup_passkey_title")}>
+          <div className="auth-card" aria-label={t("auth.setup_security_title")}>
             <div className="auth-head">
               <Fingerprint size={28} color="#e5a00d" aria-hidden="true" />
               <div>
-                <h1>{t("auth.setup_passkey_title")}</h1>
+                <h1>{t("auth.setup_security_title")}</h1>
                 <div className="small muted">
-                  {t("auth.setup_passkey_desc")}
+                  {t("auth.setup_security_desc")}
                 </div>
               </div>
             </div>
@@ -213,7 +236,7 @@ export function AuthGate({ status, onSuccess }: Props) {
             <button
               type="button"
               className="btn"
-              disabled={busy || setupPasskeyAdded}
+              disabled={busy || setupPasskeyAdded || !canUsePasskeys}
               onClick={() => void handleSetupPasskey()}
             >
               <Fingerprint size={16} aria-hidden="true" />{" "}
@@ -221,13 +244,15 @@ export function AuthGate({ status, onSuccess }: Props) {
                 ? t("auth.passkey_registered")
                 : t("security.passkey_register")}
             </button>
+            <TOTPEnrollment onEnrolled={async()=>{setSetupTOTPAdded(true);await recovery.ensure();}} />
+            {recovery.dialog}
             <button
               type="button"
               className="btn btn-primary"
               disabled={busy}
               onClick={() => void finishSetupStep2()}
             >
-              {setupPasskeyAdded
+              {(setupPasskeyAdded || setupTOTPAdded)
                 ? t("confirm.confirm_btn")
                 : t("auth.setup_skip_btn")}
             </button>
@@ -347,6 +372,7 @@ export function AuthGate({ status, onSuccess }: Props) {
               </button>
             </>
           )}
+          <button type="button" className="btn btn-ghost" disabled={busy} onClick={()=>{setError("");setUsername(status.user?.username||username);setRecovering(true);}}>{t("recovery.use_code")}</button>
           {status.mfa_passkey && (
             <button
               type="button"
@@ -506,6 +532,7 @@ export function AuthGate({ status, onSuccess }: Props) {
             {t("auth.signin_oidc")}
           </a>
         )}
+        <button type="button" className="btn btn-ghost" disabled={busy} onClick={()=>{setError("");setUsername(status.user?.username||username);setRecovering(true);}}>{t("recovery.use_code")}</button>
       </form>
     </main>
   );

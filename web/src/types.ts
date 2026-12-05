@@ -162,6 +162,7 @@ export interface PathMapping {
 }
 
 export interface ScannerConfig {
+  library_discovery_pending?: boolean;
   enabled_libraries: string[];
   library_priority: string[];
   library_triggers: Record<string, string[]>;

@@ -17,8 +17,7 @@ describe("release-note channels", () => {
   const view = render(<VersionStatus info={info} showText canManage demo={false} onUpdate={vi.fn()} />);
   fireEvent.click(screen.getByRole("button", {name:"updates.title"}));
   await waitFor(() => expect(api).toHaveBeenCalledWith("/api/admin/update-check/history?channel=stable"));
-  fireEvent.click(screen.getByRole("button", {name:/^updates.channels(?: \(|$)/}));
-  const menu = screen.getByRole("listbox",{name:"updates.channels"});
+  const menu = screen.getByRole("group",{name:/updates.channels/});
   expect(within(menu).getByRole("checkbox",{name:"updates.stable_badge"})).toBeChecked();
   expect(within(menu).getByRole("checkbox",{name:"updates.nightly_badge"})).not.toBeChecked();
   expect(within(menu).getByRole("checkbox",{name:"updates.dev_badge"})).not.toBeChecked();
@@ -26,10 +25,14 @@ describe("release-note channels", () => {
   await waitFor(() => expect(api).toHaveBeenCalledWith("/api/admin/update-check/history?channel=nightly"));
   expect(localStorage.getItem("sweeparr.release-note-channels")).toBe('["stable","nightly"]');
   expect(api).not.toHaveBeenCalledWith(expect.anything(), "PUT", expect.anything());
+  fireEvent.click(within(menu).getByRole("checkbox",{name:"updates.nightly_badge"}));
+  fireEvent.click(within(menu).getByRole("checkbox",{name:"updates.nightly_badge"}));
+  await waitFor(()=>expect(vi.mocked(api).mock.calls.filter(([path])=>path.includes("channel=nightly"))).toHaveLength(1));
   view.unmount();
   render(<VersionStatus info={info} showText canManage demo={false} onUpdate={vi.fn()} />);
   fireEvent.click(screen.getByRole("button", {name:"updates.title"}));
-  expect(screen.getByRole("button", {name:/^updates.channels(?: \(|$)/})).toHaveTextContent("updates.stable_badge, updates.nightly_badge");
+  expect(screen.getByRole("checkbox",{name:"updates.stable_badge"})).toBeChecked();
+  expect(screen.getByRole("checkbox",{name:"updates.nightly_badge"})).toBeChecked();
  });
  it("shows no unselected release when every channel is cleared", async () => {
   localStorage.setItem("sweeparr.release-note-channels", "[]");

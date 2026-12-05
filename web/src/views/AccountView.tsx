@@ -1,3 +1,5 @@
+import { RecoveryCodesCard, useRecoveryCodes } from "../components/RecoveryCodes";
+import { LoadingState } from "../components/LoadingState";
 import { ModalShell } from "../components/Modals";
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -30,6 +32,8 @@ export function AccountView({
 }) {
   const { t } = useTranslation();
   const { fmtDate, fmtNum } = useLocaleFormat();
+  const recovery=useRecoveryCodes();
+  const [recoveryBusy,setRecoveryBusy]=useState(false);
   const hasPassword = Boolean(user.has_password);
   const passwordsAllowed = authenticationPolicy?.password_login_enabled !== false;
   const { verify, dialog: verificationDialog } = useSecurityVerification(user);
@@ -79,6 +83,8 @@ export function AccountView({
   const lastPasskeyRequired = passkeys.length <= 1 && !user.can_remove_last_passkey;
   const lastMfaRequired = mfaKeys.length <= 1 && !user.can_remove_last_totp;
 
+  const [loaded,setLoaded]=useState(false);
+  const [loadError,setLoadError]=useState("");
   async function load() {
     const [m, p] = await Promise.all([
       api<{ mfa_keys: UserMFARecord[] }>("/api/auth/mfa"),
@@ -86,10 +92,12 @@ export function AccountView({
     ]);
     setMfaKeys(m.mfa_keys || []);
     setPasskeys(p.passkeys || []);
+    setLoaded(true);setLoadError("");
   }
 
   useEffect(() => {
-    void load().catch((error: Error) => { if (!demoMode) toast(error.message, "error"); });
+    void recovery.status().catch(()=>undefined);
+    void load().catch((error: Error) => setLoadError(error.message));
   }, [user.id]);
 
   useEffect(() => {
@@ -143,6 +151,8 @@ export function AccountView({
 
   const mfaRequiredMissing = Boolean(user.require_mfa) && mfaKeys.length === 0;
   const passkeyRequiredMissing = Boolean(user.require_passkey) && passkeys.length === 0;
+
+  if (!loaded) return loadError ? <div className="err-banner" role="alert">{loadError}</div> : <LoadingState />;
 
   return (
     <div className="page-view unified-page">
@@ -331,6 +341,7 @@ export function AccountView({
                       setMfaSetup(null);
                       setMfaCode("");
                       toast("Authenticator added");
+                      if (user.has_password || user.oidc_signin_available) await recovery.ensure();
                       await load();
                       await onUserRefresh();
                     } catch (err) {
@@ -380,6 +391,7 @@ export function AccountView({
                 const att = await startRegistration({ optionsJSON: begin.options.publicKey });
                 await api(`/api/auth/passkey/register/finish?challenge_id=${encodeURIComponent(begin.challenge_id)}`, "POST", att);
                 toast("Passkey registered");
+                if (user.has_password || user.oidc_signin_available) await recovery.ensure();
                 await load();
                 await onUserRefresh();
               } catch (err) {
@@ -476,6 +488,13 @@ export function AccountView({
         </div>
       </section>
 
+      <RecoveryCodesCard enabled={Boolean((user.totp_enabled||user.passkey_count)&&(user.has_password||user.oidc_signin_available))} remaining={recovery.remaining} busy={recoveryBusy} onGenerate={()=>void (async()=>{
+        setRecoveryBusy(true);
+        try { if(await verify()) await recovery.generate(); }
+        catch(reason){toast((reason as Error).message,"error");}
+        finally{setRecoveryBusy(false);}
+      })()} />
+      {recovery.dialog}
       {verificationDialog}
       {/* Confirmation Modal */}
       {confirmAction?.open && (

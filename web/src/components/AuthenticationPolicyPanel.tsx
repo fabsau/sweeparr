@@ -1,3 +1,4 @@
+import { LoadingState } from "./LoadingState";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../api";
@@ -32,6 +33,7 @@ export function AuthenticationPolicyPanel({user, demoMode, onDirtyChange, toast,
   ];
   const visibleFields=fields.filter(({key})=>scope==="oidc"?key.startsWith("oidc_"):!key.startsWith("oidc_"));
   const heading=scope==="oidc"?"access.oidc_verification":"access.authentication_policy";
+  if (!draft) return error ? <p className="err-banner" role="alert">{error}</p> : <LoadingState />;
   return <section className={scope==="oidc"?"form-section":"card form-section"} aria-label={t(heading)}>
     <div className="field-label-row"><h3>{t(heading)}</h3><InfoPopover title={t(heading)} text={scope==="oidc"?`${t("access.policy_oidc_totp_help")} ${t("access.policy_oidc_passkey_help")}`:`${t("access.authentication_policy_help")} ${t("access.policy_enrollment_help")}`} /></div>
     {error && <p className="err-banner" role="alert">{error}</p>}

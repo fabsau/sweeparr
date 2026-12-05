@@ -30,9 +30,8 @@ export function AddPlexServer({ enabled, demo = false, server, user, onAdded }: 
   function show() {setName(server?.name || "");setURL(server?.url || "");setTLS(server?.ssl_verify !== false);setToken("");setError("");setTested(false);setOpen(true);}
   async function submit(test: boolean) {
     if (busy) return;
-    setOpen(false);
-    if (!await verify()) {setOpen(true);return;}
-    setOpen(true);setBusy(true);setError("");setTested(false);
+    if (!await verify()) return;
+    setBusy(true);setError("");setTested(false);
     try {
       const body = {id:server?.id, name:name.trim(), kind:"plex", url:url.trim(), token:token.trim(), ssl_verify:tls};
       if (test) {await api("/api/servers/connection/test","POST",body);setTested(true);}
@@ -57,6 +56,7 @@ export function AddPlexServer({ enabled, demo = false, server, user, onAdded }: 
         <label className="field"><span>{t("settings.plex_name")}</span>
           <input required value={name} onChange={(event) => setName(event.target.value)} maxLength={128} />
         </label>
+        <div className="field-label-row small muted"><code>/api/servers/{server?.id || name.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"") || "…"}</code><InfoPopover text={t("settings.server_api_name_help")} /></div>
         <label className="field"><span>{t("settings.plex_url")}</span>
           <input required type="url" placeholder="https://plex.example.com:32400" value={url} onChange={(event) => setURL(event.target.value)} maxLength={2048} />
         </label>

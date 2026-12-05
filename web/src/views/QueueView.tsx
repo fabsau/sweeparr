@@ -1,3 +1,4 @@
+import { LoadingState } from "../components/LoadingState";
 import { SectionHeader } from "../components/SectionHeader";
 import { IncomingOperations } from "../components/IncomingOperations";
 import { useTablePreference } from "../utils/tablePreferences";
@@ -96,6 +97,7 @@ function ActivityRecords({
     [],
   );
   const [error, setError] = useState("");
+  const [loaded,setLoaded] = useState(false);
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -125,6 +127,7 @@ function ActivityRecords({
           setEvents(result.events || []);
           setTotal(result.total);
           setError("");
+          setLoaded(true);
         }
       })
       .catch((reason) => {
@@ -318,6 +321,7 @@ function ActivityRecords({
       category.length ||
       text.active,
   );
+  if (!loaded) return error ? <p className="err-banner" role="alert">{error}</p> : <LoadingState />;
   return (
     <section className="card form-section">
       <SectionHeader title={t(logs ? "nav.logs" : "queue.tab_blocklist")} help={t(logs ? "logs.entries.tip" : "queue.blocklist.tip")} actions={<>

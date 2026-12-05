@@ -1,3 +1,4 @@
+import { LoadingState } from "./LoadingState";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { RefreshCw, RotateCcw } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -30,6 +31,7 @@ export function TransferAccounts({serverId, revision}: {serverId:string;revision
     catch(reason){setError((reason as Error).message);}
     finally{setBusy(false);}
   }
+  if (!result) return error ? <p className="err-banner" role="alert">{error}</p> : <LoadingState />;
   return <section className="card form-section">
     <div className="section-head-row">
       <div className="field-label-row"><h3>{t("transfers.account_rotation")}</h3><InfoPopover text={t("transfers.account_rotation_help")}/></div>

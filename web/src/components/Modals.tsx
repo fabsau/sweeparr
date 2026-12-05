@@ -1,3 +1,4 @@
+import { usePopupExit } from "../utils/popupExit";
 import { WifiOff } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -81,10 +82,13 @@ export function ModalShell({
   const { t } = useTranslation();
   const close = () => { if (!locked) onClose(); };
   const modalRef = useModalA11y(open, close);
+  const backdropRef = useRef<HTMLDivElement>(null);
+  usePopupExit(open,modalRef);
+  usePopupExit(open,backdropRef);
   if (!open) return null;
   return createPortal(
     <>
-      <div className="modal-backdrop" onClick={close} aria-hidden="true" />
+      <div ref={backdropRef} className="modal-backdrop" onClick={close} aria-hidden="true" />
       <div
         ref={modalRef}
         className={`modal ${wide ? "modal-wide" : ""}`}

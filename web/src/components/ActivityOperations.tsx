@@ -1,3 +1,5 @@
+import { LoadingState } from "./LoadingState";
+import { ScanFailurePopover } from "./ScanFailurePopover";
 import { RowOrderControls, useRowReorder } from "./RowReorder";
 import { SectionHeader } from "./SectionHeader";
 import { useTablePreference } from "../utils/tablePreferences";
@@ -112,6 +114,7 @@ export function ActivityOperations({
   const [confirmClear, setConfirmClear] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [loaded,setLoaded] = useState(false);
   const [revision, setRevision] = useState(0);
   const text = useTableText(() => setPage(1));
   const params = new URLSearchParams({
@@ -140,6 +143,7 @@ export function ActivityOperations({
           setRows(result.items);
           setTotal(result.total);
           setError("");
+          setLoaded(true);
         }
       })
       .catch((reason) => {
@@ -472,6 +476,7 @@ export function ActivityOperations({
       </div>
     );
   }
+  if (!loaded) return error ? <p className="err-banner" role="alert">{error}</p> : <LoadingState />;
   return (
     <section
       className="card form-section"
@@ -629,18 +634,12 @@ export function ActivityOperations({
                     library: <td key="library">{row.library || "—"}</td>,
                     status: (
                       <td key="status">
-                        <div className="field-label-row">
+                        <div className="operation-status-detail">
                           <OperationStatus status={row.status} />
-                          {(row.detail || row.status === "waiting") && (
-                            <InfoPopover
-                              title={t("queue.col_info")}
-                              text={row.detail || t("operation.waiting_analysis")}
-                              warning={
-                                row.status === "failed" ||
-                                row.status === "retry"
-                              }
-                            />
-                          )}
+                          {row.detail && ["retry","failed","exhausted"].includes(row.status) ?
+                            <ScanFailurePopover serverId={serverId} itemKey={row.operation==="analysis" ? row.item_key : undefined} error={row.detail} finishedAt={row.time} nextRetryAt={row.next_at} /> :
+                            (row.detail || row.status === "waiting") && <InfoPopover title={t("queue.col_info")} text={row.detail || t("operation.waiting_analysis")} />}
+
                         </div>
                         {active && (
                           <div className="activity-progress">

@@ -1,3 +1,4 @@
+import { LoadingState } from "../components/LoadingState";
 import { comparableSettings } from "../utils/settings";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -55,6 +56,8 @@ export function SettingsView({
   const [cfg, setCfg] = useState<ScannerConfig>(status.config);
   const [discoveredLibs, setDiscoveredLibs] = useState<typeof status.libraries>([]);
 
+  const [securityLoaded,setSecurityLoaded]=useState(!isAdmin);
+  const [securityError,setSecurityError]=useState("");
   // Admin security settings (Session IP Binding & Offline-by-default Update Check)
   const [secSaved, setSecSaved] = useState<SecuritySettings>({ session_ip_binding: true, session_ttl_hours: 168, update_check_enabled: false, debug_logging: false });
   const [secDraft, setSecDraft] = useState<SecuritySettings>({ session_ip_binding: true, session_ttl_hours: 168, update_check_enabled: false, debug_logging: false });
@@ -81,8 +84,9 @@ export function SettingsView({
       .then((res) => {
         setSecSaved(res);
         setSecDraft(res);
+        setSecurityLoaded(true);
       })
-      .catch(() => {});
+      .catch((reason:Error) => setSecurityError(reason.message));
   }, [isAdmin]);
 
   useEffect(() => {
@@ -198,6 +202,7 @@ export function SettingsView({
 
   const pathMappings: PathMapping[] = cfg.path_mappings || [];
 
+  if (category==="system" && !securityLoaded) return securityError ? <p className="err-banner" role="alert">{securityError}</p> : <LoadingState />;
   return (
     <div className="page-view unified-page">
       {iacLocked && (

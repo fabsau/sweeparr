@@ -72,7 +72,7 @@ export function MediaTransferStatus({ state, serverId, itemKey, canScan, onChang
   ];
 
   return (
-    <div className="field-label-row media-transfer-state">
+    <div className="operation-status-detail media-transfer-state">
       <OperationStatus status={state.status} />
       {state.failed > 0 && state.status !== "failed" && (
         <span className="badge st-exhausted">{fmtNum(state.failed)} {t("overview.stat_failed")}</span>

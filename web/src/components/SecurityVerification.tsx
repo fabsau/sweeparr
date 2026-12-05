@@ -23,12 +23,17 @@ export function useSecurityVerification(user: User) {
     pending.current = null;
     setOpen(false); setPassword(""); setCode(""); setError("");
   }
-  function verify(): Promise<boolean> {
+  async function verify(): Promise<boolean> {
+    let verificationError="";
+    try {
+      const state = await api<{verified:boolean}>("/api/auth/verification");
+      if (state.verified) return true;
+    } catch(reason) { verificationError=(reason as Error).message; }
     if (pending.current) return Promise.resolve(false);
-    setPassword(""); setCode(""); setError(""); setOpen(true);
+    setPassword(""); setCode(""); setError(verificationError); setOpen(true);
     return new Promise((resolve) => { pending.current = resolve; });
   }
-  const dialog = open && <ModalShell open locked={busy} ariaLabel={t("auth.verify_identity")} onClose={() => finish(false)}>
+  const dialog = <ModalShell open={open} locked={busy} ariaLabel={t("auth.verify_identity")} onClose={() => finish(false)}>
     <form className="form-section" onSubmit={async (event) => {
       event.preventDefault(); setBusy(true); setError("");
       try {

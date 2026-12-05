@@ -34,6 +34,7 @@ beforeEach(() => {
 describe("Account authentication", () => {
  it("shows identity first and opens password changes explicitly, without account-level sign-in switches", async () => {
   renderAccount();
+  await screen.findByRole("textbox",{name:"auth.username"});
   expect(screen.getByRole("textbox",{name:"account.email"})).toHaveValue("owner@example.test");
   expect(screen.getByRole("textbox",{name:"auth.username"})).toHaveValue("owner");
   expect(screen.getByRole("textbox",{name:"auth.username"})).not.toHaveAttribute("readonly");
@@ -59,6 +60,7 @@ describe("Account authentication", () => {
    return {ok:true};
   });
   render(<LocaleFormatProvider><AccountView user={secured} authenticationPolicy={policy} onUserRefresh={vi.fn()} toast={vi.fn()} /></LocaleFormatProvider>);
+  await screen.findByRole("textbox",{name:"auth.username"});
   fireEvent.change(screen.getByRole("textbox",{name:"auth.username"}),{target:{value:"renamed"}});
   fireEvent.change(screen.getByRole("textbox",{name:"account.email"}),{target:{value:"updated@example.test"}});
   fireEvent.click(screen.getByRole("button",{name:"account.save_profile"}));
@@ -73,6 +75,7 @@ describe("Account authentication", () => {
  });
  it("saves display name without a security prompt and keeps Save changes on the right",async()=>{
   renderAccount();
+  await screen.findByRole("textbox",{name:"auth.username"});
   fireEvent.change(screen.getByLabelText("auth.display_name"),{target:{value:"Updated Name"}});
   fireEvent.click(screen.getByRole("button",{name:"account.save_profile"}));
   await waitFor(()=>expect(mockAPI).toHaveBeenCalledWith("/api/auth/profile","PATCH",{display_name:"Updated Name"}));
@@ -82,7 +85,8 @@ describe("Account authentication", () => {
   expect(change.compareDocumentPosition(save)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
  });
  it("verifies identity before changing the password",async()=>{
-  renderAccount();fireEvent.click(screen.getByRole("button",{name:"account.change_password"}));
+  renderAccount();
+  await screen.findByRole("textbox",{name:"auth.username"});fireEvent.click(screen.getByRole("button",{name:"account.change_password"}));
   const form=screen.getByRole("dialog",{name:"account.change_password"});
   for(const name of ["security.new_pw","auth.confirm_pw"])fireEvent.change(within(form).getByLabelText(name),{target:{value:"a secure new passphrase"}});
   fireEvent.click(within(form).getByRole("button",{name:"security.update_pw"}));
@@ -91,12 +95,13 @@ describe("Account authentication", () => {
  });
  it("shows account linking and verifies identity before starting the provider flow",async()=>{
   render(<LocaleFormatProvider><AccountView user={user} oidcEnabled authenticationPolicy={policy} onUserRefresh={vi.fn()} toast={vi.fn()} /></LocaleFormatProvider>);
-  const link=screen.getByRole("button",{name:"account.oidc_link_btn"});
+  const link=await screen.findByRole("button",{name:"account.oidc_link_btn"});
   expect(link).toBeEnabled();fireEvent.click(link);
   expect(await screen.findByRole("dialog",{name:"auth.verify_identity"})).toBeInTheDocument();
  });
  it("keeps profile guidance in the shared tooltip",async()=>{
   renderAccount();
+  await screen.findByRole("textbox",{name:"auth.username"});
   expect(screen.queryByText("account.email_help")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button",{name:"account.email: account.email_help"}));
   expect(await screen.findByText("account.email_help")).toBeInTheDocument();
@@ -109,6 +114,7 @@ describe("Account authentication", () => {
  });
  it("verifies identity before adding an authenticator", async () => {
   renderAccount();
+  await screen.findByRole("textbox",{name:"auth.username"});
   fireEvent.click(screen.getByRole("button", {name:"security.mfa_setup_btn"}));
   const verification = await screen.findByRole("dialog", {name:"auth.verify_identity"});
   expect(mockAPI).not.toHaveBeenCalledWith("/api/auth/mfa/enroll", "POST");
@@ -176,4 +182,57 @@ describe("demo role credentials",()=>{
   }
   const changed=screen.getByRole("region",{name:"role.viewer"});expect(within(changed).getByRole("button")).toBeDisabled();expect(within(changed).getByText("auth.demo_changed")).toBeInTheDocument();
  });
+});
+
+it("uses a recent verified session across security actions without another dialog", async()=>{
+ mockAPI.mockImplementation(async(path)=>{
+  if(path==="/api/auth/mfa")return {mfa_keys:[]};
+  if(path==="/api/auth/passkeys")return {passkeys:[]};
+  if(path==="/api/auth/verification")return {verified:true};
+  return {ok:true};
+ });
+ renderAccount();
+ const username=await screen.findByRole("textbox",{name:"auth.username"});
+ fireEvent.change(username,{target:{value:"renamed"}});
+ fireEvent.click(screen.getByRole("button",{name:"account.save_profile"}));
+ await waitFor(()=>expect(mockAPI).toHaveBeenCalledWith("/api/auth/profile","PATCH",{username:"renamed"}));
+ expect(screen.queryByRole("dialog",{name:"auth.verify_identity"})).not.toBeInTheDocument();
+ expect(mockAPI.mock.calls.some(([path])=>path==="/api/auth/reauth")).toBe(false);
+});
+
+it("shows loading until account data arrives without rendering empty factor lists",async()=>{
+ let resolveFactors!:(value:unknown)=>void;
+ mockAPI.mockImplementation((path)=>path==="/api/auth/mfa"?new Promise(resolve=>{resolveFactors=resolve;}):Promise.resolve({passkeys:[]}));
+ renderAccount();
+ expect(screen.queryByRole("textbox",{name:"auth.username"})).not.toBeInTheDocument();
+ expect(screen.getByRole("status")).toHaveTextContent("loading.app");
+ resolveFactors({mfa_keys:[]});
+ expect(await screen.findByRole("textbox",{name:"auth.username"})).toBeInTheDocument();
+});
+
+it("offers TOTP during setup and requires saving first-enrollment recovery codes",async()=>{
+ const codes=Array.from({length:10},(_,i)=>`01234567-89abcdef-01234567-89abcde${i}`);
+ mockAPI.mockImplementation(async(path)=>{
+  if(path==="/api/auth/mfa/enroll")return {secret:"JBSWY3DPEHPK3PXP",otpauth_url:"otpauth://totp/Sweeparr:owner?secret=JBSWY3DPEHPK3PXP&issuer=Sweeparr"};
+  if(path==="/api/auth/recovery-codes")return {remaining:0,codes};
+  return {ok:true};
+ });
+ const success=vi.fn();
+ render(<AuthGate status={{needs_setup:true,authenticated:false,mfa_pending:false,oidc_enabled:false,user:null}} onSuccess={success}/>);
+ fireEvent.change(screen.getByLabelText("auth.admin_username"),{target:{value:"owner"}});
+ fireEvent.change(screen.getByLabelText(/auth.password_min8/),{target:{value:"correct horse battery staple"}});
+ fireEvent.click(screen.getByRole("button",{name:"auth.create_admin"}));
+ expect(await screen.findByRole("heading",{name:"auth.setup_security_title"})).toBeInTheDocument();
+ expect(screen.getByRole("button",{name:"security.passkey_register"})).toBeInTheDocument();
+ fireEvent.click(screen.getByRole("button",{name:"security.mfa_setup_btn"}));
+ fireEvent.change(await screen.findByLabelText("auth.mfa_code"),{target:{value:"123456"}});
+ fireEvent.click(screen.getByRole("button",{name:"auth.verify_code"}));
+ const dialog=await screen.findByRole("dialog",{name:"recovery.title"});
+ expect(within(dialog).getByText(codes[0])).toBeInTheDocument();
+ const finish=within(dialog).getByRole("button",{name:"confirm.confirm_btn"});
+ expect(finish).toBeDisabled();
+ expect(success).not.toHaveBeenCalled();
+ fireEvent.click(within(dialog).getByRole("checkbox",{name:"recovery.saved"}));
+ fireEvent.click(finish);
+ await waitFor(()=>expect(screen.queryByRole("dialog",{name:"recovery.title"})).not.toBeInTheDocument());
 });

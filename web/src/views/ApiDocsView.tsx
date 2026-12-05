@@ -1,3 +1,4 @@
+import { LoadingState } from "../components/LoadingState";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, ChevronDown, ChevronRight, Copy, ExternalLink, KeyRound, RefreshCw, ShieldAlert, Webhook } from "lucide-react";
@@ -24,6 +25,8 @@ const METHOD_COLORS: Record<string, string> = {
 export function ApiDocsView({ serverId = "", servers = [] }: { serverId?: string; servers?: ServerSummary[] }) {
   const { t } = useTranslation();
   const { fmtNum } = useLocaleFormat();
+  const [loaded,setLoaded]=useState(false);
+  const [error,setError]=useState("");
   const [paths, setPaths] = useState<Record<string, Record<string, OpenAPIOp>>>({});
   const [baseUrl, setBaseUrl] = useState<string>(() =>
     typeof window !== "undefined" ? window.location.origin : "https://your-sweeparr-host"
@@ -37,12 +40,12 @@ export function ApiDocsView({ serverId = "", servers = [] }: { serverId?: string
     fetch("/api/openapi.json", { credentials: "same-origin" })
       .then((r) => (r.ok ? r.json() : {}) as Promise<{ paths?: Record<string, Record<string, OpenAPIOp>>; servers?: { url?: string }[] }>)
       .then((d) => {
-        setPaths(d.paths || {});
+        setPaths(d.paths || {});setLoaded(true);
         if (Array.isArray(d.servers) && d.servers[0]?.url) {
           setBaseUrl(String(d.servers[0].url).replace(/\/+$/, ""));
         }
       })
-      .catch(() => {});
+      .catch((reason:Error) => setError(reason.message));
   }, []);
 
   function copyText(id: string, text: string) {
@@ -113,6 +116,7 @@ export function ApiDocsView({ serverId = "", servers = [] }: { serverId?: string
     })
     .sort((a, b) => a.path.localeCompare(b.path) || a.method.localeCompare(b.method));
 
+  if (!loaded) return error ? <p className="err-banner" role="alert">{error}</p> : <LoadingState />;
   return (
     <div className="page-view unified-page">
       {/* Header & Base URL */}

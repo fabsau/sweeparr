@@ -1,10 +1,11 @@
 import { LoadingState } from "./components/LoadingState";
 import { DemoResetButton } from "./components/DemoResetButton";
 import { enableInstalledApp } from "./pwa";
-import { Component, Suspense, lazy, useTransition, useCallback, useEffect, useState, type MouseEvent, type ReactNode } from "react";
+import { Component, Suspense, lazy, useCallback, useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Activity,
+  Monitor, Server, ScanLine, Webhook, SlidersHorizontal, ArrowRightLeft, Shield,
   BookOpen,
   Home,
   Info,
@@ -72,6 +73,7 @@ function viewFromPathname(pathname: string): View {
   return "overview";
 }
 
+const SETTINGS_ICONS = {display:Monitor,servers:Server,scanner:ScanLine,webhooks:Webhook,system:SlidersHorizontal};
 const SETTINGS_CATEGORIES: SettingsCategory[] = ["display", "servers", "scanner", "webhooks", "system"];
 function settingsCategoryFromPathname(pathname:string):SettingsCategory {
   const section=pathname.split("/")[2] as SettingsCategory;
@@ -154,7 +156,6 @@ function AppInner() {
   const [activityTab, setActivityTab] = useState<ActivityTab>(() =>
     typeof window !== "undefined" ? activityTabFromPathname(window.location.pathname) : "queue"
   );
-  const [navigating, startNavigation] = useTransition();
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [versionInfo, setVersionInfo] = useState<VersionInfo | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
@@ -273,7 +274,7 @@ function AppInner() {
 
   useEffect(() => {
     const onPop = () => {
-      startNavigation(() => setView(viewFromPathname(window.location.pathname)));
+      setView(viewFromPathname(window.location.pathname));
       setSettingsCategory(settingsCategoryFromPathname(window.location.pathname));
       setActivityTab(activityTabFromPathname(window.location.pathname));
     };
@@ -334,7 +335,7 @@ function AppInner() {
   }
 
   function navigateToActivity(tab:"queue"|"history",operation="",status="") {
-    setActivityTab(tab);setHasUnsavedChanges(false);setMobileMenuOpen(false);startNavigation(() => setView("queue"));
+    setActivityTab(tab);setHasUnsavedChanges(false);setMobileMenuOpen(false);setView("queue");
     const query=new URLSearchParams();if(operation)query.set("operation",operation);if(status)query.set("status",status);
     window.history.pushState({view:"queue",tab},"",`/activity/${tab}${query.size?`?${query}`:""}`);
   }
@@ -354,7 +355,7 @@ function AppInner() {
     const commit = () => {
       setHasUnsavedChanges(false);
       setMobileMenuOpen(false);
-      startNavigation(() => {setView(next); if(category) setSettingsCategory(category);});
+      setView(next); if(category) setSettingsCategory(category);
       const targetPath = next === "queue" ? `/activity/${activityTab}` : next === "settings" ? `/settings/${category || settingsCategory}` : VIEW_PATHS[next];
       if (window.location.pathname !== targetPath) {
         window.history.pushState({ view: next }, "", targetPath);
@@ -794,14 +795,13 @@ function AppInner() {
           <nav className="tab-bar settings-tabs" aria-label={t("nav.settings")}>
             {SETTINGS_CATEGORIES.map((category)=><a key={category} className={`tab-btn ${view === "settings" && settingsCategory === category ? "active" : ""}`}
               href={`/settings/${category}`} aria-current={view === "settings" && settingsCategory === category ? "page" : undefined}
-              onClick={(event)=>navigateTo("settings",event,category)}>{t(`settings.category.${category}`)}</a>)}
+              onClick={(event)=>navigateTo("settings",event,category)}>{(() => {const Icon=SETTINGS_ICONS[category];return <Icon size={15} aria-hidden="true" />;})()}{t(`settings.category.${category}`)}</a>)}
             {([["transfer-settings","transfers.heading"],["access","nav.access"]] as const).map(([target,key])=><a key={target}
               className={`tab-btn ${view === target ? "active" : ""}`} href={VIEW_PATHS[target]} aria-current={view === target ? "page" : undefined}
-              onClick={(event)=>navigateTo(target,event)}>{t(key)}</a>)}
+              onClick={(event)=>navigateTo(target,event)}>{target==="access" ? <Shield size={15} aria-hidden="true" /> : <ArrowRightLeft size={15} aria-hidden="true" />}{t(key)}</a>)}
           </nav>
         )}
         {!status && servers.length > 0 && (view === "overview" || view === "settings") && <LoadingState />}
-        {navigating && <LoadingState overlay />}
         <Suspense fallback={<LoadingState />}>
           {view === "overview" && status && (
             <OverviewView

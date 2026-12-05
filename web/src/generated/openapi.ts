@@ -650,13 +650,18 @@ export interface components {
                 from_hour: number;
                 until_hour: number;
             } | null;
+            enabled: boolean;
             ignore_local_streams: boolean;
             maintenance: components["schemas"]["TransferTask"][] | null;
             mappings: components["schemas"]["TransferMapping"][] | null;
             max_attempts: number;
             minimum_age_seconds: number;
             quota_cooldown_minutes: number;
+            rclone_password?: string;
+            rclone_url: string;
+            rclone_user: string;
             request_cooldown_seconds: number;
+            staging_dir: string;
             stall_timeout_seconds: number;
             stream_limits: components["schemas"]["TransferRate"][] | null;
         };

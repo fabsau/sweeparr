@@ -570,3 +570,13 @@ tr.selectable-row:focus-visible {
 .release-channel-controls .select-menu-wrap { width: auto; }
 
 .session-address { overflow-wrap: anywhere; min-width: 0; }
+
+/* A status and its explanation are one unbreakable table control. */
+.operation-status-detail { display: inline-flex; align-items: center; gap: 6px; flex-wrap: nowrap; white-space: nowrap; }
+.operation-status-detail > * { flex-shrink: 0; }
+.tab-btn > svg { flex-shrink: 0; }
+
+.custom-check-neutral .custom-check-box.checked { background:var(--text); border-color:var(--text); color:var(--surface); }
+.release-channel-options { border:0; padding:0; margin:0 0 10px; min-width:0; }
+.release-channel-options legend { padding:0; margin-bottom:8px; }
+.release-channel-choices { display:flex; align-items:center; gap:16px; flex-wrap:wrap; }

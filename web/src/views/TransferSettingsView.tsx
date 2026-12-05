@@ -23,6 +23,7 @@ const rateFields: { key: keyof Rate; label: string; max: number }[] = [
 
 function tuning(settings: NonNullable<Result["settings"]>): Policy {
   return {
+    enabled:settings.enabled,rclone_url:settings.rclone_url,rclone_user:settings.rclone_user,staging_dir:settings.staging_dir,
     ignore_local_streams:settings.ignore_local_streams,
     stall_timeout_seconds:settings.stall_timeout_seconds,
     quota_cooldown_minutes:settings.quota_cooldown_minutes,
@@ -71,7 +72,6 @@ export function TransferSettingsView({ serverId, isAdmin, user, onDirtyChange, t
 
   if (!isAdmin || !serverId) return <div className="card">{t("transfers.admin_only")}</div>;
   if (error && !settings) return <p className="err-banner" role="alert">{error}</p>;
-  if (result && !settings) return <div className="card form-section"><h3>{t("transfers.heading")}</h3><p>{t("transfers.configure")}</p></div>;
   if (!settings || !draft) return <LoadingState />;
   const rates = draft.stream_limits ?? [];
   const editable = result?.editable && !saving;
@@ -95,12 +95,15 @@ export function TransferSettingsView({ serverId, isAdmin, user, onDirtyChange, t
   return <div className="page-view unified-page">
     {dialog}
     <section className="card form-section">
-      <div className="field-label-row"><h3>{t("transfers.uploader")}</h3><InfoPopover text={t("transfers.managed")} /></div>
+      <div className="field-label-row"><h3>{t("transfers.uploader")}</h3><InfoPopover text={t("transfers.gui_help")} /></div>
       {!result?.editable && <p className="muted small">{t(settings.enabled ? "upload.demo" : "transfers.configure")}</p>}
-      <dl className="transfer-grid">
-        <div><dt>rclone</dt><dd>{settings.rclone_url || "—"}</dd></div>
-        <div><dt>{t("transfers.staging")}</dt><dd>{settings.staging_dir || "—"}</dd></div>
-      </dl>
+      <Checkbox checked={draft.enabled} disabled={!editable} label={t("transfers.enabled")} onChange={(enabled)=>update({enabled})} />
+      <div className="field-grid">
+        <label className="field"><span>{t("transfers.rclone_url")}</span><input type="url" value={draft.rclone_url} disabled={!editable} maxLength={2048} onChange={(event)=>update({rclone_url:event.target.value})}/></label>
+        <label className="field"><span>{t("transfers.rclone_user")}</span><input value={draft.rclone_user} disabled={!editable} maxLength={128} autoComplete="off" onChange={(event)=>update({rclone_user:event.target.value})}/></label>
+        <label className="field"><span className="field-label-row">{t("transfers.rclone_password")}<InfoPopover text={t("transfers.password_help")} /></span><input aria-label={t("transfers.rclone_password")} type="password" value={draft.rclone_password||""} disabled={!editable} maxLength={512} autoComplete="new-password" onChange={(event)=>update({rclone_password:event.target.value})}/></label>
+        <label className="field"><span className="field-label-row">{t("transfers.staging")}<InfoPopover text={t("transfers.staging_help")} /></span><input aria-label={t("transfers.staging")} value={draft.staging_dir} disabled={!editable} maxLength={4096} onChange={(event)=>update({staging_dir:event.target.value})}/></label>
+      </div>
       <MappingEditor tasks={draft.maintenance || []} mappings={draft.mappings || []} disabled={!editable} onChange={(mappings)=>update({mappings})} />
       <div className="field-grid">
         <label className="field"><span>{t("transfers.minimum_age")}</span><NumberStepper value={draft.minimum_age_seconds}
@@ -151,7 +154,7 @@ export function TransferSettingsView({ serverId, isAdmin, user, onDirtyChange, t
       </button></div>
     </section>
     <section className="card form-section">
-      <div className="field-label-row"><h3>{t("transfers.syncer")}</h3><InfoPopover text={t("transfers.managed")} /></div>
+      <div className="field-label-row"><h3>{t("transfers.syncer")}</h3><InfoPopover text={t("transfers.gui_help")} /></div>
       <TaskEditor tasks={draft.maintenance || []} disabled={!editable} onChange={(maintenance)=>update({maintenance})} />
       {error && <p className="err-banner" role="alert">{error}</p>}
       <div className="modal-actions"><button type="button" className="btn btn-primary" disabled={!editable || !dirty} onClick={() => void save()}>

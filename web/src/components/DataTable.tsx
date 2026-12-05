@@ -1,3 +1,4 @@
+import { usePopupExit } from "../utils/popupExit";
 import {
   useEffect,
   useRef,
@@ -255,6 +256,7 @@ export function TableColumnMenu({ layout }: { layout: TableLayout }) {
   const panel = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const id = `${layout.key}-columns`;
+  usePopupExit(Boolean(style),panel);
   useEffect(() => {
     if (!style) return;
     panel.current
@@ -394,6 +396,7 @@ function ColumnTextFilter({
   const panel = useRef<HTMLFormElement>(null);
   const [draft, setDraft] = useState(value);
   const [style, setStyle] = useState<CSSProperties | null>(null);
+  usePopupExit(Boolean(style),panel);
   const close = () => {
     setStyle(null);
     anchor.current?.focus();

@@ -1,7 +1,8 @@
+import { LoadingState } from "./LoadingState";
 import { MediaTransferStatus } from "./MediaTransferStatus";
 import { OperationStatus } from "./OperationStatus";
 import { withFeedback } from "../utils/actions";
-import { useEffect, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Check,
@@ -200,7 +201,11 @@ export function MediaExplorer({
   const columnText = useTableText(() => setPage(1));
   const textParams = columnText.params(viewMode === "flat" ? ["subtitle"] : []);
 
+  const [loaded,setLoaded]=useState(false);
+  const [loadError,setLoadError]=useState("");
+  const requestVersion=useRef(0);
   async function loadExplorer() {
+    const request=++requestVersion.current;
     const p = new URLSearchParams({
       search: debouncedSearch,
       status: statusParam,
@@ -218,6 +223,7 @@ export function MediaExplorer({
         total: number;
         total_pages: number;
       }>(serverId, `/groups?${p}`);
+      if(request!==requestVersion.current)return;
       setGroups(res.groups || []);
       setTotal(res.total || 0);
       setTotalPages(res.total_pages || 1);
@@ -227,14 +233,17 @@ export function MediaExplorer({
         total: number;
         total_pages: number;
       }>(serverId, `/items?${p}`);
+      if(request!==requestVersion.current)return;
       setItems(res.items || []);
       setTotal(res.total || 0);
       setTotalPages(res.total_pages || 1);
     }
+    setLoaded(true);setLoadError("");
   }
 
   useEffect(() => {
-    void loadExplorer();
+    void loadExplorer().catch((reason:Error)=>setLoadError(reason.message));
+    return ()=>{requestVersion.current++;};
   }, [
     serverId,
     viewMode,
@@ -473,6 +482,7 @@ export function MediaExplorer({
     ...(canScan ? [actionColumn] : []),
   ]);
 
+  if (!loaded) return loadError ? <p className="err-banner" role="alert">{loadError}</p> : <LoadingState />;
   return (
     <section className="card" ref={explorerRef} aria-label="Media Explorer">
       <div className="section-head-row catalog-view-controls">
@@ -826,7 +836,7 @@ export function MediaExplorer({
                                 <span className="activity-row-stage">
                                   {t("operation.analysis")}
                                 </span>
-                                <div className="field-label-row">
+                                <div className="operation-status-detail">
                                   <OperationStatus status={it.status} />
                                   {it.status !== "complete" &&
                                     it.last_error && (

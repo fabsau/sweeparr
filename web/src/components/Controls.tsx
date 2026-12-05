@@ -1,3 +1,4 @@
+import { usePopupExit } from "../utils/popupExit";
 import { ModalShell } from "./Modals";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
@@ -10,6 +11,7 @@ import type { ServerSummary } from "../types";
 
 /** Closes a popover/dropdown whenever the user clicks outside `ref` or presses Escape. */
 export function useClickOutside(ref: RefObject<HTMLElement | null>, open: boolean, onClose: () => void, trigger?: RefObject<HTMLElement | null>) {
+  usePopupExit(open, ref);
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
@@ -52,6 +54,7 @@ export function InfoPopover({
   const btnRef = useRef<HTMLButtonElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const popId = useId();
+  usePopupExit(open && Boolean(pos),boxRef);
 
   useEffect(() => onOpenChange?.(open), [open, onOpenChange]);
 
@@ -159,6 +162,7 @@ export function Checkbox({
   label,
   ariaLabel,
   disabled,
+  tone = "accent",
 }: {
   checked: boolean;
   indeterminate?: boolean;
@@ -167,10 +171,11 @@ export function Checkbox({
   label?: string;
   ariaLabel?: string;
   disabled?: boolean;
+  tone?: "accent" | "neutral";
 }) {
   return (
     <label
-      className={`custom-check-label ${disabled ? "disabled" : ""}`}
+      className={`custom-check-label ${tone === "neutral" ? "custom-check-neutral" : ""} ${disabled ? "disabled" : ""}`}
       onClick={(event) => {
         // Forward the modifier from the visible label so focus and keyboard input still work.
         if (!disabled && onShiftChange && event.target instanceof Element && !event.target.matches("input")) {
@@ -330,6 +335,7 @@ export function MultiSelectFilter({
   const [pos, setPos] = useState<CSSProperties | null>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  usePopupExit(open && Boolean(pos),menuRef);
 
   useEffect(() => {
     if (!open) return;
@@ -643,6 +649,7 @@ export function SelectMenu({
   const [pos, setPos] = useState<CSSProperties | null>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  usePopupExit(open && Boolean(pos),menuRef);
 
   useEffect(() => {
     if (!open) return;

@@ -532,8 +532,8 @@ html, body {
 .topbar-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
 @keyframes viewEnter {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: translateY(0); }
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 /* Cards & Grids */
@@ -778,3 +778,12 @@ input:disabled, input[readonly], textarea:disabled, textarea[readonly], select:d
 .account-status-list { display: grid; gap: 8px; }
 .account-status-detail { display: grid; min-width: 0; gap: 4px; overflow-wrap: anywhere; }
 .account-status-row .field-label-row { flex-wrap: wrap; }
+
+/* Reserve the page while data loads; reveal animation only for perceptible waits.
+   Data renders immediately when ready, with no artificial minimum delay. */
+.page-loading .loading-content { opacity: 0; animation: loadingReveal 1ms 120ms forwards; }
+@keyframes loadingReveal { to { opacity: 1; } }
+
+.recovery-codes { display:grid; gap:8px; padding:12px; background:var(--surface-2); border-radius:var(--radius-sm); overflow-x:auto; }
+.recovery-codes code { font-size:0.8rem; user-select:all; white-space:nowrap; }
+.totp-qr { background:#fff; padding:10px; border-radius:8px; width:fit-content; }

@@ -1,3 +1,4 @@
+import { usePopupExit } from "../utils/popupExit";
 import { useEffect, useRef, useState } from "react";
 import { AlertCircle, CheckCircle2, Info, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -12,6 +13,8 @@ export function Toast({ id, message, tone, dismiss }: {
   dismiss: (id: number) => void;
 }) {
   const { t } = useTranslation();
+  const element=useRef<HTMLDivElement>(null);
+  usePopupExit(true,element);
   const remaining = useRef(duration);
   const [hovering, setHovering] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -29,7 +32,7 @@ export function Toast({ id, message, tone, dismiss }: {
   }, [paused, dismiss, id]);
 
   return (
-    <div className={`toast-item toast-${tone}`} role={tone === "error" ? "alert" : "status"}
+    <div ref={element} className={`toast-item toast-${tone}`} role={tone === "error" ? "alert" : "status"}
       onMouseEnter={() => setHovering(true)} onMouseLeave={() => setHovering(false)}
       onFocus={() => setFocused(true)}
       onBlur={(event) => {

@@ -1,3 +1,4 @@
+import { LoadingState } from "../components/LoadingState";
 import { AuthenticationPolicyPanel } from "../components/AuthenticationPolicyPanel";
 import { useSecurityVerification } from "../components/SecurityVerification";
 import { ModalShell } from "../components/Modals";
@@ -173,6 +174,8 @@ export function AccessView({
     return () => { current = false; };
   }, [availableServerIds]);
 
+  const [loaded,setLoaded]=useState(false);
+  const [loadError,setLoadError]=useState("");
   async function load() {
     const k = await api<{ api_keys: APIKeyRecord[] }>("/api/api-keys");
     setApiKeys(k.api_keys || []);
@@ -199,10 +202,11 @@ export function AccessView({
       setOidcDraft(o);
       setOidcSecret("");
     }
+    setLoaded(true);setLoadError("");
   }
 
   useEffect(() => {
-    void load().catch((reason:Error)=>toast(reason.message));
+    void load().catch((reason:Error)=>setLoadError(reason.message));
   }, [user.id]);
 
   const anyUserDirty = users.some((u) => {
@@ -271,6 +275,8 @@ export function AccessView({
     } catch (reason) { toast((reason as Error).message); }
     finally { setSessionBusy(false); }
   }
+
+  if (!loaded) return loadError ? <div className="err-banner" role="alert">{loadError}</div> : <LoadingState />;
 
   return (
     <div className="page-view unified-page">

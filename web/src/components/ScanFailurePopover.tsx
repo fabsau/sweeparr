@@ -17,7 +17,7 @@ export function scanErrors(detail: string): string[] {
 
 export function ScanFailurePopover({ serverId, itemKey, error, finishedAt, nextRetryAt }: {
   serverId: string;
-  itemKey: string;
+  itemKey?: string;
   error?: string;
   finishedAt?: number;
   nextRetryAt?: number;
@@ -39,6 +39,7 @@ export function ScanFailurePopover({ serverId, itemKey, error, finishedAt, nextR
   }
   return <InfoPopover warning title={t("queue.info_error")} rows={rows}
     onOpen={() => {
+      if (!itemKey) return;
       const query = new URLSearchParams({ item_key: itemKey });
       void serverApi<ScanFailure[]>(serverId, `/scan-failures?${query}`).then(setFailures).catch(() => undefined);
     }} />;
