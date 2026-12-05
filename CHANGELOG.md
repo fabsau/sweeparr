@@ -5,6 +5,14 @@ All notable changes to **Sweeparr** are documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and uses [Conventional Commits](https://www.conventionalcommits.org/).
 
 ## 0.9.4 development
+- Persist rclone account blocks, reasons and pool selection; rotate eligible aliases on upload/account limits, distinguish shared limits, preserve resumed-account attribution and failure retry budgets, and expose live account availability/reset controls in Settings. Extend safe replication/move targets with account aliases.
+- Review against rclone 1.76: validate canonical RC performance options, use backend-scoped source checks, confirm cancellation, persist move/replication execution checkpoints, avoid automatic destructive replay, preserve directional bandwidth baselines, and verify real RC contracts with local files.
+- Integrate current-file transfer counts and details into flat/grouped Overview and full exports, refresh catalog state after transfers, and color queue icons purple.
+- Preserve the durable transfer ledger independently of visible history, snapshot maintenance tasks, and expose typed/filterable file-job details and retry actions. This development ledger schema requires a fresh development database.
+- Persist a labelled multi-select for release-note channels; default to Stable, add the GitHub mark and use the shared action style for update checks.
+- Share library/queue row ordering, restore clean settings after order changes are reversed, align Activity headers and time labels, and add subtle loading feedback and reset confirmation.
+- Persist accepted Arr batches across restarts, retry delayed Arr/Plex import pickup and registration failures, enforce current analysis readiness before transfer, and retain staging when remote cancellation cannot be confirmed. Add per-source upload readiness after analysis or Plex import.
+- Verify exactly two runnable container architectures plus branded package/README annotations before release promotion; store provenance separately from the runnable image index.
 - Expand the isolated demo with generated credentials for all three roles, editable local authentication/settings, simulated Plex/OIDC/transfers, masked revocable sessions and manual reset.
 - Standardize primary action buttons, move engine actions and pause choices to headers, order counters Failed/Completed/Queued/Running, and restore Activity panel titles.
 

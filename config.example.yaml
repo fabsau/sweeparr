@@ -238,13 +238,17 @@ servers:
         max_attempts: 6
         ignore_local_streams: false
         stall_timeout_seconds: 0        # 0 disables stall detection
-        quota_cooldown_minutes: 1440
+        quota_cooldown_minutes: 1440       # Estimated account quota retry window
+        account_error_cooldown_minutes: 60
+        request_cooldown_seconds: 60
         # Optional active_hours: {from_hour: 4, until_hour: 8}
         mappings:
           - source: "/media/local/movies"
             remote: "archive"
             destination: "Movies"
-            service_accounts: []       # Ordered rclone remote aliases
+            analysis_mode: required    # required: enabled analysis; none: Plex import only
+            service_accounts: []       # Ordered aliases; same destination and encoding; primary remote is final fallback
+            # For Drive aliases, enable stop_on_upload_limit in the underlying rclone backend.
             exclude: ["**/*.tmp", "**/*.partial", ".unionfs/**"]
             start_size_gib: 0          # 0 starts eligible uploads immediately
             check_interval_minutes: 1  # Size-trigger check; 0 uses one minute
