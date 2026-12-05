@@ -37,7 +37,7 @@ export function MappingEditor({mappings, tasks, disabled, onChange}: {mappings: 
         <TextField label={t("transfers.remote")} value={mapping.remote} disabled={disabled} onChange={(remote)=>patch(index,{remote})} />
         <TextField label={t("transfers.destination")} value={mapping.destination} disabled={disabled} onChange={(destination)=>patch(index,{destination})} />
         <TextField label={t("transfers.verified_mount")} help={t("transfers.verified_mount_help")} value={mapping.verified_remote_mount} disabled={disabled} onChange={(verified_remote_mount)=>patch(index,{verified_remote_mount})} />
-        <LineListField label={t("transfers.accounts")} value={mapping.service_accounts || []} disabled={disabled} help={t("transfers.list_help")} onChange={(service_accounts)=>patch(index,{service_accounts})}/>
+        <LineListField label={t("transfers.accounts")} value={mapping.service_accounts || []} disabled={disabled} help={t("transfers.accounts_help")} onChange={(service_accounts)=>patch(index,{service_accounts})}/>
         <LineListField label={t("transfers.exclusions")} value={mapping.exclude || []} disabled={disabled} help={t("transfers.list_help")} onChange={(exclude)=>patch(index,{exclude})}/>
       </div>
       <label className="field"><span>{t("transfers.after_upload_task")}</span><SelectMenu ariaLabel={t("transfers.after_upload_task")} value={mapping.after_upload_task} disabled={disabled} onChange={(after_upload_task)=>patch(index,{after_upload_task})} options={[{value:"",label:t("transfers.no_followup")},...tasks.map((task)=>({value:task.name,label:task.name}))]}/></label>
@@ -76,6 +76,7 @@ export function TaskEditor({tasks, disabled, onChange}: {tasks:Task[]; disabled:
         <TextField label={t("transfers.destination")} value={target.prefix} disabled={disabled} onChange={(prefix)=>patch(index,{targets:task.targets!.map((entry,i)=>i===pos?{...entry,prefix}:entry)})} />
         <button type="button" className="btn btn-sm btn-danger" aria-label={t("transfers.remove_target")} onClick={()=>patch(index,{targets:task.targets!.filter((_,i)=>i!==pos)})}><Trash2 size={14} /></button>
       </div>)}
+      {task.kind!=="whiteout"&&(task.targets||[]).map((target,pos)=><LineListField key={pos} label={`${t("transfers.accounts")} · ${target.remote||t("transfers.remote")}`} value={target.service_accounts||[]} disabled={disabled} help={t("transfers.accounts_help")} onChange={(service_accounts)=>patch(index,{targets:task.targets!.map((entry,i)=>i===pos?{...entry,service_accounts}:entry)})}/>)}
       <RcloneOptionsEditor options={task.rclone_options || {}} disabled={disabled} onChange={(rclone_options)=>patch(index,{rclone_options})}/>
       <LineListField label={t("transfers.exclusions")} value={task.exclude || []} disabled={disabled} help={t("transfers.list_help")} onChange={(exclude)=>patch(index,{exclude})}/>
       <button type="button" className="btn btn-sm" disabled={(task.targets?.length || 0)>=(task.kind === "move" ? 1 : 8)} onClick={()=>patch(index,{targets:[...(task.targets || []),{remote:"",prefix:""}]})}><Plus size={14} />{t("transfers.add_target")}</button>

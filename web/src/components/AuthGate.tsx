@@ -430,7 +430,7 @@ export function AuthGate({ status, onSuccess }: Props) {
                 </button>
               </section>
             ))}
-            <DemoResetButton />
+            <DemoResetButton login />
           </div>
         )}
         {(status.authentication_policy?.password_login_enabled !== false ||

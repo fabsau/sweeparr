@@ -36,18 +36,24 @@ export function InfoPopover({
   rows,
   warning = false,
   onOpen,
+  onOpenChange,
+  children,
 }: {
   title?: string;
   text?: string;
   rows?: { label: string; value: string }[];
   warning?: boolean;
   onOpen?: () => void;
+  onOpenChange?: (open: boolean) => void;
+  children?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<CSSProperties | null>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const popId = useId();
+
+  useEffect(() => onOpenChange?.(open), [open, onOpenChange]);
 
   useEffect(() => {
     if (!open) return;
@@ -136,6 +142,7 @@ export function InfoPopover({
             ) : (
               <div className="info-popover-body">{text}</div>
             )}
+            {children}
           </div>,
           document.body
         )}
@@ -303,6 +310,8 @@ export function MultiSelectFilter({
   align = "left",
   single = false,
   icon,
+  displayValue,
+  allowClear = true,
 }: {
   label: string;
   options: { value: string; label: string }[];
@@ -312,6 +321,8 @@ export function MultiSelectFilter({
   align?: "left" | "right";
   single?: boolean;
   icon?: ReactNode;
+  displayValue?: string;
+  allowClear?: boolean;
 }) {
   const { t } = useTranslation();
   const { fmtNum: fmtSel } = useLocaleFormat();
@@ -381,12 +392,12 @@ export function MultiSelectFilter({
         {icon}
         {!compact && (
           <span>
-            {label}
-            {selected.length > 0 ? ` (${fmtSel(selected.length)})` : ""}
+            {displayValue ?? label}
+            {!displayValue && selected.length > 0 ? ` (${fmtSel(selected.length)})` : ""}
           </span>
         )}
         {compact && selected.length > 0 && <span className="mono">{selected.length}</span>}
-        {selected.length > 0 ? (
+        {selected.length > 0 && allowClear ? (
           <span
             role="button"
             tabIndex={0}
@@ -430,14 +441,14 @@ export function MultiSelectFilter({
                     {t("filter.all")}
                   </button>
                 )}
-                <button
+                {allowClear && <button
                   type="button"
                   className="btn-link-xs"
                   disabled={selected.length === 0}
                   onClick={() => onChange([])}
                 >
                   {t("filter.clear")}
-                </button>
+                </button>}
               </div>
             </div>
             <div className="multiselect-list">

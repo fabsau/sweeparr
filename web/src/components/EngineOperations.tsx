@@ -245,7 +245,7 @@ export function EngineOperations({
               {metric(
                 Math.max(0, totals.pending + totals.retry - (current ? 1 : 0)),
                 "operation.queued",
-                "neutral",
+                "queued",
                 <Inbox size={15} />,
                 "queue",
                 "analysis",
@@ -522,7 +522,7 @@ export function EngineOperations({
                 {metric(
                   (summary?.waiting || 0) + (summary?.pending || 0),
                   "operation.queued",
-                  "neutral",
+                  "queued",
                   <Inbox size={15} />,
                   "queue",
                   "upload,replication,move,whiteout",
@@ -646,6 +646,7 @@ export function EngineOperations({
                 <>
                   <div className="engine-current-meta">
                     <span>{t(`upload.kind.${active.kind || "upload"}`)}</span>
+                    {active.account&&<span>{t("transfers.account")}: {active.account}</span>}
                     <span className="tabular-nums">
                       {progress != null ? `${progress}% · ` : ""}
                       {fmtBytes(active.speed)}/s
@@ -669,7 +670,7 @@ export function EngineOperations({
             </div>
             {summary && (
               <div className="engine-detail section-head-row">
-                <span>{t("operation.waiting_analysis")}</span>
+                <span className="field-label-row">{t("operation.status.waiting")}<InfoPopover text={t("operation.waiting_analysis")} /></span>
                 <span className="tabular-nums">{fmtNum(summary.waiting)}</span>
               </div>
             )}

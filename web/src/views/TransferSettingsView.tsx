@@ -1,3 +1,5 @@
+import { TransferAccounts } from "../components/TransferAccounts";
+import { LoadingState } from "../components/LoadingState";
 import { useSecurityVerification } from "../components/SecurityVerification";
 import type { User } from "../types";
 import { MappingEditor, TaskEditor } from "../components/TransferEditors";
@@ -24,8 +26,10 @@ function tuning(settings: NonNullable<Result["settings"]>): Policy {
     ignore_local_streams:settings.ignore_local_streams,
     stall_timeout_seconds:settings.stall_timeout_seconds,
     quota_cooldown_minutes:settings.quota_cooldown_minutes,
-    mappings: settings.mappings,
-    maintenance: settings.maintenance,
+    account_error_cooldown_minutes:settings.account_error_cooldown_minutes,
+    request_cooldown_seconds:settings.request_cooldown_seconds,
+    mappings: (settings.mappings||[]).map((mapping)=>({...mapping,service_accounts:mapping.service_accounts||[],exclude:mapping.exclude||[],error_rules:mapping.error_rules||[],rclone_options:mapping.rclone_options||{}})),
+    maintenance: (settings.maintenance||[]).map((task)=>({...task,source:{...task.source,service_accounts:task.source.service_accounts||[]},targets:(task.targets||[]).map((target)=>({...target,service_accounts:target.service_accounts||[]})),exclude:task.exclude||[],rclone_options:task.rclone_options||{}})),
     minimum_age_seconds: settings.minimum_age_seconds,
     max_attempts: settings.max_attempts,
     active_hours: settings.active_hours,
@@ -33,7 +37,8 @@ function tuning(settings: NonNullable<Result["settings"]>): Policy {
   };
 }
 
-export function TransferSettingsView({ serverId, isAdmin, user, onDirtyChange, toast }: {
+export function TransferSettingsView({ serverId, isAdmin, user, onDirtyChange, toast, accountRevision=0 }: {
+  accountRevision?: number;
   serverId: string;
   isAdmin: boolean;
   user: User;
@@ -67,7 +72,7 @@ export function TransferSettingsView({ serverId, isAdmin, user, onDirtyChange, t
   if (!isAdmin || !serverId) return <div className="card">{t("transfers.admin_only")}</div>;
   if (error && !settings) return <p className="err-banner" role="alert">{error}</p>;
   if (result && !settings) return <div className="card form-section"><h3>{t("transfers.heading")}</h3><p>{t("transfers.configure")}</p></div>;
-  if (!settings || !draft) return <div className="card" role="status">{t("transfers.loading")}</div>;
+  if (!settings || !draft) return <LoadingState />;
   const rates = draft.stream_limits ?? [];
   const editable = result?.editable && !saving;
   const update = (patch: Partial<Policy>) => {setError("");setDraft((value) => value && ({ ...value, ...patch }));};
@@ -106,7 +111,7 @@ export function TransferSettingsView({ serverId, isAdmin, user, onDirtyChange, t
           onChange={(max_attempts) => update({ max_attempts })} /></label>
       </div>
       <div className="field-grid">
-        {([['stall_timeout_seconds',86400],['quota_cooldown_minutes',43200]] as const).map(([field,max])=><label className="field" key={field}><span className="field-label-row">{t(`transfers.${field}`)}<InfoPopover text={t(`transfers.${field}_help`)}/></span><NumberStepper value={draft[field]} min={field === "quota_cooldown_minutes" ? 1 : 0} max={max} disabled={!editable} ariaLabel={t(`transfers.${field}`)} onChange={(value)=>update({[field]:value})}/></label>)}
+        {([['stall_timeout_seconds',86400],['quota_cooldown_minutes',43200],['account_error_cooldown_minutes',43200],['request_cooldown_seconds',3600]] as const).map(([field,max])=><label className="field" key={field}><span className="field-label-row">{t(`transfers.${field}`)}<InfoPopover text={t(`transfers.${field}_help`)}/></span><NumberStepper value={draft[field]} min={field === "stall_timeout_seconds" ? 0 : 1} max={max} disabled={!editable} ariaLabel={t(`transfers.${field}`)} onChange={(value)=>update({[field]:value})}/></label>)}
       </div>
       <Checkbox checked={draft.ignore_local_streams} disabled={!editable} label={t("transfers.ignore_local_streams")} onChange={(ignore_local_streams)=>update({ignore_local_streams})}/>
       <Checkbox checked={draft.active_hours != null} disabled={!editable} label={t("transfers.active_hours")}
@@ -121,6 +126,7 @@ export function TransferSettingsView({ serverId, isAdmin, user, onDirtyChange, t
         </label>)}
       </div>
     </section>
+    <TransferAccounts serverId={serverId} revision={accountRevision}/>
     <section className="card form-section">
       <div className="field-label-row"><h3>{t("transfers.bandwidth")}</h3><InfoPopover text={t("transfers.bandwidth_help")} /></div>
       {(settings.download_clients ?? []).map((client) => <div className="priority-row" key={client.name}>

@@ -1,3 +1,4 @@
+import { ConfirmModal } from "./Controls";
 import { useState } from "react";
 import { RotateCcw } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -20,30 +21,22 @@ export async function resetDemo() {
   throw new Error("Demo reset timed out");
 }
 
-export function DemoResetButton() {
+export function DemoResetButton({login = false}: {login?: boolean}) {
   const { t } = useTranslation();
+  const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   return (
+    <>
     <span className="demo-reset-action">
       <button
         type="button"
         className="btn btn-xs btn-primary"
         disabled={busy}
-        onClick={async () => {
-          setBusy(true);
-          setError("");
-          try {
-            await resetDemo();
-            window.location.reload();
-          } catch {
-            setError(t("auth.demo_reset_failed"));
-            setBusy(false);
-          }
-        }}
+        onClick={() => setConfirm(true)}
       >
         <RotateCcw size={12} />
-        {t("auth.demo_reset_now")}
+        {t(login ? "auth.demo_reset_login" : "auth.demo_reset_now")}
       </button>
       {error && (
         <span className="small" role="alert">
@@ -51,5 +44,19 @@ export function DemoResetButton() {
         </span>
       )}
     </span>
+    <ConfirmModal open={confirm} title={t("auth.demo_reset_login")} message={t("auth.demo_reset_confirm")} confirmLabel={t("auth.demo_reset_login")} busy={busy} onCancel={() => setConfirm(false)} onConfirm={async () => {
+          setBusy(true);
+          setError("");
+          try {
+            await resetDemo();
+            window.location.reload();
+          } catch {
+            setConfirm(false);
+            setError(t("auth.demo_reset_failed"));
+            setBusy(false);
+          }
+
+    }} />
+    </>
   );
 }

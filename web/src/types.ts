@@ -113,7 +113,7 @@ export interface LibrarySummary {
 }
 
 export interface MediaItem {
-  transfer?: {status:string;total:number};
+  transfer?: import("./generated/openapi").components["schemas"]["MediaTransferState"];
   server_id: string;
   key: string;
   rating_key: string;
@@ -211,6 +211,9 @@ export interface ScannerConfig {
 }
 
 export interface UploadJob {
+  account?: string;
+ item_key?: string;
+ attempts: number;
   id: number;
   kind: string;
   title: string;
@@ -225,12 +228,13 @@ export interface UploadJob {
 }
 
 export interface UploadState {
+  accounts_version?: number;
   enabled: boolean;
   paused: boolean;
   demo?: boolean;
   backfill?: boolean;
   summary?: { waiting: number; pending: number; active: number; failed: number; completed: number; pending_bytes: number };
-  active?: { id: number; title?: string; kind?: string; total_bytes?: number; bytes: number; speed: number; eta?: number };
+  active?: { account?: string; id: number; title?: string; kind?: string; total_bytes?: number; bytes: number; speed: number; eta?: number };
 }
 
 export interface ServerStatus {
@@ -313,6 +317,7 @@ export interface APIKeyRecord {
 }
 
 export interface GroupRow {
+ transfer?: MediaItem["transfer"];
   library: string;
   kind: string;
   group_title: string;

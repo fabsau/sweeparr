@@ -1,8 +1,8 @@
+import { RowOrderControls, useRowReorder } from "./RowReorder";
+import { SectionHeader } from "./SectionHeader";
 import { useTablePreference } from "../utils/tablePreferences";
 import { useEffect, useState } from "react";
 import {
-  ArrowDown,
-  ArrowUp,
   ArrowUpToLine,
   Check,
   GripVertical,
@@ -113,8 +113,6 @@ export function ActivityOperations({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
-  const [drag, setDrag] = useState<string | null>(null);
-  const [over, setOver] = useState<string | null>(null);
   const text = useTableText(() => setPage(1));
   const params = new URLSearchParams({
     view,
@@ -360,7 +358,7 @@ export function ActivityOperations({
           {
             id: "actions",
             label: t("explorer.col.actions"),
-            width: 140,
+            width: 230,
             tablet: true,
           },
         ]
@@ -379,7 +377,6 @@ export function ActivityOperations({
   const manual = rows.filter(
     (row) =>
       row.operation === "analysis" &&
-      row.priority > 0 &&
       row.status !== "active",
   );
   const canReorder =
@@ -388,6 +385,7 @@ export function ActivityOperations({
     !activeFilters &&
     page === 1 &&
     manual.length > 1;
+  const rowOrder = useRowReorder(manual.map((row) => row.id), canReorder && !busy, (from, to) => { void reorder(from, to); });
   async function reorder(from: string, to: string) {
     const next = moveEntry(
       manual,
@@ -412,6 +410,7 @@ export function ActivityOperations({
   function rowActions(row: ActivityRow) {
     return (
       <div className="action-group">
+        {canReorder && row.operation === "analysis" && row.status !== "active" && <RowOrderControls title={title(row)} index={manual.findIndex((entry) => entry.id === row.id)} count={manual.length} disabled={busy} onMove={(direction) => {const index = manual.findIndex((entry) => entry.id === row.id); void reorder(row.id, manual[index + direction].id);}} />}
         {row.operation === "analysis" &&
           view === "queue" &&
           row.status !== "active" && (
@@ -478,9 +477,9 @@ export function ActivityOperations({
       className="card form-section"
       aria-label={t(view === "queue" ? "queue.tab_queue" : "queue.tab_history")}
     >
-      <div className="section-head-row"><div className="field-label-row"><h3>{t(view==="history"?"queue.tab_history":"queue.tab_queue")}</h3><InfoPopover text={t(view==="history"?"operation.history_help":"queue.list.tip")}/></div>
-        {view==="history" && canScan && <button type="button" className="btn btn-sm btn-danger" disabled={busy || !total} onClick={()=>setConfirmClear(true)}><Trash2 size={13}/>{t("queue.clear_history")}</button>}
-      </div>
+      <SectionHeader title={t(view === "history" ? "queue.tab_history" : "queue.tab_queue")} help={t(view === "history" ? "operation.history_help" : "queue.list.tip")} actions={
+        view === "history" && canScan ? <button type="button" className="btn btn-sm btn-danger" disabled={busy || !total} onClick={() => setConfirmClear(true)}><Trash2 size={13}/>{t("queue.clear_history")}</button> : undefined
+      } />
       <div className="explorer-toolbar">
         <input
           type="search"
@@ -569,9 +568,8 @@ export function ActivityOperations({
           <tbody>
             {rows.map((row) => {
               const draggable =
-                canReorder &&
-                table.canDrag &&
-                row.priority > 0 &&
+                rowOrder.canDrag &&
+                row.operation === "analysis" &&
                 row.status !== "active";
               const active =
                 row.operation !== "analysis" &&
@@ -584,83 +582,17 @@ export function ActivityOperations({
                     Math.round((active.bytes * 100) / active.total_bytes),
                   )
                 : undefined;
-              const manualIndex = manual.findIndex(
-                (item) => item.id === row.id,
-              );
               return (
-                <tr
-                  key={row.id}
-                  {...selection.rowProps(row)}
-                  draggable={draggable}
-                  className={`${selection.rowProps(row).className || ""} ${draggable ? "row-draggable" : ""} ${over === row.id ? "drop-before" : ""}`}
-                  onDragStart={(event) => {
-                    if (!draggable) return;
-                    setDrag(row.id);
-                    event.dataTransfer.effectAllowed = "move";
-                    event.dataTransfer.setData("text/plain", row.id);
-                  }}
-                  onDragOver={(event) => {
-                    if (drag && draggable) {
-                      event.preventDefault();
-                      setOver(row.id);
-                    }
-                  }}
-                  onDragEnd={() => {
-                    setDrag(null);
-                    setOver(null);
-                  }}
-                  onDrop={(event) => {
-                    if (drag && draggable) {
-                      event.preventDefault();
-                      void reorder(drag, row.id);
-                    }
-                    setDrag(null);
-                    setOver(null);
-                  }}
-                >
+                <tr key={row.id} {...selection.rowProps(row)} {...rowOrder.rowProps(row.id)}
+                  className={`${selection.rowProps(row).className || ""} ${rowOrder.rowProps(row.id).className}`}>
                   {table.cells({
                     select: selection.cell(row, title(row)),
                     position: (
                       <td key="position">
                         <span className="field-label-row">
-                          {draggable && <GripVertical size={12} />}{" "}
+                          {draggable && <GripVertical size={14} />}{" "}
                           {row.priority || "—"}
-                          {canReorder && manualIndex >= 0 && (
-                            <span className="queue-order-buttons">
-                              <button
-                                type="button"
-                                disabled={busy || manualIndex === 0}
-                                aria-label={t("operation.move_up", {
-                                  title: title(row),
-                                })}
-                                onClick={() =>
-                                  void reorder(
-                                    row.id,
-                                    manual[manualIndex - 1].id,
-                                  )
-                                }
-                              >
-                                <ArrowUp size={12} />
-                              </button>
-                              <button
-                                type="button"
-                                disabled={
-                                  busy || manualIndex === manual.length - 1
-                                }
-                                aria-label={t("operation.move_down", {
-                                  title: title(row),
-                                })}
-                                onClick={() =>
-                                  void reorder(
-                                    row.id,
-                                    manual[manualIndex + 1].id,
-                                  )
-                                }
-                              >
-                                <ArrowDown size={12} />
-                              </button>
-                            </span>
-                          )}
+
                         </span>
                       </td>
                     ),
@@ -699,10 +631,10 @@ export function ActivityOperations({
                       <td key="status">
                         <div className="field-label-row">
                           <OperationStatus status={row.status} />
-                          {row.detail && (
+                          {(row.detail || row.status === "waiting") && (
                             <InfoPopover
                               title={t("queue.col_info")}
-                              text={row.detail}
+                              text={row.detail || t("operation.waiting_analysis")}
                               warning={
                                 row.status === "failed" ||
                                 row.status === "retry"
@@ -710,11 +642,6 @@ export function ActivityOperations({
                             />
                           )}
                         </div>
-                        {row.status === "waiting" && (
-                          <span className="activity-row-stage">
-                            {t("operation.waiting_analysis")}
-                          </span>
-                        )}
                         {active && (
                           <div className="activity-progress">
                             <div

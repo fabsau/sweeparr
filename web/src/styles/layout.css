@@ -752,3 +752,29 @@ input:disabled, input[readonly], textarea:disabled, textarea[readonly], select:d
 .engine-task-menu summary { list-style:none; cursor:pointer; }
 .engine-task-menu summary::-webkit-details-marker { display:none; }
 .engine-task-menu > div { padding-left:10px; }
+
+/* Shared navigation feedback stays out of normal layout flow during transitions. */
+.page-loading { min-height: 240px; display: flex; align-items: center; justify-content: center; gap: 10px; color: var(--muted); font-size: 0.85rem; }
+.page-loading-overlay { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); min-height: 0; z-index: 80; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); box-shadow: var(--shadow-sm); pointer-events: none; }
+.loading-pulse { display: inline-flex; gap: 4px; }
+.loading-pulse i { width: 4px; height: 4px; border-radius: 50%; background: currentColor; animation: loading-breathe 1.8s ease-in-out infinite; }
+.loading-pulse i:nth-child(2) { animation-delay: 0.15s; }
+.loading-pulse i:nth-child(3) { animation-delay: 0.3s; }
+@keyframes loading-breathe { 0%, 80%, 100% { opacity: 0.25; } 40% { opacity: 0.8; } }
+@media (prefers-reduced-motion: reduce) { .loading-pulse i { animation: none; opacity: 0.5; } }
+.activity-section-head { min-height: 34px; }
+.activity-section-head h3 { margin: 0; font-size: 1rem; line-height: 1.4; }
+.row-order-buttons { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.row-draggable { cursor: grab; }
+.row-draggable:active { cursor: grabbing; }
+.row-draggable.dragging { opacity: 0.45; }
+.release-channel-controls { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+
+.engine-metric-queued .engine-metric-icon { color: var(--purple-ink); }
+
+.media-transfer-state { flex-wrap: wrap; }
+.media-transfer-job { padding-block: 10px; border-top: 1px solid var(--border); display: grid; gap: 6px; overflow-wrap: anywhere; }
+
+.account-status-list { display: grid; gap: 8px; }
+.account-status-detail { display: grid; min-width: 0; gap: 4px; overflow-wrap: anywhere; }
+.account-status-row .field-label-row { flex-wrap: wrap; }

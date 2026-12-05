@@ -1,3 +1,4 @@
+import { comparableSettings } from "../utils/settings";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FolderSearch, Plus, Save, Trash2 } from "lucide-react";
@@ -9,15 +10,6 @@ import { Checkbox, ConfirmModal, InfoPopover, NumberStepper, SelectMenu } from "
 import { AddPlexServer } from "../components/AddPlexServer";
 import { LibrariesAndCapsCard, MediaServersCard } from "../components/ServerSettingsSection";
 import type { PathCheckResult, PathMapping, ScannerConfig, SecuritySettings, ServerStatus, ServerSummary, User, SettingsCategory } from "../types";
-
-function stripInstantFields(c: ScannerConfig): Omit<ScannerConfig, "theme" | "accent_color"> {
-  const { theme: _t, accent_color: _a, ...rest } = c;
-  return {
-    ...rest,
-    path_mappings: (rest.path_mappings || []).map((m) => ({ remote: m.remote, local: m.local })),
-    arr_path_mappings: (rest.arr_path_mappings || []).map((m) => ({ remote: m.remote, local: m.local })),
-  };
-}
 
 export function SettingsView({
   serverId,
@@ -103,7 +95,7 @@ export function SettingsView({
     return () => window.removeEventListener("sweeparr:update-preference", handleUpdate);
   }, []);
 
-  const cfgDirty = JSON.stringify(stripInstantFields(cfg)) !== JSON.stringify(stripInstantFields(savedCfg));
+  const cfgDirty = comparableSettings(cfg, status.libraries.map((library) => library.title)) !== comparableSettings(savedCfg, status.libraries.map((library) => library.title));
   const secDirty =
     isAdmin &&
     (secDraft.session_ip_binding !== secSaved.session_ip_binding ||

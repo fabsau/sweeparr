@@ -1,3 +1,4 @@
+import { SectionHeader } from "../components/SectionHeader";
 import { IncomingOperations } from "../components/IncomingOperations";
 import { useTablePreference } from "../utils/tablePreferences";
 import { useEffect, useState } from "react";
@@ -195,7 +196,7 @@ function ActivityRecords({
     ...(!logs && canScan ? [selection.column] : []),
     {
       id: "time",
-      label: t(logs ? "logs.col_time" : "queue.col_blocklisted_at"),
+      label: t("logs.col_time"),
       width: 180,
       tablet: true,
       sort: sortBy(logs ? "ts" : "blocklisted", "desc"),
@@ -319,9 +320,7 @@ function ActivityRecords({
   );
   return (
     <section className="card form-section">
-      <div className="section-head-row">
-        <div className="field-label-row"><h3>{t(logs?"nav.logs":"queue.tab_blocklist")}</h3><InfoPopover text={t(logs?"logs.entries.tip":"queue.blocklist.tip")}/></div>
-        <div className="action-group">
+      <SectionHeader title={t(logs ? "nav.logs" : "queue.tab_blocklist")} help={t(logs ? "logs.entries.tip" : "queue.blocklist.tip")} actions={<>
           <button type="button" className="btn btn-sm" onClick={refreshed}>
             <RefreshCw size={13} />
             {t("logs.refresh")}
@@ -337,8 +336,7 @@ function ActivityRecords({
               {t(logs ? "logs.clear" : "queue.clear_blocklist")}
             </button>
           )}
-        </div>
-      </div>
+</>} />
       <div className="explorer-toolbar">
         <input
           type="search"

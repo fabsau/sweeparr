@@ -1,3 +1,4 @@
+import { MediaTransferStatus } from "./MediaTransferStatus";
 import { OperationStatus } from "./OperationStatus";
 import { withFeedback } from "../utils/actions";
 import { useEffect, useState, type RefObject } from "react";
@@ -606,6 +607,7 @@ export function MediaExplorer({
                         <td key="progress" className="tabular-nums">
                           {fmtNum(g.complete)} / {fmtNum(g.total)} (
                           {fmtNum(g.remaining)} {t("cap.left")})
+                          {g.transfer && <MediaTransferStatus state={g.transfer} serverId={serverId} canScan={canScan} onChanged={()=>{void loadExplorer();onRefreshStatus();}}/>}
                         </td>
                       ),
                       size: (
@@ -843,9 +845,7 @@ export function MediaExplorer({
                                   <span className="activity-row-stage">
                                     {t("operation.kind.upload")}
                                   </span>
-                                  <OperationStatus
-                                    status={it.transfer.status}
-                                  />
+                                  <MediaTransferStatus state={it.transfer} serverId={serverId} itemKey={it.key} canScan={canScan} onChanged={()=>{void loadExplorer();onRefreshStatus();}}/>
                                 </div>
                               )}
                             </div>

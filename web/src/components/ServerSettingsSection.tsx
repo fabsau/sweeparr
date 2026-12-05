@@ -1,10 +1,12 @@
+import { libraryOrder } from "../utils/settings";
+import { RowOrderControls, useRowReorder } from "./RowReorder";
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowDown, ArrowUp, ArrowLeftRight, ClipboardCheck, FolderSearch, GripVertical, Wifi, X } from "lucide-react";
+import { ArrowLeftRight, ClipboardCheck, FolderSearch, GripVertical, Wifi, X } from "lucide-react";
 import { serverApi } from "../api";
 import { useLocaleFormat } from "../utils/format";
 import { Checkbox, InfoPopover } from "./Controls";
-import { moveEntry, useMediaMatch } from "./DataTable";
+import { moveEntry } from "./DataTable";
 import { CAP_DEFS } from "./MediaExplorer";
 import type { LibrarySummary, ScannerConfig, ServerSummary } from "../types";
 
@@ -337,18 +339,12 @@ export function LibrariesAndCapsCard({
 }) {
   const { t } = useTranslation();
   const { fmtNum } = useLocaleFormat();
-  const desktop = useMediaMatch("(min-width: 1051px) and (pointer: fine)");
-  const canDrag = canScan && desktop;
-  const [dragLib, setDragLib] = useState<string | null>(null);
-  const [dragOverLib, setDragOverLib] = useState<string | null>(null);
-
   const sortedCapDefs = [...CAP_DEFS].sort((a, b) => t(a.labelKey).localeCompare(t(b.labelKey)));
 
-  const orderedLibs = [...libraries].sort((a, b) => {
-    const ia = cfg.library_priority.indexOf(a.title);
-    const ib = cfg.library_priority.indexOf(b.title);
-    return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
-  });
+  const names = libraryOrder(cfg.library_priority, libraries.map((lib) => lib.title));
+  const orderedLibs = names.map((name) => libraries.find((lib) => lib.title === name)!);
+  const reorder = useRowReorder(names, canScan, reorderLib);
+  const canDrag = reorder.canDrag;
 
   function toggleLib(title: string) {
     onChangeCfg((prev) => {
@@ -362,7 +358,6 @@ export function LibrariesAndCapsCard({
     if (from === to) return;
     const names = moveEntry(orderedLibs.map((lib) => lib.title), from, to);
     onChangeCfg((prev) => ({ ...prev, library_priority: names }));
-    setDragLib(null);
   }
 
   function getLibCaps(lib: LibrarySummary): string[] {
@@ -397,39 +392,10 @@ export function LibrariesAndCapsCard({
           const kind = lib.kind || "movie";
           const applicableCaps = sortedCapDefs.filter((c) => c.kinds.includes(kind));
           const activeCaps = getLibCaps(lib);
-          const origin = orderedLibs.findIndex((entry) => entry.title === dragLib);
-          const target = origin !== -1 && origin !== idx && dragOverLib === lib.title
-            ? origin < idx ? "drop-after" : "drop-before" : "";
+          const dragProps = reorder.rowProps(lib.title);
           return (
-            <div
-              key={lib.title}
-              className={`priority-row ${dragLib === lib.title ? "dragging" : ""} ${target}`}
-              style={{ flexDirection: "column", alignItems: "stretch", gap: 8, cursor: canDrag ? "grab" : "default" }}
-              draggable={canDrag}
-              onDragStart={(e) => {
-                setDragLib(lib.title);
-                e.dataTransfer.effectAllowed = "move";
-                e.dataTransfer.setData("text/plain", lib.title);
-              }}
-              onDragOver={(e) => {
-                if (!canDrag || !dragLib) return;
-                e.preventDefault();
-                e.dataTransfer.dropEffect = "move";
-                if (dragOverLib !== lib.title) setDragOverLib(lib.title);
-              }}
-              onDragLeave={() => {
-                if (dragOverLib === lib.title) setDragOverLib(null);
-              }}
-              onDrop={(e) => {
-                e.preventDefault();
-                setDragOverLib(null);
-                if (dragLib) reorderLib(dragLib, lib.title);
-              }}
-              onDragEnd={() => {
-                setDragLib(null);
-                setDragOverLib(null);
-              }}
-            >
+            <div key={lib.title} {...dragProps} className={`priority-row ${dragProps.className}`}
+              style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}>
               <div className="section-head-row">
                 <div className="action-group" style={{ gap: 10 }}>
                   {canDrag && <GripVertical size={14} className="muted" aria-hidden="true" />}
@@ -443,16 +409,8 @@ export function LibrariesAndCapsCard({
                 </div>
                 <div className="action-group">
                   <span className="badge st-paused">#{fmtNum(idx + 1)}</span>
-                  <button type="button" className="btn btn-ghost btn-xs"
-                    aria-label={t("table.column_up", { column: lib.title })} disabled={!canScan || idx === 0}
-                    onClick={() => reorderLib(lib.title, orderedLibs[idx - 1].title)}>
-                    <ArrowUp size={14} aria-hidden="true" />
-                  </button>
-                  <button type="button" className="btn btn-ghost btn-xs"
-                    aria-label={t("table.column_down", { column: lib.title })} disabled={!canScan || idx === orderedLibs.length - 1}
-                    onClick={() => reorderLib(lib.title, orderedLibs[idx + 1].title)}>
-                    <ArrowDown size={14} aria-hidden="true" />
-                  </button>
+                  <RowOrderControls title={lib.title} index={idx} count={orderedLibs.length} disabled={!canScan}
+                    onMove={(direction) => reorderLib(lib.title, orderedLibs[idx + direction].title)} />
                 </div>
               </div>
               <div className="action-group" style={{ paddingLeft: 24, gap: 12, flexWrap: "wrap" }}>

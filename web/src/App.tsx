@@ -1,6 +1,7 @@
+import { LoadingState } from "./components/LoadingState";
 import { DemoResetButton } from "./components/DemoResetButton";
 import { enableInstalledApp } from "./pwa";
-import { Component, Suspense, lazy, useCallback, useEffect, useState, type MouseEvent, type ReactNode } from "react";
+import { Component, Suspense, lazy, useTransition, useCallback, useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Activity,
@@ -153,6 +154,7 @@ function AppInner() {
   const [activityTab, setActivityTab] = useState<ActivityTab>(() =>
     typeof window !== "undefined" ? activityTabFromPathname(window.location.pathname) : "queue"
   );
+  const [navigating, startNavigation] = useTransition();
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [versionInfo, setVersionInfo] = useState<VersionInfo | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
@@ -271,7 +273,7 @@ function AppInner() {
 
   useEffect(() => {
     const onPop = () => {
-      setView(viewFromPathname(window.location.pathname));
+      startNavigation(() => setView(viewFromPathname(window.location.pathname)));
       setSettingsCategory(settingsCategoryFromPathname(window.location.pathname));
       setActivityTab(activityTabFromPathname(window.location.pathname));
     };
@@ -332,7 +334,7 @@ function AppInner() {
   }
 
   function navigateToActivity(tab:"queue"|"history",operation="",status="") {
-    setActivityTab(tab);setHasUnsavedChanges(false);setMobileMenuOpen(false);setView("queue");
+    setActivityTab(tab);setHasUnsavedChanges(false);setMobileMenuOpen(false);startNavigation(() => setView("queue"));
     const query=new URLSearchParams();if(operation)query.set("operation",operation);if(status)query.set("status",status);
     window.history.pushState({view:"queue",tab},"",`/activity/${tab}${query.size?`?${query}`:""}`);
   }
@@ -352,8 +354,7 @@ function AppInner() {
     const commit = () => {
       setHasUnsavedChanges(false);
       setMobileMenuOpen(false);
-      setView(next);
-      if(category) setSettingsCategory(category);
+      startNavigation(() => {setView(next); if(category) setSettingsCategory(category);});
       const targetPath = next === "queue" ? `/activity/${activityTab}` : next === "settings" ? `/settings/${category || settingsCategory}` : VIEW_PATHS[next];
       if (window.location.pathname !== targetPath) {
         window.history.pushState({ view: next }, "", targetPath);
@@ -462,7 +463,7 @@ function AppInner() {
   if (!authStatus) {
     return (
       <main className="auth-shell muted" role="status" aria-live="polite">
-        {t("loading.app")}
+        <LoadingState />
       </main>
     );
   }
@@ -482,7 +483,7 @@ function AppInner() {
   if (authStatus.user.must_change_password || authStatus.user.enrollment_required) {
     return <main className="auth-shell"><div className="security-setup">
       <h1>{t("account.policy_notice_title")}</h1>
-      <Suspense fallback={<div>{t("app.loading")}</div>}><AccountView user={authStatus.user} authenticationPolicy={authStatus.authentication_policy}
+      <Suspense fallback={<LoadingState />}><AccountView user={authStatus.user} authenticationPolicy={authStatus.authentication_policy}
         oidcEnabled={authStatus.oidc_enabled} onUserRefresh={async () => { const next = await refreshAuth(); if (next.authenticated && !next.user?.enrollment_required && !next.user?.must_change_password) await refreshServers(); }} toast={toast} /></Suspense>
       <button type="button" className="btn btn-ghost" onClick={async () => { await api("/api/auth/logout","POST"); await refreshAuth(); }}>{t("sidebar.sign_out")}</button>
     </div></main>;
@@ -799,8 +800,9 @@ function AppInner() {
               onClick={(event)=>navigateTo(target,event)}>{t(key)}</a>)}
           </nav>
         )}
-        {!status && servers.length > 0 && (view === "overview" || view === "settings") && <div className="card form-section" role="status">{t("loading.app")}</div>}
-        <Suspense fallback={<div className="card" role="status">{t("loading.app")}</div>}>
+        {!status && servers.length > 0 && (view === "overview" || view === "settings") && <LoadingState />}
+        {navigating && <LoadingState overlay />}
+        <Suspense fallback={<LoadingState />}>
           {view === "overview" && status && (
             <OverviewView
               key={serverId}
@@ -836,7 +838,7 @@ function AppInner() {
             />
           )}
           {view === "transfer-settings" && (
-            <TransferSettingsView user={authStatus.user} key={serverId} serverId={serverId} isAdmin={isAdmin} onDirtyChange={setHasUnsavedChanges} toast={toast} />
+            <TransferSettingsView accountRevision={status?.uploads?.accounts_version ?? 0} user={authStatus.user} key={serverId} serverId={serverId} isAdmin={isAdmin} onDirtyChange={setHasUnsavedChanges} toast={toast} />
           )}
           {view === "settings" && status && (
             <SettingsView

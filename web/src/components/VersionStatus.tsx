@@ -1,11 +1,12 @@
+import { GitHubIcon } from "./GitHubIcon";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ExternalLink, RefreshCw } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { api } from "../api";
 import type { VersionInfo } from "../types";
 import { useLocaleFormat } from "../utils/format";
 import { safeExternalURL } from "../utils/sanitize";
-import { Checkbox, SelectMenu } from "./Controls";
+import { InfoPopover, MultiSelectFilter, SelectMenu } from "./Controls";
 import { ModalShell } from "./Modals";
 
 type ReleaseNotesEntry = {
@@ -74,9 +75,17 @@ export function VersionStatus({
   const [history, setHistory] = useState<ReleaseNotesEntry[]>([]);
   const [historyError, setHistoryError] = useState(false);
   const [selectedVersion, setSelectedVersion] = useState("");
-  const [includePrereleases, setIncludePrereleases] = useState(false);
-  const [channel, setChannel] = useState("stable");
-  const historyChannel = includePrereleases ? channel : "stable";
+  const [channels, setChannels] = useState<string[]>(() => {
+    try {
+      const stored: unknown = JSON.parse(localStorage.getItem("sweeparr.release-note-channels") || "null");
+      if (Array.isArray(stored)) return ["stable", "nightly", "dev"].filter((channel) => stored.includes(channel));
+    } catch { /* Storage is optional. */ }
+    return ["stable"];
+  });
+  const channelKey = channels.join(",");
+  useEffect(() => {
+    try { localStorage.setItem("sweeparr.release-note-channels", JSON.stringify(channels)); } catch { /* Storage is optional. */ }
+  }, [channelKey]);
   const [historyRevision, refreshHistory] = useState(0);
   const close = useCallback(() => setOpen(false), []);
   const enabled = Boolean(info.update_check_enabled);
@@ -97,15 +106,20 @@ export function VersionStatus({
     if (!open || !verified || !canManage) return;
     let active = true;
     setHistoryError(false);
-    void api<ReleaseNotesEntry[]>(`/api/admin/update-check/history?channel=${historyChannel}`).then((entries) => {
-      if (active) { setHistory(entries.slice(0, 10)); setSelectedVersion(entries[0]?.version || ""); }
-    }).catch(() => {
-      if (active) setHistoryError(true);
+    setHistory([]);
+    void Promise.allSettled(channels.map((channel) => api<ReleaseNotesEntry[]>(`/api/admin/update-check/history?channel=${channel}`))).then((results) => {
+      if (!active) return;
+      const entries = results.flatMap((result) => result.status === "fulfilled" ? result.value : []);
+      const unique = [...new Map(entries.map((entry) => [entry.version, entry])).values()]
+        .sort((a, b) => (Date.parse(b.published_at || "") || 0) - (Date.parse(a.published_at || "") || 0) || b.version.localeCompare(a.version, undefined, {numeric: true}));
+      setHistory(unique);
+      setSelectedVersion((previous) => unique.some((entry) => entry.version === previous) ? previous : unique[0]?.version || "");
+      setHistoryError(results.some((result) => result.status === "rejected"));
     });
     return () => { active = false; };
-  }, [open, verified, canManage, historyRevision, historyChannel]);
+  }, [open, verified, canManage, historyRevision, channelKey]);
   const latest: ReleaseNotesEntry = { ...info, version: info.latest_version };
-  const entry = history.find((release) => release.version === selectedVersion) ?? (historyChannel === "stable" ? latest : history[0]) ?? {version: ""};
+  const entry = history.find((release) => release.version === selectedVersion) ?? (channels.includes("stable") ? latest : history[0]) ?? {version: ""};
   const published = entry.published_at && !entry.published_at.startsWith("0001")
     ? fmtDateTime(Date.parse(entry.published_at) / 1000) : "";
   const checked = info.checked_at ? fmtDateTime(Date.parse(info.checked_at) / 1000) : "";
@@ -163,7 +177,7 @@ export function VersionStatus({
           {error && <div className="err-banner" role="alert">{error}</div>}
           {canManage && (
             <div className="updates-actions">
-              <button type="button" className={`btn btn-sm ${enabled ? "btn-ghost" : "btn-primary"}`} disabled={busy} onClick={() => void change(!enabled)}>
+              <button type="button" className="btn btn-sm btn-primary" disabled={busy} onClick={() => void change(!enabled)}>
                 {t(enabled ? "updates.disable" : "updates.enable")}
               </button>
               <button type="button" className="btn btn-sm btn-ghost" disabled={busy || !enabled} onClick={() => void change()}>
@@ -177,10 +191,12 @@ export function VersionStatus({
                 <h4>{t("updates.changelog")}</h4>
                 {published && <span className="small muted">{published}</span>}
               </div>
-              <div className="action-group release-channel-controls">
-                <Checkbox checked={includePrereleases} label={t("updates.include_prereleases")} onChange={setIncludePrereleases} />
-                {includePrereleases && <SelectMenu compact ariaLabel={t("updates.channel")} value={channel} onChange={(value) => {setHistory([]); setSelectedVersion("");setChannel(value);}}
-                  options={["stable", "nightly", "dev"].map((value) => ({value, label: t(`updates.${value}_badge`)}))} />}
+              <div className="release-channel-controls">
+                <span className="field-label-row">{t("updates.channels")}<InfoPopover text={t("updates.channels_help")} /></span>
+                <MultiSelectFilter label={t("updates.channels")} selected={channels} allowClear={false}
+                  displayValue={channels.length ? channels.map((channel) => t(`updates.${channel}_badge`)).join(", ") : t("updates.no_channels")}
+                  onChange={(next) => setChannels(["stable", "nightly", "dev"].filter((channel) => next.includes(channel)))}
+                  options={["stable", "nightly", "dev"].map((value) => ({value, label: t(`updates.${value}_badge`)}))} />
               </div>
               {history.length > 0 && <SelectMenu ariaLabel={t("updates.history")} value={entry.version}
                 onChange={setSelectedVersion} options={history
@@ -188,7 +204,7 @@ export function VersionStatus({
               {historyError && <p className="muted small" role="status">{t("updates.history_unavailable")}</p>}
               {entry.changelog ? <ReleaseNotes text={entry.changelog} /> : <p className="muted small">{t("updates.no_notes")}</p>}
               {entry.version && link && <a className="btn btn-sm btn-ghost" href={link} target="_blank" rel="noopener noreferrer">
-                <ExternalLink size={14} aria-hidden="true" /> {t("updates.github")}
+                <GitHubIcon /> {t("updates.github")}
               </a>}
             </section>
           )}
