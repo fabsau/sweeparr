@@ -88,8 +88,30 @@ jobs:
       - name: Validate OpenAPI and verify generated frontend types
         run: npm --prefix scripts/openapi ci && npm --prefix scripts/openapi run check
 
+      - name: Verify container index validation
+        run: python3 -m unittest discover -s scripts/tests
+
       - name: Go Vet
         run: go vet ./...
+
+      - name: Install pinned rclone for local RC contract tests
+        run: |
+          set -euo pipefail
+          version=1.76.0
+          archive="rclone-v${version}-linux-amd64.zip"
+          directory="${RUNNER_TEMP}/rclone-contract"
+          mkdir -p "$directory"
+          cd "$directory"
+          curl --fail --silent --show-error --location --retry 3 --max-time 120 \
+            "https://downloads.rclone.org/v${version}/${archive}" -o "$archive"
+          curl --fail --silent --show-error --location --retry 3 --max-time 60 \
+            "https://downloads.rclone.org/v${version}/SHA256SUMS" -o SHA256SUMS
+          awk -v file="$archive" '$2 == file || $2 == "*" file { print }' SHA256SUMS > selected.sha256
+          test -s selected.sha256
+          sha256sum --check selected.sha256
+          unzip -q "$archive"
+          chmod 0755 "$directory/rclone-v${version}-linux-amd64/rclone"
+          echo "$directory/rclone-v${version}-linux-amd64" >> "$GITHUB_PATH"
 
       - name: Go Test (race)
         run: go test -race -count=1 ./...

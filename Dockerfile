@@ -38,7 +38,7 @@ ARG COMMIT=""
 ARG BUILD_DATE=""
 
 LABEL org.opencontainers.image.title="Sweeparr" \
-      org.opencontainers.image.description="Self-hosted Plex media analysis, Arr webhooks, and verified uploads" \
+      org.opencontainers.image.description="Sweeparr: self-hosted Plex media analysis, Sonarr/Radarr/Lidarr webhooks, and verified rclone uploads. Configure scanning, transfer policies, access and activity in one local web interface. Documentation and container setup: https://github.com/fabsau/sweeparr#readme" \
       org.opencontainers.image.url="https://github.com/fabsau/sweeparr" \
       org.opencontainers.image.source="https://github.com/fabsau/sweeparr" \
       org.opencontainers.image.documentation="https://github.com/fabsau/sweeparr#readme" \

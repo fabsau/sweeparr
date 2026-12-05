@@ -35,3 +35,6 @@ Thumbs.db
 
 # Local agent instructions
 /AGENTS.md
+
+# Python verification tools
+__pycache__/
