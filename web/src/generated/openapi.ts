@@ -72,6 +72,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/servers/{serverID}/groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read catalog with transfer state */
+        get: operations["get__api_servers_serverID_groups"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/servers/{serverID}/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read catalog with transfer state */
+        get: operations["get__api_servers_serverID_items"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/servers/{serverID}/uploads": {
         parameters: {
             query?: never;
@@ -483,6 +517,16 @@ export interface components {
             time: number;
             title: string;
         };
+        CatalogGroup: {
+            transfer?: components["schemas"]["MediaTransferState"];
+        } & {
+            [key: string]: unknown;
+        };
+        CatalogItem: {
+            transfer?: components["schemas"]["MediaTransferState"];
+        } & {
+            [key: string]: unknown;
+        };
         DownloadClient: {
             kind: string;
             name: string;
@@ -490,14 +534,50 @@ export interface components {
             url: string;
             username: string;
         };
+        MediaTransferState: {
+            bytes: number;
+            completed: number;
+            completed_bytes: number;
+            failed: number;
+            queued: number;
+            retry_at: number;
+            retrying: number;
+            running: number;
+            status: string;
+            total: number;
+            waiting: number;
+        };
         TransferErrorRule: {
             cooldown_minutes: number;
             count: number;
             pattern: string;
             window_seconds: number;
         };
+        TransferJob: {
+            attempts: number;
+            bytes: number;
+            can_retry: boolean;
+            created_at: number;
+            error?: string;
+            finished_at?: number;
+            id: number;
+            item_key?: string;
+            kind: string;
+            library: string;
+            next_at?: number;
+            path: string;
+            status: string;
+            task?: components["schemas"]["TransferTask"];
+            title: string;
+        };
+        TransferJobPage: {
+            items: components["schemas"]["TransferJob"][] | null;
+            total: number;
+        };
         TransferMapping: {
             after_upload_task: string;
+            /** @enum {string} */
+            analysis_mode: "required" | "none";
             check_interval_minutes: number;
             destination: string;
             error_rules: components["schemas"]["TransferErrorRule"][] | null;
@@ -705,9 +785,11 @@ export interface operations {
             };
         };
     };
-    get__api_servers_serverID_uploads: {
+    get__api_servers_serverID_groups: {
         parameters: {
-            query?: never;
+            query?: {
+                added_since?: "1h" | "24h" | "7d" | "30d";
+            };
             header?: never;
             path: {
                 serverID: string;
@@ -716,12 +798,81 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Upload jobs and matching row count */
+            /** @description Catalog with current file transfer state */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": {
+                        groups: components["schemas"]["CatalogGroup"][] | null;
+                        page: number;
+                        page_size: number;
+                        total: number;
+                        total_pages: number;
+                    };
+                };
+            };
+        };
+    };
+    get__api_servers_serverID_items: {
+        parameters: {
+            query?: {
+                added_since?: "1h" | "24h" | "7d" | "30d";
+            };
+            header?: never;
+            path: {
+                serverID: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Catalog with current file transfer state */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["CatalogItem"][] | null;
+                        page: number;
+                        page_size: number;
+                        total: number;
+                        total_pages: number;
+                    };
+                };
+            };
+        };
+    };
+    get__api_servers_serverID_uploads: {
+        parameters: {
+            query?: {
+                item_key?: string;
+                include_hidden?: string;
+                search?: string;
+                status?: string;
+                kind?: string;
+                page?: string;
+                page_size?: string;
+                sort?: string;
+            };
+            header?: never;
+            path: {
+                serverID: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Durable transfer jobs */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransferJobPage"];
+                };
             };
         };
     };

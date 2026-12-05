@@ -50,7 +50,7 @@ func TestSourceThresholdDrainsAndDoesNotBlockMaintenance(t *testing.T) {
 	if len(worker.eligibleUploadSources(cfg, now, next, draining)) != 0 {
 		t.Fatal("started below threshold")
 	}
-	if _, err := database.QueueUploadMaintenance("srv1", "copy", "replication", "slot"); err != nil {
+	if _, err := database.QueueUploadMaintenance("srv1", config.UploadMaintenance{Name: "copy", Kind: "replication"}, "slot"); err != nil {
 		t.Fatal(err)
 	}
 	job, err := database.AcquireUploadForSources("srv1", []string{})

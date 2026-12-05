@@ -31,6 +31,7 @@ export function MappingEditor({mappings, tasks, disabled, onChange}: {mappings: 
     {mappings.map((mapping,index) => <fieldset className="transfer-editor" key={index} disabled={disabled}>
       <legend>{t("transfers.mapping")} {index+1}</legend>
       <div className="field-grid">
+        <div className="field"><span className="field-label-row">{t("transfers.analysis_mode")}<InfoPopover text={t("transfers.analysis_mode_help")} /></span><SelectMenu ariaLabel={t("transfers.analysis_mode")} value={mapping.analysis_mode || "required"} disabled={disabled} options={["required", "none"].map((value) => ({value, label: t(`transfers.analysis_${value}`)}))} onChange={(value) => patch(index, {analysis_mode: value as Mapping["analysis_mode"]})} /></div>
         {([['start_size_gib',0,100000,.1],['check_interval_minutes',0,1440,1],['remove_empty_dir_depth',0,64,1]] as const).map(([field,min,max,step])=><label className="field" key={field}><span className="field-label-row">{t(`transfers.${field}`)}<InfoPopover text={t(`transfers.${field}_help`)}/></span><NumberStepper value={mapping[field]} min={min} max={max} step={step} disabled={disabled} ariaLabel={t(`transfers.${field}`)} onChange={(value)=>patch(index,{[field]:value})}/></label>)}
         <TextField label={t("transfers.source")} value={mapping.source} disabled={disabled} onChange={(source)=>patch(index,{source})} />
         <TextField label={t("transfers.remote")} value={mapping.remote} disabled={disabled} onChange={(remote)=>patch(index,{remote})} />
@@ -46,7 +47,7 @@ export function MappingEditor({mappings, tasks, disabled, onChange}: {mappings: 
       <div className="modal-actions"><button type="button" className="btn btn-sm btn-danger" onClick={()=>onChange(mappings.filter((_,pos)=>pos!==index))}><Trash2 size={14} />{t("queue.remove")}</button></div>
     </fieldset>)}
     <div className="modal-actions"><button type="button" className="btn btn-sm" disabled={disabled || mappings.length>=32}
-      onClick={()=>onChange([...mappings,{source:"",remote:"",destination:"",verified_remote_mount:"",service_accounts:[],exclude:[],start_size_gib:0,check_interval_minutes:1,remove_empty_dir_depth:0,unthrottled:false,rclone_options:{},error_rules:[],after_upload_task:""}])}><Plus size={14} />{t("transfers.add_mapping")}</button></div>
+      onClick={()=>onChange([...mappings,{analysis_mode:"required",source:"",remote:"",destination:"",verified_remote_mount:"",service_accounts:[],exclude:[],start_size_gib:0,check_interval_minutes:1,remove_empty_dir_depth:0,unthrottled:false,rclone_options:{},error_rules:[],after_upload_task:""}])}><Plus size={14} />{t("transfers.add_mapping")}</button></div>
   </div>;
 }
 

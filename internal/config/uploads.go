@@ -30,6 +30,7 @@ type UploadConfig struct {
 }
 
 type UploadMapping struct {
+	AnalysisMode         string            `yaml:"analysis_mode" json:"analysis_mode"`
 	AfterUploadTask      string            `yaml:"after_upload_task" json:"after_upload_task"`
 	StartSizeGiB         float64           `yaml:"start_size_gib" json:"start_size_gib"`
 	CheckIntervalMinutes int               `yaml:"check_interval_minutes" json:"check_interval_minutes"`
@@ -96,6 +97,12 @@ func (c *UploadConfig) Validate() error {
 	seen := map[string]bool{}
 	for i := range c.Mappings {
 		m := &c.Mappings[i]
+		if m.AnalysisMode == "" {
+			m.AnalysisMode = "required"
+		}
+		if m.AnalysisMode != "required" && m.AnalysisMode != "none" {
+			return fmt.Errorf("uploads.mappings[%d].analysis_mode must be required or none", i)
+		}
 		if math.IsNaN(m.StartSizeGiB) || math.IsInf(m.StartSizeGiB, 0) || m.StartSizeGiB < 0 || m.StartSizeGiB > 100000 || m.CheckIntervalMinutes < 0 || m.CheckIntervalMinutes > 1440 || m.RemoveEmptyDirDepth < 0 || m.RemoveEmptyDirDepth > 64 {
 			return fmt.Errorf("uploads.mappings[%d]: source scheduling is out of range", i)
 		}

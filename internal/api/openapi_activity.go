@@ -4,6 +4,27 @@ func addActivitySchemas(spec, paths, serverID map[string]any) {
 	schemas := spec["components"].(map[string]any)["schemas"].(map[string]apiSchema)
 	integer := schemaType("integer")
 	text := schemaType("string")
+	schemas["MediaTransferState"] = schemaObject(map[string]apiSchema{"total": integer, "completed": integer, "waiting": integer, "queued": integer, "running": integer, "retrying": integer, "failed": integer, "bytes": integer, "completed_bytes": integer, "retry_at": integer}, "status")
+	schemas["TransferJob"] = apiSchema{"type": "object", "properties": map[string]any{"id": integer, "item_key": text, "kind": text, "title": text, "library": text, "path": text, "status": text, "bytes": integer, "attempts": integer, "next_at": integer, "finished_at": integer, "created_at": integer, "error": text, "can_retry": schemaType("boolean"), "task": schemaRef("TransferTask")}, "required": []string{"id", "kind", "title", "library", "path", "status", "bytes", "attempts", "created_at", "can_retry"}}
+	schemas["TransferJobPage"] = schemaObject(map[string]apiSchema{"items": schemaArray(schemaRef("TransferJob")), "total": integer})
+	for _, entry := range []struct{ path, name, list string }{{"items", "CatalogItem", "items"}, {"groups", "CatalogGroup", "groups"}} {
+		schemas[entry.name] = apiSchema{"type": "object", "properties": map[string]any{"transfer": schemaRef("MediaTransferState")}, "additionalProperties": true}
+		page := schemaObject(map[string]apiSchema{entry.list: schemaArray(schemaRef(entry.name)), "total": integer, "page": integer, "page_size": integer, "total_pages": integer})
+		path := "/api/servers/{serverID}/" + entry.path
+		definition, ok := paths[path].(map[string]any)
+		if !ok {
+			definition = map[string]any{"get": map[string]any{"summary": "Read catalog with transfer state", "parameters": []map[string]any{serverID}}}
+			paths[path] = definition
+		}
+		definition["get"].(map[string]any)["responses"] = map[string]any{"200": jsonResponse("Catalog with current file transfer state", page)}
+	}
+	jobs := paths["/api/servers/{serverID}/uploads"].(map[string]any)["get"].(map[string]any)
+	jobs["responses"] = map[string]any{"200": jsonResponse("Durable transfer jobs", schemaRef("TransferJobPage"))}
+	jobParams := []map[string]any{serverID}
+	for _, name := range []string{"item_key", "include_hidden", "search", "status", "kind", "page", "page_size", "sort"} {
+		jobParams = append(jobParams, map[string]any{"name": name, "in": "query", "schema": text})
+	}
+	jobs["parameters"] = jobParams
 	schemas["ActivityRow"] = schemaObject(map[string]apiSchema{"record_id": integer, "bytes": integer, "time": integer, "next_at": integer, "priority": integer, "duration_ms": integer, "parent_index": integer, "item_index": integer, "can_retry": schemaType("boolean"), "added_caps": apiSchema{"type": "array", "items": text}, "missing_caps": apiSchema{"type": "array", "items": text}}, "id", "operation", "item_key", "title", "library", "kind", "grandparent_title", "parent_title", "status", "detail", "actor")
 	schemas["ActivityPage"] = schemaObject(map[string]apiSchema{"items": apiSchema{"type": "array", "items": schemaRef("ActivityRow")}, "total": integer, "total_pages": integer})
 	parameters := []map[string]any{serverID}

@@ -36,7 +36,7 @@ func (w *ServerWorker) QueueUploadMaintenance(name string) (bool, error) {
 	if task == nil || cfg.DryRun {
 		return false, nil
 	}
-	added, err := w.db.QueueUploadMaintenance(w.rec.ID, name, task.Kind, maintenanceFingerprint(task)+":"+strconv.FormatInt(time.Now().UnixNano(), 10))
+	added, err := w.db.QueueUploadMaintenance(w.rec.ID, *task, maintenanceFingerprint(task)+":"+strconv.FormatInt(time.Now().UnixNano(), 10))
 	if err == nil && added {
 		w.NotifyUploads()
 		w.bumpVersion(false)
@@ -74,7 +74,7 @@ func (w *ServerWorker) scheduleUploadMaintenance(cfg *config.UploadConfig, now t
 		if w.db.GetAppSetting(key) == slot {
 			continue
 		}
-		added, err := w.db.QueueUploadMaintenance(w.rec.ID, task.Name, task.Kind, maintenanceFingerprint(&task)+":schedule:"+slot)
+		added, err := w.db.QueueUploadMaintenance(w.rec.ID, task, maintenanceFingerprint(&task)+":schedule:"+slot)
 		if added && err == nil {
 			_ = w.db.SetAppSetting(key, slot)
 			w.bumpVersion(false)
@@ -83,7 +83,7 @@ func (w *ServerWorker) scheduleUploadMaintenance(cfg *config.UploadConfig, now t
 }
 
 func (w *ServerWorker) performUploadMaintenance(ctx context.Context, cfg *config.UploadConfig, job db.UploadJob) error {
-	task := findMaintenance(cfg, job.ItemKey)
+	task := job.Task
 	if task == nil || task.Kind != job.Kind || !strings.HasPrefix(job.Identity, maintenanceFingerprint(task)+":") || w.getCfgSnapshot().DryRun {
 		return errSourceChanged
 	}

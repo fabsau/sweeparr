@@ -7,8 +7,8 @@ import (
 	"github.com/fabsau/sweeparr/internal/config"
 )
 
-// TransferTuning is the subset of transfer policy that can be changed without
-// granting access to a new host, credential file or filesystem path.
+// TransferTuning holds editable transfer policies. Integration endpoints and
+// credential-file paths remain deployment-owned.
 type TransferTuning struct {
 	IgnoreLocalStreams   bool                       `json:"ignore_local_streams"`
 	StallTimeoutSeconds  int                        `json:"stall_timeout_seconds"`
@@ -89,7 +89,21 @@ func (w *ServerWorker) SetTransferTuning(policy TransferTuning) error {
 	}
 	w.cfg.Uploads = next
 	w.mu.Unlock()
+	w.releaseImportOnlyUploads(next)
 	w.NotifyUploads()
-	w.bumpVersion(false)
+	w.bumpVersion(true)
 	return nil
+}
+
+func (w *ServerWorker) releaseImportOnlyUploads(cfg *config.UploadConfig) {
+	if cfg == nil || !cfg.Enabled {
+		return
+	}
+	for _, mapping := range cfg.Mappings {
+		if mapping.AnalysisMode == "none" {
+			if err := w.db.ReleaseImportOnlyUploads(w.rec.ID, mapping.Source); err != nil {
+				w.db.AddEvent(w.rec.ID, "error", "upload", "Could not release import-only transfers")
+			}
+		}
+	}
 }

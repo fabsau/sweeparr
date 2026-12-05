@@ -67,7 +67,7 @@ func addTransferSchemas(spec, paths, serverID map[string]any) {
 		"TransferPolicy":    schemaObject(tuning),
 		"TransferSettings":  config,
 		"TransferErrorRule": rule,
-		"TransferMapping":   schemaObject(map[string]apiSchema{"rclone_options": options, "error_rules": schemaArray(schemaRef("TransferErrorRule")), "start_size_gib": schemaType("number"), "check_interval_minutes": number, "remove_empty_dir_depth": number, "unthrottled": boolean, "service_accounts": schemaArray(text), "exclude": schemaArray(text)}, "source", "destination", "remote", "verified_remote_mount", "after_upload_task"),
+		"TransferMapping":   schemaObject(map[string]apiSchema{"analysis_mode": {"type": "string", "enum": []string{"required", "none"}}, "rclone_options": options, "error_rules": schemaArray(schemaRef("TransferErrorRule")), "start_size_gib": schemaType("number"), "check_interval_minutes": number, "remove_empty_dir_depth": number, "unthrottled": boolean, "service_accounts": schemaArray(text), "exclude": schemaArray(text)}, "source", "destination", "remote", "verified_remote_mount", "after_upload_task"),
 		"TransferTask": schemaObject(map[string]apiSchema{
 			"rclone_options": options, "exclude": schemaArray(text), "source": remote, "targets": schemaArray(remote), "every_minutes": number, "max_deletes": number, "mirror": boolean, "dry_run": boolean, "allow_tree_deletes": boolean,
 		}, "name", "kind", "marker_dir"),

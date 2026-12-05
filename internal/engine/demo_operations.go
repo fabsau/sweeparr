@@ -24,7 +24,7 @@ func (w *ServerWorker) registerDemoUpload(item db.MediaItem) bool {
 		return false
 	}
 	status := "queued"
-	if item.Status != "complete" {
+	if item.Status != "complete" && cfg.Mappings[0].AnalysisMode != "none" {
 		status = "waiting_scan"
 	}
 	hash := sha256.Sum256([]byte(item.Key))
@@ -36,6 +36,7 @@ func (w *ServerWorker) registerDemoUpload(item db.MediaItem) bool {
 // Demo transfers operate only on database fixtures, even after editing arbitrary
 // remote names, paths and policies. No rclone, downloader or filesystem is used.
 func (w *ServerWorker) simulateTransfers() {
+	w.releaseImportOnlyUploads(w.getCfgSnapshot().Uploads)
 	w.NotifyUploads()
 	for {
 		select {
@@ -59,7 +60,7 @@ func (w *ServerWorker) simulateTransfers() {
 				w.mu.Lock()
 				w.uploadActive = &activeUpload{ID: job.ID, Title: job.Title, Kind: job.Kind, TotalBytes: total, Progress: upload.Progress{Bytes: total * int64(step) / 10, Speed: float64(total) / 5}}
 				w.mu.Unlock()
-				w.bumpVersion(false)
+				w.bumpVersion(step == 0)
 				timer := time.NewTimer(500 * time.Millisecond)
 				select {
 				case <-w.ctx.Done():

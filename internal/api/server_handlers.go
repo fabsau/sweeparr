@@ -1,7 +1,6 @@
 package api
 
 import (
-	"bytes"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
@@ -117,38 +116,52 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 			if _, ok := requireWorker(w, r, mgr); !ok {
 				return
 			}
-			items, err := database.ExportItems(parseItemQuery(r))
-			if err != nil {
-				writeErr(w, http.StatusInternalServerError, err.Error())
-				return
-			}
+			w.Header().Set("Trailer", "X-Export-Status")
+			query := parseItemQuery(r)
 			if strings.EqualFold(r.URL.Query().Get("format"), "json") {
 				w.Header().Set("Content-Type", "application/json; charset=utf-8")
 				setExportFilename(w, "sweeparr-export", "json")
-				w.WriteHeader(http.StatusOK)
+				_, _ = io.WriteString(w, `{"items":[`)
+				count := 0
 				enc := json.NewEncoder(w)
-				enc.SetEscapeHTML(false)
-				enc.SetIndent("", "  ")
-				_ = enc.Encode(map[string]any{"exported_count": len(items), "items": items})
+				err := database.WalkItems(query, func(item db.MediaItem) error {
+					if count > 0 {
+						if _, err := io.WriteString(w, ","); err != nil {
+							return err
+						}
+					}
+					count++
+					return enc.Encode(item)
+				})
+				if err != nil {
+					w.Header().Set("X-Export-Status", "failed")
+					return
+				}
+				_, _ = fmt.Fprintf(w, `],"exported_count":%d}`, count)
+				w.Header().Set("X-Export-Status", "complete")
 				return
 			}
-			var buf bytes.Buffer
-			buf.Write([]byte{0xEF, 0xBB, 0xBF}) // UTF-8 BOM for clean Excel/spreadsheet ingestion
-			cw := csv.NewWriter(&buf)
-			_ = cw.Write([]string{"key", "library", "kind", "title", "show_or_artist", "season_or_album", "status", "bytes", "missing", "attempts", "last_error", "added_at", "updated_at"})
-			for _, it := range items {
-				_ = cw.Write([]string{
-					csvSafe(it.Key), csvSafe(it.Library), csvSafe(it.Kind), csvSafe(it.Title),
-					csvSafe(it.GrandparentTitle), csvSafe(it.ParentTitle),
-					csvSafe(it.Status), strconv.FormatInt(it.Bytes, 10), csvSafe(strings.Join(it.Missing, "; ")),
-					strconv.Itoa(it.Attempts), csvSafe(it.LastError),
-					strconv.FormatInt(it.AddedAt, 10), strconv.FormatInt(it.UpdatedAt, 10),
-				})
-			}
-			cw.Flush()
 			w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 			setExportFilename(w, "sweeparr-export", "csv")
-			_, _ = w.Write(buf.Bytes())
+			_, _ = io.WriteString(w, "\ufeff")
+			cw := csv.NewWriter(w)
+			_ = cw.Write([]string{"key", "library", "kind", "title", "show_or_artist", "season_or_album", "status", "bytes", "missing", "attempts", "last_error", "added_at", "updated_at", "transfer_status", "transfer_details"})
+			err := database.WalkItems(query, func(it db.MediaItem) error {
+				status, detail := "", ""
+				if it.Transfer != nil {
+					status = it.Transfer.Status
+					data, _ := json.Marshal(it.Transfer)
+					detail = string(data)
+				}
+				return cw.Write([]string{csvSafe(it.Key), csvSafe(it.Library), csvSafe(it.Kind), csvSafe(it.Title), csvSafe(it.GrandparentTitle), csvSafe(it.ParentTitle), csvSafe(it.Status), strconv.FormatInt(it.Bytes, 10), csvSafe(strings.Join(it.Missing, "; ")), strconv.Itoa(it.Attempts), csvSafe(it.LastError), strconv.FormatInt(it.AddedAt, 10), strconv.FormatInt(it.UpdatedAt, 10), csvSafe(status), csvSafe(detail)})
+			})
+			cw.Flush()
+			if err != nil || cw.Error() != nil {
+				w.Header().Set("X-Export-Status", "failed")
+			} else {
+				w.Header().Set("X-Export-Status", "complete")
+			}
+
 		})
 
 		r.Get("/api/servers/{serverID}/items/keys", func(w http.ResponseWriter, r *http.Request) {
@@ -263,15 +276,17 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 			page, _ := strconv.Atoi(q.Get("page"))
 			pageSize, _ := strconv.Atoi(q.Get("page_size"))
 			filters := db.UploadFilters{
-				Search:    config.SanitizeText(q.Get("search"), 256),
-				Title:     config.SanitizeText(q.Get("column_title"), 128),
-				Path:      config.SanitizeText(q.Get("column_path"), 128),
-				Status:    config.SanitizeText(q.Get("status"), 80),
-				Kind:      config.SanitizeText(q.Get("kind"), 80),
-				Sort:      config.SanitizeText(q.Get("sort"), 48),
-				Finished:  q.Get("finished") == "true",
-				Since:     parseSince(q.Get("since")),
-				Libraries: auth.KeyAllowedLibrariesFromContext(r.Context()),
+				ItemKey:       config.SanitizeText(q.Get("item_key"), 512),
+				IncludeHidden: q.Get("include_hidden") == "true",
+				Search:        config.SanitizeText(q.Get("search"), 256),
+				Title:         config.SanitizeText(q.Get("column_title"), 128),
+				Path:          config.SanitizeText(q.Get("column_path"), 128),
+				Status:        config.SanitizeText(q.Get("status"), 80),
+				Kind:          config.SanitizeText(q.Get("kind"), 80),
+				Sort:          config.SanitizeText(q.Get("sort"), 48),
+				Finished:      q.Get("finished") == "true",
+				Since:         parseSince(q.Get("since")),
+				Libraries:     auth.KeyAllowedLibrariesFromContext(r.Context()),
 			}
 			if !export {
 				items, total, err := database.UploadJobs(wk.Summary().ID, page, pageSize, filters)
@@ -483,7 +498,7 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 			w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 			setExportFilename(w, "sweeparr-blocklist", "csv")
 			cw := csv.NewWriter(w)
-			_ = cw.Write([]string{"BlocklistedAt", "Title", "Library", "MissingCapabilities", "BlocklistedBy"})
+			_ = cw.Write([]string{"Time", "Title", "Library", "MissingCapabilities", "BlocklistedBy"})
 			for _, it := range res.Items {
 				ts := it.BlocklistedAt
 				if ts == 0 {
@@ -815,7 +830,11 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 			if !decodeJSON(w, r, &req) {
 				return
 			}
-			n, _ := database.ReorderPriority(sid, config.SanitizeStringSlice(req.Keys, 10000, 512))
+			n, err := database.ReorderPriority(sid, config.SanitizeStringSlice(req.Keys, 10000, 512), auth.KeyAllowedLibrariesFromContext(r.Context()))
+			if err != nil {
+				writeErr(w, http.StatusInternalServerError, "Could not reorder the analysis queue")
+				return
+			}
 			notifyCatalog(mgr, sid, false)
 			writeJSON(w, http.StatusOK, map[string]any{"reordered": n})
 		})

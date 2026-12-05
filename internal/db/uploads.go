@@ -3,26 +3,30 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"errors"
+	"github.com/fabsau/sweeparr/internal/config"
 	"strings"
 	"time"
 )
 
 type UploadJob struct {
-	ID         int64  `json:"id"`
-	ItemKey    string `json:"item_key,omitempty"`
-	Kind       string `json:"kind"`
-	Title      string `json:"title"`
-	Library    string `json:"library"`
-	Path       string `json:"path"`
-	Identity   string `json:"-"`
-	Status     string `json:"status"`
-	Bytes      int64  `json:"bytes"`
-	Attempts   int    `json:"attempts"`
-	NextAt     int64  `json:"next_at,omitempty"`
-	FinishedAt int64  `json:"finished_at,omitempty"`
-	Error      string `json:"error,omitempty"`
-	CreatedAt  int64  `json:"created_at"`
-	CanRetry   bool   `json:"can_retry"`
+	Task       *config.UploadMaintenance `json:"task,omitempty"`
+	ID         int64                     `json:"id"`
+	ItemKey    string                    `json:"item_key,omitempty"`
+	Kind       string                    `json:"kind"`
+	Title      string                    `json:"title"`
+	Library    string                    `json:"library"`
+	Path       string                    `json:"path"`
+	Identity   string                    `json:"-"`
+	Status     string                    `json:"status"`
+	Bytes      int64                     `json:"bytes"`
+	Attempts   int                       `json:"attempts"`
+	NextAt     int64                     `json:"next_at,omitempty"`
+	FinishedAt int64                     `json:"finished_at,omitempty"`
+	Error      string                    `json:"error,omitempty"`
+	CreatedAt  int64                     `json:"created_at"`
+	CanRetry   bool                      `json:"can_retry"`
 }
 
 type UploadSummary struct {
@@ -34,11 +38,17 @@ type UploadSummary struct {
 	Bytes     int64 `json:"pending_bytes"`
 }
 
-const uploadColumns = "id,item_key,kind,title,library,source_path,identity,status,bytes,attempts,next_at,finished_at,error,created_at,scan_verified"
+const uploadColumns = "id,item_key,kind,title,library,source_path,identity,status,bytes,attempts,next_at,finished_at,error,created_at,scan_verified,task_json"
 
 func uploadRow(row interface{ Scan(...any) error }) (UploadJob, error) {
 	var j UploadJob
-	err := row.Scan(&j.ID, &j.ItemKey, &j.Kind, &j.Title, &j.Library, &j.Path, &j.Identity, &j.Status, &j.Bytes, &j.Attempts, &j.NextAt, &j.FinishedAt, &j.Error, &j.CreatedAt, &j.CanRetry)
+	var verified bool
+	var task string
+	err := row.Scan(&j.ID, &j.ItemKey, &j.Kind, &j.Title, &j.Library, &j.Path, &j.Identity, &j.Status, &j.Bytes, &j.Attempts, &j.NextAt, &j.FinishedAt, &j.Error, &j.CreatedAt, &verified, &task)
+	j.CanRetry = verified && (j.Status == "retry" || j.Status == "failed")
+	if err == nil && task != "null" {
+		err = json.Unmarshal([]byte(task), &j.Task)
+	}
 	return j, err
 }
 
@@ -58,15 +68,29 @@ func (d *DB) AddUpload(serverID string, j UploadJob) (bool, error) {
 		return false, err
 	}
 	n, err := result.RowsAffected()
-	return n > 0, err
+	if err != nil || n > 0 {
+		return n > 0, err
+	}
+	var exists bool
+	if err := d.sql.QueryRow(`SELECT EXISTS(SELECT 1 FROM upload_jobs WHERE server_id=? AND source_path=? AND identity=?)`, serverID, j.Path, j.Identity).Scan(&exists); err != nil {
+		return false, err
+	}
+	if !exists {
+		return false, errors.New("transfer queue is full; imported file must be retried")
+	}
+	return false, nil
 }
 
-func (d *DB) QueueUploadMaintenance(serverID, name, kind, slot string) (bool, error) {
-	res, err := d.sql.Exec(`INSERT INTO upload_jobs(server_id,item_key,kind,title,library,source_path,identity,status,scan_verified,bytes,created_at)
-		SELECT ?,?,?,?,?,?,?,'queued',1,0,? WHERE NOT EXISTS (
+func (d *DB) QueueUploadMaintenance(serverID string, task config.UploadMaintenance, slot string) (bool, error) {
+	payload, err := json.Marshal(task)
+	if err != nil {
+		return false, err
+	}
+	res, err := d.sql.Exec(`INSERT INTO upload_jobs(server_id,item_key,kind,title,library,source_path,identity,status,scan_verified,bytes,created_at,task_json)
+		SELECT ?,?,?,?,?,?,?,'queued',1,0,?,? WHERE NOT EXISTS (
 			SELECT 1 FROM upload_jobs WHERE server_id=? AND kind=? AND item_key=? AND status IN ('queued','uploading','retry')
 		) ON CONFLICT(server_id,source_path,identity) DO NOTHING`,
-		serverID, name, kind, name, "", "maintenance:"+name, slot, time.Now().Unix(), serverID, kind, name)
+		serverID, task.Name, task.Kind, task.Name, "", "maintenance:"+task.Name, slot, time.Now().Unix(), string(payload), serverID, task.Kind, task.Name)
 	if err != nil {
 		return false, err
 	}
@@ -81,6 +105,12 @@ func (d *DB) UploadsForScan(serverID, itemKey string) ([]UploadJob, error) {
 
 func (d *DB) SetUploadScanReady(serverID string, id int64) error {
 	_, err := d.sql.Exec(`UPDATE upload_jobs SET status='queued',scan_verified=1 WHERE server_id=? AND id=? AND status='waiting_scan'`, serverID, id)
+	return err
+}
+
+func (d *DB) ReleaseImportOnlyUploads(serverID, source string) error {
+	prefix := strings.TrimRight(source, "/") + "/"
+	_, err := d.sql.Exec(`UPDATE upload_jobs SET status='queued',scan_verified=1,error='' WHERE server_id=? AND kind='upload' AND status='waiting_scan' AND substr(source_path,1,length(?))=?`, serverID, prefix, prefix)
 	return err
 }
 
@@ -115,7 +145,7 @@ func (d *DB) UpdateUpload(serverID string, id int64, status, message string, nex
 	if status == "uploaded" || status == "failed" {
 		finishedAt = time.Now().Unix()
 	}
-	_, err := d.sql.Exec(`UPDATE upload_jobs SET status=?,error=?,next_at=?,finished_at=? WHERE server_id=? AND id=?`, status, message, nextAt, finishedAt, serverID, id)
+	_, err := d.sql.Exec(`UPDATE upload_jobs SET status=?,error=?,next_at=?,finished_at=?,scan_verified=CASE WHEN ?='waiting_scan' THEN 0 ELSE scan_verified END WHERE server_id=? AND id=?`, status, message, nextAt, finishedAt, status, serverID, id)
 	return err
 }
 
@@ -127,7 +157,7 @@ func (d *DB) RetryUpload(serverID string, id int64, libraries []string, allowMai
 
 	args := []any{serverID, id}
 	appendUploadLibraries(&clauses, &args, libraries)
-	res, err := d.sql.Exec("UPDATE upload_jobs SET status='queued',next_at=0,finished_at=0,attempts=0,error='' WHERE "+strings.Join(clauses, " AND "), args...)
+	res, err := d.sql.Exec("UPDATE upload_jobs SET status='queued',next_at=0,finished_at=0,attempts=0,error='',history_hidden=0 WHERE "+strings.Join(clauses, " AND "), args...)
 	if err != nil {
 		return false, err
 	}
@@ -137,6 +167,11 @@ func (d *DB) RetryUpload(serverID string, id int64, libraries []string, allowMai
 
 func (d *DB) RecoverUploads(serverID string) error {
 	_, err := d.sql.Exec(`UPDATE upload_jobs SET status='retry' WHERE server_id=? AND status='uploading'`, serverID)
+	return err
+}
+
+func (d *DB) InvalidateUpload(serverID string, id int64, message string) error {
+	_, err := d.sql.Exec(`UPDATE upload_jobs SET status='failed',scan_verified=0,error=?,finished_at=? WHERE server_id=? AND id=?`, message, time.Now().Unix(), serverID, id)
 	return err
 }
 
@@ -168,15 +203,23 @@ func appendUploadLibraries(clauses *[]string, args *[]any, libraries []string) {
 }
 
 type UploadFilters struct {
-	Search, Title, Path, Status, Kind, Sort string
-	Finished                                bool
-	Since                                   int64
-	Libraries                               []string
+	Search, Title, Path, Status, Kind, Sort, ItemKey string
+	IncludeHidden                                    bool
+	Finished                                         bool
+	Since                                            int64
+	Libraries                                        []string
 }
 
 func uploadQuery(serverID string, filters UploadFilters) (string, []any, string) {
 	clauses := []string{"server_id=?"}
 	args := []any{serverID}
+	if !filters.IncludeHidden {
+		clauses = append(clauses, "history_hidden=0")
+	}
+	if filters.ItemKey != "" {
+		clauses = append(clauses, "item_key=?")
+		args = append(args, filters.ItemKey)
+	}
 	appendUploadLibraries(&clauses, &args, filters.Libraries)
 	if filters.Search != "" {
 		clauses = append(clauses, "(instr(LOWER(title),LOWER(?))>0 OR instr(LOWER(source_path),LOWER(?))>0 OR instr(LOWER(library),LOWER(?))>0)")
@@ -267,14 +310,14 @@ func (d *DB) WalkUploads(ctx context.Context, serverID string, filters UploadFil
 func (d *DB) UploadSummary(serverID string) UploadSummary {
 	var s UploadSummary
 	_ = d.sql.QueryRow(`SELECT COUNT(*) FILTER(WHERE status='waiting_scan'), COUNT(*) FILTER(WHERE status IN ('queued','retry')),
-		COUNT(*) FILTER(WHERE status='uploading'), COUNT(*) FILTER(WHERE status='failed'), COUNT(*) FILTER(WHERE status='uploaded'),
+		COUNT(*) FILTER(WHERE status='uploading'), COUNT(*) FILTER(WHERE status='failed' AND history_hidden=0), COUNT(*) FILTER(WHERE status='uploaded' AND history_hidden=0),
 		COALESCE(SUM(bytes) FILTER(WHERE status IN ('waiting_scan','queued','retry','uploading')),0)
-		FROM upload_jobs WHERE server_id=?`, serverID).Scan(&s.Waiting, &s.Pending, &s.Active, &s.Failed, &s.Completed, &s.Bytes)
+		FROM upload_jobs WHERE server_id=? AND history_hidden=0`, serverID).Scan(&s.Waiting, &s.Pending, &s.Active, &s.Failed, &s.Completed, &s.Bytes)
 	return s
 }
 
 func (d *DB) PruneUploads(serverID string, before int64) {
-	_, _ = d.sql.Exec(`DELETE FROM upload_jobs WHERE server_id=? AND finished_at>0 AND finished_at<?`, serverID, before)
+	_, _ = d.sql.Exec(`UPDATE upload_jobs SET history_hidden=1 WHERE server_id=? AND history_hidden=0 AND finished_at>0 AND finished_at<?`, serverID, before)
 }
 
 type RateLease struct {

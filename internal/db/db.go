@@ -158,6 +158,8 @@ func (d *DB) migrate() error {
 			finished_at INTEGER NOT NULL DEFAULT 0,
 			error TEXT NOT NULL DEFAULT '',
 			created_at INTEGER NOT NULL,
+			history_hidden INTEGER NOT NULL DEFAULT 0,
+			task_json TEXT NOT NULL DEFAULT 'null',
 			UNIQUE(server_id, source_path, identity)
 		);`,
 		`CREATE INDEX IF NOT EXISTS idx_upload_jobs_queue ON upload_jobs(server_id, status, next_at, id);`,
@@ -223,12 +225,21 @@ func (d *DB) migrate() error {
 			return fmt.Errorf("migrate: %w", err)
 		}
 	}
-	for _, query := range []string{`SELECT login_method,reauth_at,mfa_stage FROM sessions LIMIT 0`, `SELECT last_used_step FROM user_mfa LIMIT 0`} {
+	for _, query := range []string{`SELECT task_json,history_hidden FROM upload_jobs LIMIT 0`, `SELECT login_method,reauth_at,mfa_stage FROM sessions LIMIT 0`, `SELECT last_used_step FROM user_mfa LIMIT 0`} {
 		rows, err := d.sql.Query(query)
 		if err != nil {
-			return fmt.Errorf("development authentication schema changed; use a fresh development database: %w", err)
+			return fmt.Errorf("development database schema changed; use a fresh development database: %w", err)
 		}
 		rows.Close()
+	}
+
+	for _, query := range []string{
+		`CREATE INDEX IF NOT EXISTS idx_upload_jobs_visible ON upload_jobs(server_id,status) WHERE history_hidden=0`,
+		`CREATE INDEX IF NOT EXISTS idx_upload_jobs_current_part ON upload_jobs(server_id,item_key,source_path,id DESC)`,
+	} {
+		if _, err := d.sql.Exec(query); err != nil {
+			return err
+		}
 	}
 
 	// Idempotent column additions for existing installations

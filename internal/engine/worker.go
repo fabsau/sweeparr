@@ -106,6 +106,7 @@ func newServerWorker(database *db.DB, rec db.ServerRecord, adapter media.Adapter
 		worker.uploadWake = make(chan struct{}, 1)
 		worker.uploadPaused = database.GetAppSetting(uploadPauseKey(rec.ID)) == "true"
 	}
+	worker.restoreArrTriggers()
 	return worker
 }
 
@@ -577,6 +578,7 @@ func (w *ServerWorker) processItem(item *db.MediaItem, cfg config.ScannerConfig)
 	disabledMap := w.db.GetDisabledCapsMap(w.rec.ID)
 	capModesMap := w.db.GetCapModesMap(w.rec.ID)
 	st, filteredMissing := evaluateItemStatus(*updated, cfg, disabledMap[item.Library], capModesMap[item.Library])
+	updated.Status, updated.Missing = st, filteredMissing
 	addedCaps := diffCapabilities(item.Missing, filteredMissing)
 	if st == "complete" {
 		detail := ""

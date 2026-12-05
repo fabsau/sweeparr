@@ -62,7 +62,7 @@ func activitySQL(serverID string, q ActivityQuery) (string, []any, string) {
  h.detail,h.bytes,h.finished_at AS time,0 AS next_at,0 AS priority,h.duration_ms,h.queued_by AS actor,h.added_caps_json AS added_caps,h.missing_caps_json AS missing_caps,
  (h.status IN ('retry','exhausted','incomplete') AND EXISTS(SELECT 1 FROM items i WHERE i.server_id=h.server_id AND i.item_key=h.item_key AND i.skipped=0)) AS can_retry
  FROM scan_history h WHERE h.server_id=?`
-		transferWhere = "status IN ('uploaded','failed')"
+		transferWhere = "status IN ('uploaded','failed') AND history_hidden=0"
 	}
 	transfer := `SELECT 'transfer:'||id,kind,id,item_key,title,library,'' AS kind,'' AS grandparent_title,'' AS parent_title,0 AS parent_index,0 AS item_index,
  CASE status WHEN 'waiting_scan' THEN 'waiting' WHEN 'uploading' THEN 'active' WHEN 'uploaded' THEN 'complete' WHEN 'failed' THEN 'failed' ELSE status END,
@@ -191,7 +191,7 @@ func (d *DB) ClearActivityHistory(serverID string) error {
 	if _, err = tx.Exec("DELETE FROM scan_history WHERE server_id=?", serverID); err != nil {
 		return err
 	}
-	if _, err = tx.Exec("DELETE FROM upload_jobs WHERE server_id=? AND status IN ('uploaded','failed')", serverID); err != nil {
+	if _, err = tx.Exec("UPDATE upload_jobs SET history_hidden=1 WHERE server_id=? AND history_hidden=0 AND status IN ('uploaded','failed')", serverID); err != nil {
 		return err
 	}
 	return tx.Commit()

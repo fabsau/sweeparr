@@ -101,7 +101,7 @@ func TestVerifiedImportUploadsExactFile(t *testing.T) {
 	defer database.Close()
 	item := db.MediaItem{Key: "1", Title: "Title", Library: "Movies", Parts: []string{filename}, Status: "pending"}
 	locks, busy := lockArrFiles(cfg, map[string]struct{}{filename: {}, filepath.Join(remote, part): {}})
-	if matched, added := worker.registerUploads(item, locks, cfg.Uploads); busy || len(locks) != 1 || !matched || added != 1 {
+	if matched, added, registerErr := worker.registerUploads(item, locks, cfg.Uploads); busy || len(locks) != 1 || !matched || added != 1 || registerErr != nil {
 		t.Fatalf("local import wasn't locked and registered")
 	}
 	if _, _, err := lockUploadFile(source, part); err == nil {
@@ -115,6 +115,10 @@ func TestVerifiedImportUploadsExactFile(t *testing.T) {
 	pending, openFiles, err := worker.lockUploadsForAnalysis(&item, cfg)
 	if err != nil || len(pending) != 1 || len(openFiles) != 1 {
 		t.Fatalf("analysis failed to lock the exact pending upload: %v", err)
+	}
+	item.Status = "complete"
+	if err := database.UpsertItems(worker.rec.ID, []db.MediaItem{item}); err != nil {
+		t.Fatal(err)
 	}
 	worker.uploadsAfterAnalysis(&item, cfg, pending, openFiles)
 	openFiles[0].Close()

@@ -5,7 +5,7 @@ import {MappingEditor,TaskEditor} from "../components/TransferEditors";
 import type {components} from "../generated/openapi";
 vi.mock("react-i18next",()=>({useTranslation:()=>({t:(key:string)=>key,i18n:{resolvedLanguage:"en"}}),initReactI18next:{type:"3rdParty",init:()=>{}}}));
 type Mapping=components["schemas"]["TransferMapping"];
-const initial:Mapping={source:"/media",remote:"archive",destination:"Movies",verified_remote_mount:"",exclude:[],service_accounts:[],start_size_gib:0,check_interval_minutes:1,remove_empty_dir_depth:0,unthrottled:false,rclone_options:{},error_rules:[],after_upload_task:""};
+const initial:Mapping={analysis_mode:"required",source:"/media",remote:"archive",destination:"Movies",verified_remote_mount:"",exclude:[],service_accounts:[],start_size_gib:0,check_interval_minutes:1,remove_empty_dir_depth:0,unthrottled:false,rclone_options:{},error_rules:[],after_upload_task:""};
 describe("structured transfer editing",()=>{
  it("preserves newlines during entry and stores all account names",()=>{
   function Editor(){const [mappings,setMappings]=useState([initial]);return <><MappingEditor mappings={mappings} tasks={[]} disabled={false} onChange={setMappings}/><output>{JSON.stringify(mappings[0].service_accounts)}</output></>;}

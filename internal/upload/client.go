@@ -139,8 +139,8 @@ func (c *Client) Progress(ctx context.Context, group string) (Progress, error) {
 	return status, err
 }
 
-func (c *Client) StopGroup(ctx context.Context, group string) {
-	_ = c.call(ctx, "job/stopgroup", map[string]any{"group": group}, nil)
+func (c *Client) StopGroup(ctx context.Context, group string) error {
+	return c.call(ctx, "job/stopgroup", map[string]any{"group": group}, nil)
 }
 
 func (c *Client) Rate(ctx context.Context, limit int64) error {
