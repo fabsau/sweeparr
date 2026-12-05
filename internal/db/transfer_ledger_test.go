@@ -28,6 +28,13 @@ func TestTransferLedgerReopenHistoryAndCatalogViews(t *testing.T) {
 	if _, err := d.QueueUploadMaintenance("srv1", task, "slot"); err != nil {
 		t.Fatal(err)
 	}
+	queued, _, err := d.UploadJobs("srv1", 1, 20, UploadFilters{Kind: "replication"})
+	if err != nil || len(queued) != 1 {
+		t.Fatal(queued, err)
+	}
+	if err := d.SaveUploadExecution("srv1", queued[0].ID, &UploadExecution{Planned: true, Next: 1, Files: []UploadMoveFile{{Path: "first"}}, RemoteID: 42, ExecuteID: "instance", Group: "checkpoint"}); err != nil {
+		t.Fatal(err)
+	}
 	first, err := d.AcquireUpload("srv1")
 	if err != nil || first.Path != "/media/two" {
 		t.Fatal(first, err)
@@ -90,6 +97,9 @@ func TestTransferLedgerReopenHistoryAndCatalogViews(t *testing.T) {
 	maintenance, _, err := d.UploadJobs("srv1", 1, 20, UploadFilters{Kind: "replication"})
 	if err != nil || len(maintenance) != 1 || maintenance[0].Task == nil || maintenance[0].Task.Source.Remote != "original" {
 		t.Fatal(maintenance, err)
+	}
+	if saved := maintenance[0].Execution; saved == nil || saved.Next != 1 || saved.RemoteID != 42 || saved.ExecuteID != "instance" {
+		t.Fatalf("lost remote checkpoint after reopen: %+v", saved)
 	}
 }
 

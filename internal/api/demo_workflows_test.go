@@ -103,6 +103,25 @@ func TestDemoRolesEditableSettingsAndSimulatedIntegrations(t *testing.T) {
 	request(clients["viewer"], "POST", "/api/servers/demo/control/pause", map[string]any{}, 403)
 	request(clients["operator"], "POST", "/api/servers/demo/control/pause", map[string]any{}, 200)
 	admin := clients["admin"]
+	request(clients["viewer"], "GET", "/api/servers/demo/uploads/accounts", nil, 403)
+	request(clients["operator"], "GET", "/api/servers/demo/uploads/accounts", nil, 403)
+	request(clients["operator"], "POST", "/api/servers/demo/uploads/accounts/reset", map[string]any{"pool": "invalid", "remote": "archive"}, 403)
+	var pools struct {
+		Pools []engine.AccountPoolStatus `json:"pools"`
+	}
+	if err := json.Unmarshal(request(admin, "GET", "/api/servers/demo/uploads/accounts", nil, 200), &pools); err != nil || len(pools.Pools) == 0 {
+		t.Fatal(pools, err)
+	}
+	request(admin, "POST", "/api/servers/demo/uploads/accounts/reset", map[string]any{"pool": pools.Pools[0].ID, "remote": "not-configured"}, 400)
+	request(admin, "POST", "/api/servers/demo/uploads/accounts/reset", map[string]any{"pool": pools.Pools[0].ID, "remote": "archive-account-2"}, 200)
+	if err := json.Unmarshal(request(admin, "GET", "/api/servers/demo/uploads/accounts", nil, 200), &pools); err != nil {
+		t.Fatal(err)
+	}
+	for _, account := range pools.Pools[0].Accounts {
+		if account.Remote == "archive-account-2" && account.BlockedUntil != 0 {
+			t.Fatal("demo cooldown reset did not persist")
+		}
+	}
 	request(admin, "POST", "/api/auth/reauth", map[string]any{"password": accounts["admin"].Password}, 200)
 	var calls atomic.Int32
 	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1); w.WriteHeader(500) }))

@@ -253,6 +253,22 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 			out := wk.TransferSettings()
 			writeJSON(w, http.StatusOK, map[string]any{"settings": out, "editable": out != nil && out.Enabled})
 		})
+		r.Get("/api/servers/{serverID}/uploads/accounts", func(w http.ResponseWriter, r *http.Request) {
+			wk, ok := requireWorker(w, r, mgr)
+			if !ok {
+				return
+			}
+			if !auth.HasScope(r.Context(), "admin") || auth.LibraryRestricted(r.Context()) {
+				writeErr(w, http.StatusForbidden, "account status requires unrestricted administrator access")
+				return
+			}
+			pools, err := wk.TransferAccountPools()
+			if err != nil {
+				writeErr(w, http.StatusInternalServerError, "could not read rclone account status")
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"pools": pools})
+		})
 		r.Get("/api/servers/{serverID}/uploads/maintenance", func(w http.ResponseWriter, r *http.Request) {
 			wk, ok := requireWorker(w, r, mgr)
 			if !ok {
@@ -698,6 +714,33 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 			}
 			database.AddEventUser(wk.Summary().ID, "info", "config", auth.UserFromContext(r.Context()).Username, "Updated transfer settings")
 			writeJSON(w, http.StatusOK, map[string]any{"settings": wk.TransferSettings(), "editable": true})
+		})
+		r.Post("/api/servers/{serverID}/uploads/accounts/reset", func(w http.ResponseWriter, r *http.Request) {
+			wk, ok := requireWorker(w, r, mgr)
+			if !ok {
+				return
+			}
+			if !auth.HasScope(r.Context(), "admin") || auth.LibraryRestricted(r.Context()) {
+				writeErr(w, http.StatusForbidden, "resetting an account cooldown requires unrestricted administrator access")
+				return
+			}
+			var request struct {
+				Pool   string `json:"pool"`
+				Remote string `json:"remote"`
+			}
+			if !decodeJSON(w, r, &request) {
+				return
+			}
+			if len(request.Pool) != 64 || len(request.Remote) > 64 {
+				writeErr(w, http.StatusBadRequest, "invalid rclone account pool")
+				return
+			}
+			if err := wk.ResetTransferAccount(request.Pool, request.Remote); err != nil {
+				writeErr(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			database.AddEventUser(wk.Summary().ID, "info", "upload", auth.UserFromContext(r.Context()).Username, "Reset a configured rclone account cooldown")
+			writeJSON(w, http.StatusOK, map[string]bool{"reset": true})
 		})
 		r.Post("/api/servers/{serverID}/uploads/maintenance/{name}", func(w http.ResponseWriter, r *http.Request) {
 			wk, ok := requireWorker(w, r, mgr)

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"time"
@@ -36,6 +37,9 @@ func (w *ServerWorker) registerDemoUpload(item db.MediaItem) bool {
 // Demo transfers operate only on database fixtures, even after editing arbitrary
 // remote names, paths and policies. No rclone, downloader or filesystem is used.
 func (w *ServerWorker) simulateTransfers() {
+	w.seedDemoAccountPools()
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
 	w.releaseImportOnlyUploads(w.getCfgSnapshot().Uploads)
 	w.NotifyUploads()
 	for {
@@ -43,6 +47,7 @@ func (w *ServerWorker) simulateTransfers() {
 		case <-w.ctx.Done():
 			return
 		case <-w.uploadWake:
+		case <-ticker.C:
 		}
 		for w.ctx.Err() == nil {
 			w.mu.RLock()
@@ -55,10 +60,37 @@ func (w *ServerWorker) simulateTransfers() {
 			if err != nil {
 				break
 			}
+			cfg := w.getCfgSnapshot().Uploads
+			account := ""
+			if cfg != nil && len(cfg.Mappings) > 0 {
+				pool := mappingAccountPool(cfg.Mappings[0])
+				if job.Task != nil && len(job.Task.Targets) > 0 {
+					pool = taskAccountPool(*job.Task, 0)
+				}
+				chosen, err := w.selectTransferAccount(cfg, pool, time.Now())
+				if err != nil {
+					var wait rateQuotaWait
+					if errors.As(err, &wait) {
+						_ = w.db.DeferUploadAccount(w.rec.ID, job.ID, wait.pool, err.Error(), wait.until.Unix())
+					} else {
+						_ = w.db.UpdateUpload(w.rec.ID, job.ID, "failed", "Simulated account state unavailable", 0)
+					}
+					continue
+				}
+				account = chosen
+				execution := job.Execution
+				if execution == nil {
+					execution = &db.UploadExecution{}
+				}
+				if err := w.rememberTransferAccount(cfg, pool, account, job, execution); err != nil {
+					_ = w.db.UpdateUpload(w.rec.ID, job.ID, "failed", err.Error(), 0)
+					continue
+				}
+			}
 			total := max(job.Bytes, int64(100*1024*1024))
 			for step := 0; step <= 10; step++ {
 				w.mu.Lock()
-				w.uploadActive = &activeUpload{ID: job.ID, Title: job.Title, Kind: job.Kind, TotalBytes: total, Progress: upload.Progress{Bytes: total * int64(step) / 10, Speed: float64(total) / 5}}
+				w.uploadActive = &activeUpload{Account: account, ID: job.ID, Title: job.Title, Kind: job.Kind, TotalBytes: total, Progress: upload.Progress{Bytes: total * int64(step) / 10, Speed: float64(total) / 5}}
 				w.mu.Unlock()
 				w.bumpVersion(step == 0)
 				timer := time.NewTimer(500 * time.Millisecond)

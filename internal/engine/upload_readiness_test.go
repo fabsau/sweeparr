@@ -131,7 +131,7 @@ func TestRemoteStopFailureRetainsStagedFileForRetry(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	worker.runUpload(ctx, cfg.Uploads, job, map[string]time.Time{})
+	worker.runUpload(ctx, cfg.Uploads, job)
 	staged, err := os.ReadDir(stage)
 	if err != nil || len(staged) != 1 || stops.Load() != 1 {
 		t.Fatalf("unconfirmed remote job lost its staged file: files=%d stops=%d error=%v", len(staged), stops.Load(), err)
@@ -162,7 +162,7 @@ func TestRemoteStopFailureRetainsStagedFileForRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	worker.runUpload(t.Context(), cfg.Uploads, job, map[string]time.Time{})
+	worker.runUpload(t.Context(), cfg.Uploads, job)
 	if database.UploadSummary(rec.ID).Completed != 1 {
 		t.Fatal("remote recovery did not complete queued work")
 	}
@@ -240,6 +240,8 @@ func TestUploadStallDetectionSurvivesStatsFailure(t *testing.T) {
 	rc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
+		case "/job/list":
+			io.WriteString(w, `{"runningIds":[],"executeId":"test"}`)
 		case "/job/status":
 			io.WriteString(w, `{"finished":false,"executeId":"test"}`)
 		case "/core/stats":

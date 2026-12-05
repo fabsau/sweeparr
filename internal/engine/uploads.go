@@ -2,13 +2,14 @@ package engine
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"fmt"
 	"os"
 	"path"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -20,6 +21,7 @@ import (
 )
 
 type activeUpload struct {
+	Account    string `json:"account,omitempty"`
 	ID         int64  `json:"id"`
 	Title      string `json:"title"`
 	Kind       string `json:"kind"`
@@ -39,8 +41,10 @@ func (w *ServerWorker) UploadState() map[string]any {
 	paused := w.uploadPaused
 	active := w.uploadActive
 	backfill := w.uploadBackfill
+	accountVersion := w.accountVersion
 	w.mu.RUnlock()
 	result := map[string]any{"enabled": enabled, "demo": w.demoMode, "paused": paused, "backfill": backfill}
+	result["accounts_version"] = accountVersion
 	if enabled || w.demoMode {
 		result["summary"] = w.db.UploadSummary(w.rec.ID)
 		result["active"] = active
@@ -286,18 +290,14 @@ func (w *ServerWorker) uploadLoop() {
 	cfg := w.getCfgSnapshot().Uploads
 	ctx := w.ctx
 	_ = w.db.RecoverUploads(w.rec.ID)
+	restore, cancel := context.WithTimeout(ctx, 5*time.Second)
+	if err := w.restoreRcloneBandwidth(restore, cfg); err != nil {
+		w.db.AddEvent(w.rec.ID, "warning", "upload", "Could not restore saved rclone bandwidth state; check the configured rclone service")
+	}
+	cancel()
 	w.releaseImportOnlyUploads(cfg)
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
-	accounts := make(map[string]time.Time)
-	for _, mapping := range cfg.Mappings {
-		for _, remote := range append(append([]string{}, mapping.Accounts...), mapping.Remote) {
-			until, _ := strconv.ParseInt(w.db.GetAppSetting(w.accountCooldownKey(remote)), 10, 64)
-			if until > time.Now().Unix() {
-				accounts[remote] = time.Unix(until, 0)
-			}
-		}
-	}
 	nextScheduleCheck := time.Time{}
 	sourceChecks := map[string]time.Time{}
 	draining := map[string]bool{}
@@ -331,7 +331,7 @@ func (w *ServerWorker) uploadLoop() {
 				}
 				break
 			}
-			w.runUpload(ctx, cfg, j, accounts)
+			w.runUpload(ctx, cfg, j)
 		}
 	}
 }
@@ -355,22 +355,28 @@ func (w *ServerWorker) activeStreamLimits(cfg *config.UploadConfig) config.Uploa
 	return rate
 }
 
-type rateQuotaWait struct{ until time.Time }
-
-func (e rateQuotaWait) Error() string { return "rclone account quota exhausted; waiting for cooldown" }
-
-func (w *ServerWorker) accountCooldownKey(remote string) string {
-	return "upload_account:" + w.rec.ID + ":" + remote
+type rateQuotaWait struct {
+	until        time.Time
+	reason, pool string
 }
 
-func (w *ServerWorker) runUpload(ctx context.Context, cfg *config.UploadConfig, j db.UploadJob, accounts map[string]time.Time) {
+func (e rateQuotaWait) Error() string { return "rclone accounts waiting for cooldown: " + e.reason }
+
+func (w *ServerWorker) runUpload(ctx context.Context, cfg *config.UploadConfig, j db.UploadJob) {
+	defer func() {
+		restore, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := w.restoreRcloneBandwidth(restore, cfg); err != nil {
+			w.db.AddEvent(w.rec.ID, "warning", "upload", "Could not restore the rclone bandwidth baseline; saved state will be reconciled on restart")
+		}
+	}()
 	w.mu.Lock()
 	w.uploadActive = &activeUpload{ID: j.ID, Title: j.Title, Kind: j.Kind, TotalBytes: j.Bytes}
 	w.mu.Unlock()
 	w.bumpVersion(true)
 	var err error
 	if j.Kind == "upload" {
-		err = w.sendUpload(ctx, cfg, j, accounts)
+		err = w.sendUpload(ctx, cfg, j)
 	} else {
 		err = w.performUploadMaintenance(ctx, cfg, j)
 	}
@@ -385,7 +391,11 @@ func (w *ServerWorker) runUpload(ctx context.Context, cfg *config.UploadConfig, 
 	if err != nil {
 		status, message = "failed", err.Error()
 		var quota rateQuotaWait
-		if errors.Is(err, errAnalysisRequired) {
+		if errors.Is(err, errTransferIntervention) {
+			status, next = "failed", 0
+		} else if errors.Is(err, errDestinationConflict) {
+			status, next = "failed", 0
+		} else if errors.Is(err, errAnalysisRequired) {
 			status, next = "waiting_scan", 0
 		} else if errors.As(err, &quota) {
 			status, next = "retry", quota.until.Unix()
@@ -403,7 +413,12 @@ func (w *ServerWorker) runUpload(ctx context.Context, cfg *config.UploadConfig, 
 		}
 		w.db.AddEvent(w.rec.ID, "info", "upload", message+j.Title)
 	}
-	if errors.Is(err, errSourceChanged) {
+	var accountWait rateQuotaWait
+	if errors.As(err, &accountWait) {
+		if saveErr := w.db.DeferUploadAccount(w.rec.ID, j.ID, accountWait.pool, message, next); saveErr != nil {
+			w.db.AddEvent(w.rec.ID, "error", "upload", "Could not save the account retry deadline")
+		}
+	} else if errors.Is(err, errSourceChanged) || errors.Is(err, errTransferIntervention) {
 		_ = w.db.InvalidateUpload(w.rec.ID, j.ID, message)
 	} else {
 		_ = w.db.UpdateUpload(w.rec.ID, j.ID, status, message, next)
@@ -416,12 +431,33 @@ func (w *ServerWorker) runUpload(ctx context.Context, cfg *config.UploadConfig, 
 
 var errSourceChanged = errors.New("local file changed or is no longer on the configured mount")
 
+var errDestinationConflict = errors.New("destination contains different media; resolve the rclone immutable-file conflict before retrying")
+
 var errAnalysisRequired = errors.New("waiting for enabled media analysis before upload")
 
-func (w *ServerWorker) sendUpload(ctx context.Context, cfg *config.UploadConfig, j db.UploadJob, accounts map[string]time.Time) error {
+func (w *ServerWorker) sendUpload(ctx context.Context, cfg *config.UploadConfig, j db.UploadJob) error {
 	mapping, relative := uploadMapping(cfg, j.Path)
+	execution := j.Execution
+	if execution == nil {
+		execution = &db.UploadExecution{}
+	}
+	if execution.Started && execution.Mapping != nil {
+		mapping = execution.Mapping
+		var relativeErr error
+		relative, relativeErr = filepath.Rel(mapping.Source, j.Path)
+		if relativeErr != nil || !filepath.IsLocal(relative) || relative == "." {
+			return errSourceChanged
+		}
+		relative = filepath.ToSlash(relative)
+	}
 	if mapping == nil {
 		return errSourceChanged
+	}
+	pool := mappingAccountPool(*mapping)
+	if !execution.Started {
+		if _, err := w.selectTransferAccount(cfg, pool, time.Now()); err != nil {
+			return err
+		}
 	}
 	if mapping.AnalysisMode != "none" {
 		item, err := w.db.GetItem(w.rec.ID, j.ItemKey)
@@ -461,8 +497,9 @@ func (w *ServerWorker) sendUpload(ctx context.Context, cfg *config.UploadConfig,
 	if err != nil || !stagingInfo.IsDir() || stagingInfo.Mode().Perm()&0o077 != 0 {
 		return errors.New("upload staging directory must be private")
 	}
-	group := fmt.Sprintf("sweeparr-%s-%d", w.rec.ID, j.ID)
-	staged := group + ".part"
+	stageGroup := w.uploadJobGroup(j)
+	group := execution.Group
+	staged := stageGroup + ".part"
 	stagePath := filepath.Join(cfg.StagingDir, staged)
 	fdPath := fmt.Sprintf("/proc/self/fd/%d", file.Fd())
 	if err := unix.Linkat(unix.AT_FDCWD, fdPath, unix.AT_FDCWD, stagePath, unix.AT_SYMLINK_FOLLOW); err != nil && !errors.Is(err, os.ErrExist) {
@@ -480,7 +517,7 @@ func (w *ServerWorker) sendUpload(ctx context.Context, cfg *config.UploadConfig,
 	// A status/progress failure must not leave the remote job reading an
 	// unlinked source. Preserve staging if the remote stop cannot be confirmed;
 	// the next attempt reconnects using the same stable rclone job group.
-	finished := false
+	finished := !execution.Started
 	defer func() {
 		if !finished {
 			stop, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -491,9 +528,21 @@ func (w *ServerWorker) sendUpload(ctx context.Context, cfg *config.UploadConfig,
 			}
 		}
 	}()
-	job, err := client.Running(ctx, group)
-	if err != nil {
-		return err
+	var job upload.Job
+	if execution.Started {
+		if group == "" || execution.Account == "" {
+			return errors.New("saved upload account is unavailable; stop the remote task before retrying")
+		}
+		job, err = client.ExclusiveRunning(ctx, group, "sweeparr-"+w.rec.ID+"-")
+		if err != nil {
+			return err
+		}
+		finished = job.ID == 0
+		if job.ID != 0 {
+			if err := w.rememberTransferAccount(cfg, pool, execution.Account, j, execution); err != nil {
+				return err
+			}
+		}
 	}
 
 	rate := w.activeStreamLimits(cfg).UploadKiBps
@@ -501,24 +550,34 @@ func (w *ServerWorker) sendUpload(ctx context.Context, cfg *config.UploadConfig,
 		rate = 0
 	}
 	if len(cfg.StreamLimits) != 0 {
-		if err := client.Rate(ctx, rate); err != nil {
+		if err := w.reconcileRcloneBandwidth(ctx, client, cfg, rate, false); err != nil {
 			return err
 		}
 	}
-	remotes := append(append([]string{}, mapping.Accounts...), mapping.Remote)
-	var next time.Time
-	for _, remote := range remotes {
+	for rotation := 0; rotation <= len(pool.Remotes); rotation++ {
+		remote := execution.Account
 		if job.ID == 0 {
-			if until := accounts[remote]; time.Now().Before(until) {
-				if next.IsZero() || until.Before(next) {
-					next = until
-				}
-				continue
+			remote, err = w.selectTransferAccount(cfg, pool, time.Now())
+			if err != nil {
+				return err
+			}
+			group = stageGroup + "-" + rand.Text()
+			if _, err := client.ExclusiveRunning(ctx, group, "sweeparr-"+w.rec.ID+"-"); err != nil {
+				return err
+			}
+			execution.Group, execution.Started, execution.Mapping = group, true, mapping
+			execution.RemoteID, execution.ExecuteID = 0, ""
+			if err := w.rememberTransferAccount(cfg, pool, remote, j, execution); err != nil {
+				return err
 			}
 			finished = false
 			job, err = client.Start(ctx, cfg.StagingDir, staged, remote, path.Join(mapping.Destination, relative), group, mapping.RcloneOptions)
 			if err != nil {
 				return err
+			}
+			execution.RemoteID, execution.ExecuteID = job.ID, job.ExecuteID
+			if err := w.db.SaveUploadExecution(w.rec.ID, j.ID, execution); err != nil {
+				return errors.New("could not persist the rclone upload handle")
 			}
 		}
 		status, err := w.waitUpload(ctx, client, job, group, j.ID, rate, !mapping.Unthrottled)
@@ -526,6 +585,10 @@ func (w *ServerWorker) sendUpload(ctx context.Context, cfg *config.UploadConfig,
 			return err
 		}
 		finished = status.Finished
+		execution.Started = false
+		if err := w.db.SaveUploadExecution(w.rec.ID, j.ID, execution); err != nil {
+			return errors.New("could not persist the rclone upload result")
+		}
 		if status.Success {
 			final, err := file.Stat()
 			if err != nil || uploadIdentity(final) != j.Identity {
@@ -540,52 +603,57 @@ func (w *ServerWorker) sendUpload(ctx context.Context, cfg *config.UploadConfig,
 			}
 			return nil
 		}
-		until := w.ruleCooldown(remote, status.Error, mapping.ErrorRules, time.Now())
-		if until.IsZero() && status.QuotaExceeded() {
-			minutes := cfg.QuotaCooldownMinutes
-			if minutes == 0 {
-				minutes = 1440
-			}
-			until = time.Now().Add(time.Duration(minutes) * time.Minute)
+		if status.ImmutableConflict() {
+			return errDestinationConflict
 		}
-		if until.IsZero() {
+		failure := upload.ClassifyAccountFailure(status.Error)
+		now := time.Now()
+		until := time.Time{}
+		if failure == nil || failure.Scope == "account" {
+			until = w.ruleCooldown(remote, status.Error, mapping.ErrorRules, now)
+			if !until.IsZero() {
+				failure = &upload.AccountFailure{Scope: "account", Reason: "custom_rule"}
+			}
+		}
+		if failure == nil {
 			return errors.New("rclone transfer failed; see the rclone service log")
 		}
-		accounts[remote] = until
-		_ = w.db.SetAppSetting(w.accountCooldownKey(remote), strconv.FormatInt(until.Unix(), 10))
-		if next.IsZero() || until.Before(next) {
-			next = until
+		if until.IsZero() {
+			until = accountCooldown(cfg, failure, now)
+		}
+		if err := w.blockTransferAccount(cfg, pool, remote, failure, until); err != nil {
+			return err
+		}
+		if failure.Scope != "account" {
+			return rateQuotaWait{until: until, reason: failure.Reason, pool: pool.ID}
 		}
 		job = upload.Job{}
 	}
-	return rateQuotaWait{until: next}
+	return errors.New("rclone account rotation exceeded the configured pool")
+}
+
+func (w *ServerWorker) uploadJobGroup(job db.UploadJob) string {
+	identity := sha256.Sum256([]byte(job.Identity))
+	return fmt.Sprintf("sweeparr-%s-%d-%x", w.rec.ID, job.ID, identity[:8])
 }
 
 func (w *ServerWorker) waitUpload(ctx context.Context, client *upload.Client, job upload.Job, group string, id, rate int64, throttled bool) (upload.JobStatus, error) {
-	ticker := time.NewTicker(3 * time.Second)
-	defer ticker.Stop()
+	pollInterval := 100 * time.Millisecond
 	lastProgress := time.Now()
-	var lastBytes int64
+	var lastBytes, lastWork int64
 	for {
-		select {
-		case <-ctx.Done():
-			stop, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			client.StopGroup(stop, group)
-			cancel()
-			return upload.JobStatus{}, ctx.Err()
-		case <-ticker.C:
-		}
 		status, err := client.Status(ctx, job)
 		if err != nil || status.Finished {
 			return status, err
 		}
-		if current := w.activeStreamLimits(w.getCfgSnapshot().Uploads).UploadKiBps; throttled && current != rate && client.Rate(ctx, current) == nil {
+		if current := w.activeStreamLimits(w.getCfgSnapshot().Uploads).UploadKiBps; throttled && current != rate && w.reconcileRcloneBandwidth(ctx, client, w.getCfgSnapshot().Uploads, current, false) == nil {
 			rate = current
 		}
 		if p, err := client.Progress(ctx, group); err == nil {
-			if p.Bytes > lastBytes {
+			if p.Bytes != lastBytes || p.WorkDone() != lastWork {
 				lastProgress = time.Now()
 				lastBytes = p.Bytes
+				lastWork = p.WorkDone()
 			}
 			w.mu.Lock()
 			if w.uploadActive != nil && w.uploadActive.ID == id {
@@ -600,8 +668,18 @@ func (w *ServerWorker) waitUpload(ctx context.Context, client *upload.Client, jo
 		// status endpoint continues reporting an unfinished remote job.
 		timeout := w.getCfgSnapshot().Uploads.StallTimeoutSeconds
 		if timeout > 0 && time.Since(lastProgress) > time.Duration(timeout)*time.Second {
-			client.StopGroup(ctx, group)
+			stop, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_ = client.StopGroup(stop, group)
+			cancel()
 			return upload.JobStatus{}, errors.New("rclone transfer stalled; retry scheduled")
 		}
+		timer := time.NewTimer(pollInterval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return upload.JobStatus{}, ctx.Err()
+		case <-timer.C:
+		}
+		pollInterval = min(3*time.Second, pollInterval*2)
 	}
 }

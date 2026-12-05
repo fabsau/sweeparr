@@ -52,13 +52,13 @@ func TestVerifiedImportUploadsExactFile(t *testing.T) {
 			io.WriteString(w, `{"runningIds":[],"executeId":"test"}`)
 		case "/operations/copyfile":
 			var payload struct {
-				Local  string `json:"srcFs"`
-				Stage  string `json:"srcRemote"`
-				Remote string `json:"dstFs"`
-				Path   string `json:"dstRemote"`
+				Local  map[string]string `json:"srcFs"`
+				Stage  string            `json:"srcRemote"`
+				Remote string            `json:"dstFs"`
+				Path   string            `json:"dstRemote"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil ||
-				payload.Local != stage || !filepath.IsLocal(payload.Stage) || payload.Remote != "media:" || payload.Path != part {
+				payload.Local["_root"] != stage || payload.Local["no_check_updated"] != "false" || !filepath.IsLocal(payload.Stage) || payload.Remote != "media:" || payload.Path != part {
 				t.Errorf("unexpected copy request: %+v (%v)", payload, err)
 				w.WriteHeader(http.StatusBadRequest)
 				return
@@ -128,7 +128,7 @@ func TestVerifiedImportUploadsExactFile(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	worker.runUpload(ctx, cfg.Uploads, job, map[string]time.Time{})
+	worker.runUpload(ctx, cfg.Uploads, job)
 
 	if copies.Load() != 1 || database.UploadSummary(worker.rec.ID).Completed != 1 {
 		t.Fatalf("upload did not complete: %+v", database.UploadSummary(worker.rec.ID))

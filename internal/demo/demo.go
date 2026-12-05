@@ -265,7 +265,7 @@ func (*Adapter) FetchThumb(context.Context, string) ([]byte, string, error) {
 func TransferSettings() *config.UploadConfig {
 	return &config.UploadConfig{
 		Enabled: true, RcloneUser: "demo", RcloneSecretFile: "/demo/secrets/rclone", RcloneURL: "https://rclone.example.invalid", StagingDir: "/local/staging",
-		MinAgeSeconds: 900, MaxAttempts: 6, QuotaCooldownMinutes: 1440,
+		MinAgeSeconds: 900, MaxAttempts: 6, QuotaCooldownMinutes: 1440, AccountErrorCooldownMinutes: 60, RequestCooldownSeconds: 60,
 		Mappings:        []config.UploadMapping{{AnalysisMode: "required", Source: "/local/media", Remote: "archive", Destination: "Movies", Accounts: []string{"archive-account-2"}, Exclude: []string{"*.tmp"}}},
 		StreamLimits:    []config.UploadRate{{Streams: 0, UploadKiBps: 10240}, {Streams: 1, UploadKiBps: 2048, DownloadKiBps: 4096}},
 		DownloadClients: []config.DownloadClient{{Name: "torrent", Kind: "qbittorrent", SecretFile: "/demo/secrets/torrent", URL: "https://torrent.example.invalid"}},

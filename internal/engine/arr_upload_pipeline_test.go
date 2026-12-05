@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/fabsau/sweeparr/internal/config"
 	"github.com/fabsau/sweeparr/internal/db"
@@ -77,7 +76,7 @@ func TestDelayedPlexPickupRetainsImportAndWaitsForAnalysis(t *testing.T) {
 	if err := database.UpsertItems(worker.rec.ID, []db.MediaItem{*item}); err != nil {
 		t.Fatal(err)
 	}
-	worker.runUpload(context.Background(), cfg.Uploads, job, map[string]time.Time{})
+	worker.runUpload(context.Background(), cfg.Uploads, job)
 	if database.UploadSummary(worker.rec.ID).Waiting != 1 {
 		t.Fatal("queued job bypassed current analysis requirements")
 	}

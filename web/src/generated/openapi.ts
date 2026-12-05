@@ -126,6 +126,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/servers/{serverID}/uploads/accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read configured rclone account availability, cooldowns and last selections (admin) */
+        get: operations["get__api_servers_serverID_uploads_accounts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/servers/{serverID}/uploads/accounts/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reset a configured account or pool cooldown and wake only account waits (admin) */
+        post: operations["post__api_servers_serverID_uploads_accounts_reset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/servers/{serverID}/uploads/backlog": {
         parameters: {
             query?: never;
@@ -547,6 +581,24 @@ export interface components {
             total: number;
             waiting: number;
         };
+        TransferAccount: {
+            blocked_until: number;
+            failures: number;
+            reason: string;
+            remote: string;
+            updated_at: number;
+        };
+        TransferAccountPool: {
+            accounts: components["schemas"]["TransferAccount"][] | null;
+            active: string;
+            blocked_until: number;
+            id: string;
+            label: string;
+            reason: string;
+        };
+        TransferAccountPools: {
+            pools: components["schemas"]["TransferAccountPool"][] | null;
+        };
         TransferErrorRule: {
             cooldown_minutes: number;
             count: number;
@@ -554,6 +606,7 @@ export interface components {
             window_seconds: number;
         };
         TransferJob: {
+            account?: string;
             attempts: number;
             bytes: number;
             can_retry: boolean;
@@ -582,9 +635,7 @@ export interface components {
             destination: string;
             error_rules: components["schemas"]["TransferErrorRule"][] | null;
             exclude: string[] | null;
-            rclone_options: {
-                [key: string]: string | number | boolean;
-            } | null;
+            rclone_options: components["schemas"]["TransferRcloneOptions"];
             remote: string;
             remove_empty_dir_depth: number;
             service_accounts: string[] | null;
@@ -594,6 +645,7 @@ export interface components {
             verified_remote_mount: string;
         };
         TransferPolicy: {
+            account_error_cooldown_minutes: number;
             active_hours: {
                 from_hour: number;
                 until_hour: number;
@@ -604,6 +656,7 @@ export interface components {
             max_attempts: number;
             minimum_age_seconds: number;
             quota_cooldown_minutes: number;
+            request_cooldown_seconds: number;
             stall_timeout_seconds: number;
             stream_limits: components["schemas"]["TransferRate"][] | null;
         };
@@ -613,7 +666,25 @@ export interface components {
             torrent_upload_kibps: number;
             upload_kibps: number;
         };
+        /** @description Canonical per-operation rclone RC performance options. Process-wide limits, backend settings and safety overrides belong in the dedicated rclone deployment. */
+        TransferRcloneOptions: {
+            BufferSize?: string | number;
+            CheckFirst?: boolean;
+            Checkers?: number;
+            LowLevelRetries?: number;
+            MaxBacklog?: number;
+            MultiThreadChunkSize?: string | number;
+            MultiThreadCutoff?: string | number;
+            MultiThreadStreams?: number;
+            MultiThreadWriteBufferSize?: string | number;
+            NoTraverse?: boolean;
+            OrderBy?: string;
+            ServerSideAcrossConfigs?: boolean;
+            Transfers?: number;
+            UseListR?: boolean;
+        } | null;
         TransferSettings: {
+            account_error_cooldown_minutes: number;
             active_hours: {
                 from_hour: number;
                 until_hour: number;
@@ -629,6 +700,7 @@ export interface components {
             rclone_password_file: string;
             rclone_url: string;
             rclone_user: string;
+            request_cooldown_seconds: number;
             staging_dir: string;
             stall_timeout_seconds: number;
             stream_limits: components["schemas"]["TransferRate"][] | null;
@@ -647,16 +719,16 @@ export interface components {
             max_deletes: number;
             mirror: boolean;
             name: string;
-            rclone_options: {
-                [key: string]: string | number | boolean;
-            } | null;
+            rclone_options: components["schemas"]["TransferRcloneOptions"];
             source: {
                 prefix: string;
                 remote: string;
+                service_accounts?: string[] | null;
             };
             targets: {
                 prefix: string;
                 remote: string;
+                service_accounts?: string[] | null;
             }[] | null;
         };
     };
@@ -872,6 +944,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TransferJobPage"];
+                };
+            };
+        };
+    };
+    get__api_servers_serverID_uploads_accounts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                serverID: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Configured account pools */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransferAccountPools"];
+                };
+            };
+        };
+    };
+    post__api_servers_serverID_uploads_accounts_reset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                serverID: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    pool: string;
+                    remote: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Cooldown reset */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        reset: boolean;
+                    };
                 };
             };
         };

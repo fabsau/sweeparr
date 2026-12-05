@@ -23,8 +23,9 @@ type UploadMaintenance struct {
 }
 
 type UploadRemote struct {
-	Remote string `yaml:"remote" json:"remote"`
-	Prefix string `yaml:"prefix" json:"prefix"`
+	Accounts []string `yaml:"service_accounts,omitempty" json:"service_accounts,omitempty"`
+	Remote   string   `yaml:"remote" json:"remote"`
+	Prefix   string   `yaml:"prefix" json:"prefix"`
 }
 
 func (r UploadRemote) String() string { return r.Remote + ":" + r.Prefix }
@@ -34,8 +35,25 @@ func (r *UploadRemote) validate() bool {
 		HasControlChars(r.Prefix) || strings.ContainsAny(r.Prefix, `:\`) {
 		return false
 	}
+	if validateAccountAliases(r.Remote, r.Accounts) != nil {
+		return false
+	}
 	r.Prefix = path.Clean(r.Prefix)
 	return r.Prefix != "."
+}
+
+func validateAccountAliases(primary string, aliases []string) error {
+	if len(aliases) > 32 {
+		return fmt.Errorf("at most 32 service account aliases are supported")
+	}
+	seen := map[string]bool{primary: true}
+	for _, alias := range aliases {
+		if !uploadRemoteName.MatchString(alias) || seen[alias] {
+			return fmt.Errorf("service account aliases must be valid, unique and distinct from the primary remote")
+		}
+		seen[alias] = true
+	}
+	return nil
 }
 
 func (c *UploadConfig) validateMaintenance() error {
@@ -74,16 +92,18 @@ func (c *UploadConfig) validateMaintenance() error {
 		}
 		switch job.Kind {
 		case "replication", "move":
-			if !job.Source.validate() || job.MarkerDir != "" || job.AllowTreeDeletes {
+			if !job.Source.validate() || len(job.Source.Accounts) != 0 || job.MarkerDir != "" || job.AllowTreeDeletes {
 				return fmt.Errorf("uploads.maintenance[%d]: replication requires a scoped source remote", i)
 			}
 			if job.Kind == "move" && (len(job.Targets) != 1 || job.Mirror) {
 				return fmt.Errorf("remote moves require exactly one destination and cannot mirror")
 			}
 			for _, target := range job.Targets {
-				if target.Remote == job.Source.Remote &&
-					(target.Prefix == job.Source.Prefix || strings.HasPrefix(job.Source.Prefix, target.Prefix+"/") || strings.HasPrefix(target.Prefix, job.Source.Prefix+"/")) {
-					return fmt.Errorf("uploads.maintenance[%d]: source and destination overlap", i)
+				for _, remote := range append(append([]string{}, target.Accounts...), target.Remote) {
+					if remote == job.Source.Remote &&
+						(target.Prefix == job.Source.Prefix || strings.HasPrefix(job.Source.Prefix, target.Prefix+"/") || strings.HasPrefix(target.Prefix, job.Source.Prefix+"/")) {
+						return fmt.Errorf("uploads.maintenance[%d]: source and destination overlap", i)
+					}
 				}
 			}
 		case "whiteout":
@@ -92,6 +112,11 @@ func (c *UploadConfig) validateMaintenance() error {
 				return fmt.Errorf("uploads.maintenance[%d]: whiteout cleanup requires a marker directory", i)
 			}
 			job.MarkerDir = dir
+			for _, target := range job.Targets {
+				if len(target.Accounts) > 0 {
+					return fmt.Errorf("whiteout deletion targets do not support service-account rotation")
+				}
+			}
 		default:
 			return fmt.Errorf("uploads.maintenance[%d]: unsupported maintenance kind", i)
 		}

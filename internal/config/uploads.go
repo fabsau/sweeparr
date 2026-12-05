@@ -12,21 +12,23 @@ import (
 // UploadConfig is deployment-owned. The rclone service must share the source
 // paths and the private staging directory with Sweeparr.
 type UploadConfig struct {
-	IgnoreLocalStreams   bool                `yaml:"ignore_local_streams" json:"ignore_local_streams"`
-	StallTimeoutSeconds  int                 `yaml:"stall_timeout_seconds" json:"stall_timeout_seconds"`
-	QuotaCooldownMinutes int                 `yaml:"quota_cooldown_minutes" json:"quota_cooldown_minutes"`
-	Enabled              bool                `yaml:"enabled" json:"enabled"`
-	RcloneURL            string              `yaml:"rclone_url" json:"rclone_url"`
-	RcloneUser           string              `yaml:"rclone_user" json:"rclone_user"`
-	RcloneSecretFile     string              `yaml:"rclone_password_file" json:"rclone_password_file"`
-	StagingDir           string              `yaml:"staging_dir" json:"staging_dir"`
-	Mappings             []UploadMapping     `yaml:"mappings" json:"mappings"`
-	StreamLimits         []UploadRate        `yaml:"stream_limits" json:"stream_limits"`
-	MinAgeSeconds        int                 `yaml:"minimum_age_seconds" json:"minimum_age_seconds"`
-	MaxAttempts          int                 `yaml:"max_attempts" json:"max_attempts"`
-	DownloadClients      []DownloadClient    `yaml:"download_clients" json:"download_clients"`
-	Hours                *UploadHours        `yaml:"active_hours" json:"active_hours"`
-	Maintenance          []UploadMaintenance `yaml:"maintenance" json:"maintenance"`
+	AccountErrorCooldownMinutes int                 `yaml:"account_error_cooldown_minutes" json:"account_error_cooldown_minutes"`
+	RequestCooldownSeconds      int                 `yaml:"request_cooldown_seconds" json:"request_cooldown_seconds"`
+	IgnoreLocalStreams          bool                `yaml:"ignore_local_streams" json:"ignore_local_streams"`
+	StallTimeoutSeconds         int                 `yaml:"stall_timeout_seconds" json:"stall_timeout_seconds"`
+	QuotaCooldownMinutes        int                 `yaml:"quota_cooldown_minutes" json:"quota_cooldown_minutes"`
+	Enabled                     bool                `yaml:"enabled" json:"enabled"`
+	RcloneURL                   string              `yaml:"rclone_url" json:"rclone_url"`
+	RcloneUser                  string              `yaml:"rclone_user" json:"rclone_user"`
+	RcloneSecretFile            string              `yaml:"rclone_password_file" json:"rclone_password_file"`
+	StagingDir                  string              `yaml:"staging_dir" json:"staging_dir"`
+	Mappings                    []UploadMapping     `yaml:"mappings" json:"mappings"`
+	StreamLimits                []UploadRate        `yaml:"stream_limits" json:"stream_limits"`
+	MinAgeSeconds               int                 `yaml:"minimum_age_seconds" json:"minimum_age_seconds"`
+	MaxAttempts                 int                 `yaml:"max_attempts" json:"max_attempts"`
+	DownloadClients             []DownloadClient    `yaml:"download_clients" json:"download_clients"`
+	Hours                       *UploadHours        `yaml:"active_hours" json:"active_hours"`
+	Maintenance                 []UploadMaintenance `yaml:"maintenance" json:"maintenance"`
 }
 
 type UploadMapping struct {
@@ -125,10 +127,8 @@ func (c *UploadConfig) Validate() error {
 		if !uploadRemoteName.MatchString(m.Remote) || len(m.Accounts) > 32 || len(m.Exclude) > 32 {
 			return fmt.Errorf("uploads.mappings[%d]: invalid remote, service accounts or exclusions", i)
 		}
-		for _, account := range m.Accounts {
-			if !uploadRemoteName.MatchString(account) {
-				return fmt.Errorf("uploads.mappings[%d]: invalid service account remote", i)
-			}
+		if err := validateAccountAliases(m.Remote, m.Accounts); err != nil {
+			return fmt.Errorf("uploads.mappings[%d]: %w", i, err)
 		}
 		if m.Destination != "" {
 			if !filepath.IsLocal(m.Destination) || HasControlChars(m.Destination) || strings.ContainsAny(m.Destination, `:\`) {
@@ -181,6 +181,15 @@ func (c *UploadConfig) Validate() error {
 	}
 	if c.QuotaCooldownMinutes == 0 {
 		c.QuotaCooldownMinutes = 1440
+	}
+	if c.AccountErrorCooldownMinutes == 0 {
+		c.AccountErrorCooldownMinutes = 60
+	}
+	if c.RequestCooldownSeconds == 0 {
+		c.RequestCooldownSeconds = 60
+	}
+	if c.AccountErrorCooldownMinutes < 1 || c.AccountErrorCooldownMinutes > 43200 || c.RequestCooldownSeconds < 1 || c.RequestCooldownSeconds > 3600 {
+		return fmt.Errorf("uploads account or request cooldown is out of range")
 	}
 	if c.MaxAttempts == 0 {
 		c.MaxAttempts = 6

@@ -11,6 +11,8 @@ import (
 )
 
 type UploadJob struct {
+	Account    string                    `json:"account,omitempty"`
+	Execution  *UploadExecution          `json:"-"`
 	Task       *config.UploadMaintenance `json:"task,omitempty"`
 	ID         int64                     `json:"id"`
 	ItemKey    string                    `json:"item_key,omitempty"`
@@ -29,6 +31,44 @@ type UploadJob struct {
 	CanRetry   bool                      `json:"can_retry"`
 }
 
+type UploadMoveFile struct {
+	Path    string `json:"Path"`
+	Size    int64  `json:"Size"`
+	ModTime string `json:"ModTime"`
+	ID      string `json:"ID"`
+}
+
+// Persist the bounded work set and remote handle before performing mutations.
+// A restart cannot expand a move into new arrivals or replay completed targets.
+type UploadExecution struct {
+	Mapping   *config.UploadMapping `json:"mapping,omitempty"`
+	Account   string                `json:"account,omitempty"`
+	Planned   bool                  `json:"planned"`
+	Files     []UploadMoveFile      `json:"files"`
+	Next      int                   `json:"next"`
+	Target    int                   `json:"target"`
+	Group     string                `json:"group"`
+	Started   bool                  `json:"started"`
+	RemoteID  int64                 `json:"remote_id"`
+	ExecuteID string                `json:"execute_id"`
+}
+
+func (d *DB) SaveUploadExecution(serverID string, id int64, execution *UploadExecution) error {
+	payload, err := json.Marshal(execution)
+	if err != nil {
+		return err
+	}
+	result, err := d.sql.Exec(`UPDATE upload_jobs SET execution_json=? WHERE server_id=? AND id=?`, string(payload), serverID, id)
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err == nil && count != 1 {
+		return errors.New("transfer execution record is unavailable")
+	}
+	return err
+}
+
 type UploadSummary struct {
 	Waiting   int   `json:"waiting"`
 	Pending   int   `json:"pending"`
@@ -38,16 +78,23 @@ type UploadSummary struct {
 	Bytes     int64 `json:"pending_bytes"`
 }
 
-const uploadColumns = "id,item_key,kind,title,library,source_path,identity,status,bytes,attempts,next_at,finished_at,error,created_at,scan_verified,task_json"
+const uploadColumns = "id,item_key,kind,title,library,source_path,identity,status,bytes,attempts,next_at,finished_at,error,created_at,scan_verified,task_json,execution_json"
 
 func uploadRow(row interface{ Scan(...any) error }) (UploadJob, error) {
 	var j UploadJob
 	var verified bool
 	var task string
-	err := row.Scan(&j.ID, &j.ItemKey, &j.Kind, &j.Title, &j.Library, &j.Path, &j.Identity, &j.Status, &j.Bytes, &j.Attempts, &j.NextAt, &j.FinishedAt, &j.Error, &j.CreatedAt, &verified, &task)
+	var execution string
+	err := row.Scan(&j.ID, &j.ItemKey, &j.Kind, &j.Title, &j.Library, &j.Path, &j.Identity, &j.Status, &j.Bytes, &j.Attempts, &j.NextAt, &j.FinishedAt, &j.Error, &j.CreatedAt, &verified, &task, &execution)
 	j.CanRetry = verified && (j.Status == "retry" || j.Status == "failed")
 	if err == nil && task != "null" {
 		err = json.Unmarshal([]byte(task), &j.Task)
+	}
+	if err == nil && execution != "null" {
+		err = json.Unmarshal([]byte(execution), &j.Execution)
+	}
+	if j.Execution != nil {
+		j.Account = j.Execution.Account
 	}
 	return j, err
 }
@@ -145,7 +192,7 @@ func (d *DB) UpdateUpload(serverID string, id int64, status, message string, nex
 	if status == "uploaded" || status == "failed" {
 		finishedAt = time.Now().Unix()
 	}
-	_, err := d.sql.Exec(`UPDATE upload_jobs SET status=?,error=?,next_at=?,finished_at=?,scan_verified=CASE WHEN ?='waiting_scan' THEN 0 ELSE scan_verified END WHERE server_id=? AND id=?`, status, message, nextAt, finishedAt, status, serverID, id)
+	_, err := d.sql.Exec(`UPDATE upload_jobs SET status=?,error=?,next_at=?,finished_at=?,account_wait='',scan_verified=CASE WHEN ?='waiting_scan' THEN 0 ELSE scan_verified END WHERE server_id=? AND id=?`, status, message, nextAt, finishedAt, status, serverID, id)
 	return err
 }
 
@@ -167,6 +214,11 @@ func (d *DB) RetryUpload(serverID string, id int64, libraries []string, allowMai
 
 func (d *DB) RecoverUploads(serverID string) error {
 	_, err := d.sql.Exec(`UPDATE upload_jobs SET status='retry' WHERE server_id=? AND status='uploading'`, serverID)
+	return err
+}
+
+func (d *DB) DeferUploadAccount(serverID string, id int64, pool string, message string, nextAt int64) error {
+	_, err := d.sql.Exec(`UPDATE upload_jobs SET status='retry',error=?,next_at=?,account_wait=?,finished_at=0,attempts=MAX(0,attempts-1) WHERE server_id=? AND id=?`, message, nextAt, pool, serverID, id)
 	return err
 }
 

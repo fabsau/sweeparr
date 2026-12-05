@@ -17,6 +17,7 @@ import (
 
 type ServerWorker struct {
 	uploadRuleWindows map[string]uploadRuleWindow
+	accountVersion    uint64
 	db                *db.DB
 	rec               db.ServerRecord
 	adapter           media.Adapter
