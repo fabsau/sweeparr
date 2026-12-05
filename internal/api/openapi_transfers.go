@@ -74,6 +74,7 @@ func addTransferSchemas(spec, paths, serverID map[string]any) {
 		"streams": number, "upload_kibps": number, "download_kibps": number, "torrent_upload_kibps": number,
 	})
 	tuning := map[string]apiSchema{
+		"enabled": boolean, "rclone_url": text, "rclone_user": text, "staging_dir": text,
 		"account_error_cooldown_minutes": number, "request_cooldown_seconds": number,
 		"mappings": schemaArray(schemaRef("TransferMapping")), "maintenance": schemaArray(schemaRef("TransferTask")),
 		"ignore_local_streams": boolean, "stall_timeout_seconds": number, "quota_cooldown_minutes": number,
@@ -103,6 +104,7 @@ func addTransferSchemas(spec, paths, serverID map[string]any) {
 		"DownloadClient":           schemaObject(map[string]apiSchema{}, "name", "kind", "url", "secret_file", "username"),
 		"TransferSettingsResponse": schemaObject(map[string]apiSchema{"editable": boolean, "settings": schemaRef("TransferSettings")}),
 	}
+	schemas["TransferPolicy"]["properties"].(map[string]apiSchema)["rclone_password"] = apiSchema{"type": "string", "writeOnly": true, "maxLength": 512}
 	spec["components"].(map[string]any)["schemas"] = schemas
 	paths["/api/servers/{serverID}/uploads/settings"] = map[string]any{
 		"get": map[string]any{

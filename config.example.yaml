@@ -189,8 +189,9 @@ scanner:
 # Media Servers (Multi-Server Supported)
 # ==============================================================================
 servers:
-  - id: "plex-primary"
-    name: "Main Plex"
+  # The name generates API id "main-plex". Optionally set id to pin a different path.
+  - name: "Main Plex"
+    # id: "plex-primary"
     kind: "plex"
     url: "https://plex.internal:32400"
     token_file: "/run/secrets/plex_token"

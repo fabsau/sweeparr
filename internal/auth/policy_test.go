@@ -325,7 +325,7 @@ func TestExpiredEnrollmentAndReauthentication(t *testing.T) {
 }
 
 func TestPasswordChangeNeedsFreshProofAndEndsSessions(t *testing.T) {
-	svc, _ := policyService(t)
+	svc, database := policyService(t)
 	user, firstToken, err := svc.SetupAdmin("owner", "correct horse battery staple", "")
 	if err != nil {
 		t.Fatal(err)
@@ -334,6 +334,7 @@ func TestPasswordChangeNeedsFreshProofAndEndsSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	token = staleSession(t, database, user.ID)
 	request := loginRequest(token, nil)
 	if err := svc.ChangePassword(user.ID, "a different secure passphrase", request); err == nil {
 		t.Fatal("password changed without fresh verification")
@@ -358,7 +359,7 @@ func TestPasswordChangeNeedsFreshProofAndEndsSessions(t *testing.T) {
 }
 
 func TestAdministrativeVerificationUsesAuthenticatedCredentialType(t *testing.T) {
-	svc, _ := policyService(t)
+	svc, database := policyService(t)
 	if _, _, err := svc.SetupAdmin("owner", "correct horse battery staple", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -366,6 +367,8 @@ func TestAdministrativeVerificationUsesAuthenticatedCredentialType(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
+	stored, _ := database.GetUserByUsername("owner")
+	token = staleSession(t, database, stored.ID)
 	request := loginRequest(token, nil)
 	request.URL.Path = "/api/users/example/password"
 	request.Header.Set("Authorization", "Bearer ")
@@ -403,6 +406,7 @@ func TestProfileChangeRequiresPasswordTOTPAndPasskeyProof(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	token = staleSession(t, database, user.ID)
 	request := loginRequest(token, nil)
 	username, email := "renamed", "renamed@example.test"
 	for _, proof := range []struct{ password, code string }{{"", code}, {password, ""}, {password, code}} {
@@ -428,4 +432,16 @@ func TestProfileChangeRequiresPasswordTOTPAndPasskeyProof(t *testing.T) {
 	if updated.ID != user.ID || updated.Username != username || updated.Email != email {
 		t.Fatal("verified profile update lost account identity")
 	}
+}
+
+func staleSession(t *testing.T, database *db.DB, userID string) string {
+	t.Helper()
+	raw, hash, err := crypto.RandomToken(32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := database.CreateSession(db.Session{ID: hash, UserID: userID, TokenHash: hash, LoginMethod: "password", CreatedAt: time.Now().Add(-10 * time.Minute).Unix(), ReauthAt: time.Now().Add(-6 * time.Minute).Unix(), ExpiresAt: time.Now().Add(time.Hour).Unix()}); err != nil {
+		t.Fatal(err)
+	}
+	return raw
 }

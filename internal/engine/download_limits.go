@@ -29,8 +29,9 @@ func (w *ServerWorker) reconcileDownloadLimits() {
 			return
 		case <-ticker.C:
 		}
-		tier := w.activeStreamLimits(w.getCfgSnapshot().Uploads)
-		if w.getCfgSnapshot().DryRun {
+		settings := w.getCfgSnapshot()
+		tier := w.activeStreamLimits(settings.Uploads)
+		if settings.DryRun || settings.Uploads == nil || !settings.Uploads.Enabled {
 			tier = config.UploadRate{}
 		}
 		for _, client := range clients {

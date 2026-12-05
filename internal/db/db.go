@@ -73,6 +73,11 @@ func (d *DB) migrate() error {
 			expires_at INTEGER NOT NULL,
 			created_at INTEGER NOT NULL
 		);`,
+		`CREATE TABLE IF NOT EXISTS recovery_codes (
+ user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ code_hash TEXT NOT NULL,
+ PRIMARY KEY(user_id,code_hash)
+ );`,
 		`CREATE TABLE IF NOT EXISTS webauthn_credentials (
 			id TEXT PRIMARY KEY,
 			user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

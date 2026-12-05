@@ -210,8 +210,8 @@ type Session struct {
 
 func (d *DB) CreateSession(s Session) error {
 	_, err := d.sql.Exec(
-		`INSERT INTO sessions(id, user_id, token_hash, ip_address, user_agent, login_method, mfa_stage, mfa_pending, expires_at, created_at) VALUES(?,?,?,?,?,?,?,?,?,?)`,
-		s.ID, s.UserID, s.TokenHash, s.IPAddress, s.UserAgent, s.LoginMethod, s.MFAStage, boolInt(s.MFAPending), s.ExpiresAt, s.CreatedAt,
+		`INSERT INTO sessions(id, user_id, token_hash, ip_address, user_agent, login_method, reauth_at, mfa_stage, mfa_pending, expires_at, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+		s.ID, s.UserID, s.TokenHash, s.IPAddress, s.UserAgent, s.LoginMethod, s.ReauthAt, s.MFAStage, boolInt(s.MFAPending), s.ExpiresAt, s.CreatedAt,
 	)
 	return err
 }
@@ -232,7 +232,7 @@ func (d *DB) GetSessionByTokenHash(hash string) (*Session, error) {
 }
 
 func (d *DB) CompleteSessionMFA(id string, expiresAt int64) error {
-	_, err := d.sql.Exec(`UPDATE sessions SET mfa_pending=0,mfa_stage='',expires_at=? WHERE id=? AND mfa_pending=1`, expiresAt, id)
+	_, err := d.sql.Exec(`UPDATE sessions SET mfa_pending=0,mfa_stage='',reauth_at=CAST(strftime('%s','now') AS INTEGER),expires_at=? WHERE id=? AND mfa_pending=1`, expiresAt, id)
 	return err
 }
 

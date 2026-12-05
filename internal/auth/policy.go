@@ -193,13 +193,13 @@ func enrollmentRoute(r *http.Request) bool {
 		return true
 	}
 	if r.Method == http.MethodGet {
-		return r.URL.Path == "/api/auth/me" || r.URL.Path == "/api/auth/mfa" || r.URL.Path == "/api/auth/passkeys" || r.URL.Path == "/api/auth/oidc/reauth"
+		return r.URL.Path == "/api/auth/recovery-codes" || r.URL.Path == "/api/auth/verification" || r.URL.Path == "/api/auth/me" || r.URL.Path == "/api/auth/mfa" || r.URL.Path == "/api/auth/passkeys" || r.URL.Path == "/api/auth/oidc/reauth"
 	}
 	if r.Method != http.MethodPost {
 		return false
 	}
 	switch strings.TrimSuffix(r.URL.Path, "/") {
-	case "/api/auth/reauth", "/api/auth/mfa/enroll", "/api/auth/mfa/confirm", "/api/auth/passkey/register/begin", "/api/auth/passkey/register/finish", "/api/auth/passkey/stepup/begin", "/api/auth/password":
+	case "/api/auth/recovery-codes", "/api/auth/reauth", "/api/auth/mfa/enroll", "/api/auth/mfa/confirm", "/api/auth/passkey/register/begin", "/api/auth/passkey/register/finish", "/api/auth/passkey/stepup/begin", "/api/auth/password":
 		return true
 	}
 	return false
@@ -213,7 +213,7 @@ func (s *Service) CanRecoverWithoutPasskeys(u *db.User) bool {
 func (s *Service) RequireSecurityVerification(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Scoped admin API keys retain their explicit administrative permissions.
-		securityMutation := strings.HasPrefix(r.URL.Path, "/api/users") || strings.HasPrefix(r.URL.Path, "/api/admin/oidc") || r.URL.Path == "/api/admin/authentication-policy"
+		securityMutation := strings.HasSuffix(r.URL.Path, "/uploads/settings") || r.URL.Path == "/api/servers" || strings.HasSuffix(r.URL.Path, "/connection") || r.URL.Path == "/api/servers/connection/test" || strings.HasPrefix(r.URL.Path, "/api/users") || strings.HasPrefix(r.URL.Path, "/api/admin/oidc") || r.URL.Path == "/api/admin/authentication-policy"
 		if securityMutation && r.Method != http.MethodGet && r.Method != http.MethodHead {
 			_, _, _, _, _, isCookie := s.Authenticate(r)
 			if isCookie {

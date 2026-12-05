@@ -10,7 +10,7 @@ The account-level password-disable and passkey-policy endpoints have been remove
 
 ## Account
 
-The account page lets you edit your username, display name and email address. Username and email changes require your enabled password and every enrolled factor type through the shared verification dialog. Display-name-only edits do not require credential verification. Usernames remain unique without regard to case. Changing a username preserves the account ID, credentials, permissions and SSO link. Email is profile information, not a recovery mechanism; Sweeparr does not send password-reset emails.
+The account page lets you edit your username, display name and email address. Username and email changes require recent verification. Once the five-minute verification window expires, the shared dialog verifies your enabled password and every enrolled factor type. Display-name-only edits do not require credential verification. Usernames remain unique without regard to case. Changing a username preserves the account ID, credentials, permissions and SSO link. Email is profile information, not a recovery mechanism; Sweeparr does not send password-reset emails.
 
 Use **Change password** to open the password form. An SSO or passkey account can use **Set password** when the global policy allows password sign-in. Password changes require identity verification, confirm the new password twice in the UI, and end existing sessions.
 
@@ -68,15 +68,15 @@ New passkeys require discoverable credentials and user verification. The optiona
 
 ## Security changes and recovery
 
-Username and email edits, enrollment, password changes and administrator account changes use a shared identity-verification flow. Confirm an enabled password and each enrolled factor type. Verification belongs to the current session and expires after five minutes. An account whose only primary method is SSO must complete a fresh provider sign-in; enrolled TOTP is still verified. Calling the verification endpoint cannot extend that provider proof indefinitely.
+Username and email edits, enrollment, password changes and administrator account changes share a five-minute, session-bound verification window. A completed password or passkey sign-in counts as recent verification, including any required second factors. Pending MFA never does. The UI checks the server before prompting, so testing and saving a Plex connection, or enrolling a required authenticator immediately after sign-in, do not ask for the same proof again. After expiry, confirm your enabled password and each enrolled factor type. An account whose only primary method is SSO must complete a fresh provider sign-in; enrolled TOTP is still verified. Calling the verification endpoint cannot extend that provider proof indefinitely.
 
-TOTP codes are accepted once per time step, atomically in SQLite, including across concurrent sessions and restarts. Use a fresh code after using one to sign in. Incomplete MFA sessions expire within ten minutes; completed sessions use the configured session lifetime. Enrollment and passkey challenges expire and cannot be reused.
+TOTP codes are accepted once per time step, atomically in SQLite, including across concurrent sessions and restarts. When the verification window expires, use a fresh authenticator code. Incomplete MFA sessions expire within ten minutes; completed sessions use the configured session lifetime. Enrollment and passkey challenges expire and cannot be reused.
 
 Saving the global authentication policy ends all browser sessions, including the administrator’s current session, so everyone signs in through the new policy. Changing account access or resetting credentials ends that account’s sessions. Removing a required final authenticator or the last allowed primary method is blocked. Administrative resets retain requirements, so the next sign-in must enroll replacements before application access resumes.
 
 Enroll a spare passkey before relying on passkey-only access. Another administrator can assist with replacement credentials when a permitted recovery route remains. There is no email recovery or automatic bypass of the configured requirements.
 
-API keys keep their explicit role, permission, server and library scopes for integrations. They cannot enroll browser credentials or change the global authentication policy. The public demo uses isolated sample data and keeps credential and authentication-policy changes disabled.
+API keys keep their explicit role, permission, server and library scopes for integrations. They cannot enroll browser credentials or change the global authentication policy. The public demo uses isolated sample data and simulated integrations; local credential changes never affect a real account.
 
 ### Forward-auth proxy and PWA resources
 
@@ -85,3 +85,13 @@ Only configured `server.trusted_proxies` / `SWEEPARR_TRUSTED_PROXIES` may provid
 For an authentication outpost, keep public static assets outside forwarding login redirects: `/manifest.webmanifest`, `/sw.js`, `/assets/*`, and icons. This does not exempt API routes from authentication. If an identity-provider origin must be allowed for manifest or connection redirects, set `server.proxy_auth_origins` / `SWEEPARR_PROXY_AUTH_ORIGINS` to exact HTTP(S) origins. Wildcards, paths and arbitrary CSP directives are rejected; scripts remain local. Settings → System displays these deployment-owned settings; restart after changing them.
 
 The PWA includes an iOS touch icon, standard favicon sizes and an Android maskable icon. Service workers and installation require a browser-supported secure context. Its offline response does not cache account or media data.
+
+## Recovery codes and onboarding
+
+Initial setup offers a passkey, TOTP, or both. After the first enrollment, save the ten recovery codes before continuing. Account offers the same recovery-code controls for existing accounts. Replacing the set immediately invalidates all older codes. Codes are displayed once, with a local text download and explicit acknowledgement; they are never returned by status endpoints or stored in browser storage.
+
+Each code contains 128 random bits from Go's `crypto/rand`. SQLite stores only a user-bound SHA-256 digest. Generation requires a recently verified browser session and an enrolled TOTP authenticator or passkey. Recovery requests use the authentication rate limiter and generic invalid-credential errors. Code consumption, session/API-key revocation, and lost-factor reset are one SQLite transaction, so concurrent reuse cannot recover an account twice.
+
+Choose **Use a recovery code** on either sign-in screen. Recovery revokes all browser sessions and API keys, resets TOTP and passkeys, retains account permissions and SSO links, and requires replacement enrollment. Existing factor requirements are retained; previously enrolled factor types become required for replacement. A recovery code replaces a lost second factor after password or fresh primary SSO/passkey authentication. A pending primary login is reused without asking for the same password again. The existing password is preserved. Keep an allowed password or configured SSO link for recovery; passkey-only accounts without either need a spare passkey or administrator assistance. Remaining unused recovery codes remain valid until replaced. Recovery is recorded in the local security event log; no email service or internet access is required.
+
+This follows the single-use backup-code pattern in the [OWASP MFA Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multifactor_Authentication_Cheat_Sheet.html) and high-entropy hashed look-up secrets in [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html). TOTP remains implemented with `pquerna/otp`; passkeys remain implemented with `go-webauthn`.

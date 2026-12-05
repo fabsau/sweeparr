@@ -46,7 +46,17 @@ func (m *Manager) connectionRecord(id, name, rawURL, token string, verify bool) 
 	if err != nil {
 		return rec, "", err
 	}
-	rec.Name = config.SanitizeText(name, 128)
+	candidate, err := config.ServerNameID(name)
+	if err != nil {
+		return rec, "", err
+	}
+	for _, server := range m.ListServers() {
+		existing, _ := config.ServerNameID(server.Name)
+		if server.ID != id && (strings.EqualFold(server.ID, candidate) || existing == candidate) {
+			return rec, "", errors.New("A server with this API name already exists; choose a different name")
+		}
+	}
+	rec.Name = strings.TrimSpace(name)
 	if rec.Name == "" {
 		return rec, "", errors.New("server name is required")
 	}

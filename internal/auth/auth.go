@@ -361,6 +361,9 @@ func (s *Service) issueSession(userID, method, mfaStage string, ip ...string) (s
 		ExpiresAt:   time.Now().Add(s.SessionTTL()).Unix(),
 		CreatedAt:   time.Now().Unix(),
 	}
+	if mfaStage == "" && method != "oidc" {
+		sess.ReauthAt = time.Now().Unix()
+	}
 	if mfaStage != "" {
 		sess.ExpiresAt = min(sess.ExpiresAt, time.Now().Add(10*time.Minute).Unix())
 	}

@@ -9,9 +9,10 @@ import (
 	"strings"
 )
 
-// UploadConfig is deployment-owned. The rclone service must share the source
+// UploadConfig can be managed by YAML or by an administrator. The rclone service must share the source
 // paths and the private staging directory with Sweeparr.
 type UploadConfig struct {
+	Password                    string              `yaml:"-" json:"-"`
 	AccountErrorCooldownMinutes int                 `yaml:"account_error_cooldown_minutes" json:"account_error_cooldown_minutes"`
 	RequestCooldownSeconds      int                 `yaml:"request_cooldown_seconds" json:"request_cooldown_seconds"`
 	IgnoreLocalStreams          bool                `yaml:"ignore_local_streams" json:"ignore_local_streams"`
@@ -85,9 +86,13 @@ func (c *UploadConfig) Validate() error {
 	if strings.TrimSpace(c.RcloneUser) == "" || HasControlChars(c.RcloneUser) || strings.Contains(c.RcloneUser, ":") {
 		return fmt.Errorf("uploads.rclone_user is required")
 	}
-	c.RcloneSecretFile, err = lockedUploadDirectory(c.RcloneSecretFile)
-	if err != nil {
-		return fmt.Errorf("uploads.rclone_password_file: %w", err)
+	if c.Password == "" {
+		c.RcloneSecretFile, err = lockedUploadDirectory(c.RcloneSecretFile)
+		if err != nil {
+			return fmt.Errorf("uploads.rclone_password_file: %w", err)
+		}
+	} else if len(c.Password) > 512 || HasControlChars(c.Password) {
+		return fmt.Errorf("invalid rclone password")
 	}
 	c.StagingDir, err = lockedUploadDirectory(c.StagingDir)
 	if err != nil {

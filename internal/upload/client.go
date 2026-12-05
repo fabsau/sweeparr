@@ -26,9 +26,13 @@ var ErrJobMissing = errors.New("rclone remote job is no longer available")
 var ErrInstanceChanged = errors.New("rclone restarted while the transfer was active")
 
 func NewClient(cfg *config.UploadConfig) (*Client, error) {
-	password, err := clientSecret(cfg.RcloneSecretFile)
-	if err != nil {
-		return nil, err
+	password := cfg.Password
+	if password == "" {
+		var err error
+		password, err = clientSecret(cfg.RcloneSecretFile)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return &Client{url: cfg.RcloneURL, user: cfg.RcloneUser, password: password}, nil
 }

@@ -35,6 +35,7 @@ type EnvConfig struct {
 	Port               string
 	LogLevel           string
 	LogFormat          string
+	PlexName           string
 	PlexURL            string
 	PlexToken          string
 	PlexTokenSource    string
@@ -236,6 +237,7 @@ func LoadEnv() (EnvConfig, error) {
 		Port:               port,
 		LogLevel:           logLevel,
 		LogFormat:          logFormat,
+		PlexName:           firstEnv("PLEX_NAME", "", "Plex"),
 		PlexURL:            plexURL,
 		PlexToken:          plexToken,
 		PlexTokenSource:    tokenSource,
@@ -434,6 +436,7 @@ type PathMapping struct {
 
 // ScannerConfig stores per-server continuous scanner settings.
 type ScannerConfig struct {
+	LibraryDiscoveryPending    bool                `json:"library_discovery_pending"`
 	Uploads                    *UploadConfig       `json:"uploads,omitempty"`
 	EnabledLibraries           []string            `json:"enabled_libraries"`
 	LibraryPriority            []string            `json:"library_priority"`

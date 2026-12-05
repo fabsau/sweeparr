@@ -477,24 +477,35 @@ func ApplyYAMLConfig(env *EnvConfig, path string) error {
 	}
 	globalScanner := applyScannerOverlay(DefaultScannerConfig(), yf.Scanner)
 	seenIDs := map[string]bool{}
+	seenNames := map[string]bool{}
 	transferEndpoints := map[string]string{}
 	specs := make([]ServerSpec, 0, len(yf.Servers))
-	for i, s := range yf.Servers {
+	for _, s := range yf.Servers {
+		if HasControlChars(s.Name) || len(s.Name) > 128 {
+			return fmt.Errorf("invalid server name")
+		}
+		nameKey := strings.ToLower(strings.TrimSpace(s.Name))
+		if nameKey != "" {
+			if seenNames[nameKey] {
+				return fmt.Errorf("duplicate server name %q", s.Name)
+			}
+			seenNames[nameKey] = true
+		}
 		id := strings.TrimSpace(s.ID)
 		if id == "" {
-			if i == 0 {
-				id = "default"
-			} else {
-				id = fmt.Sprintf("server-%d", i+1)
+			var err error
+			id, err = ServerNameID(strings.TrimSpace(s.Name))
+			if err != nil {
+				return err
 			}
 		}
 		if err := ValidateServerID(id); err != nil {
 			return err
 		}
-		if seenIDs[id] {
+		if seenIDs[strings.ToLower(id)] {
 			return fmt.Errorf("duplicate server id %q in config.yaml", id)
 		}
-		seenIDs[id] = true
+		seenIDs[strings.ToLower(id)] = true
 
 		kind := strings.ToLower(strings.TrimSpace(s.Kind))
 		if kind == "" {
@@ -536,6 +547,7 @@ func ApplyYAMLConfig(env *EnvConfig, path string) error {
 			return fmt.Errorf("server %s: %w", s.ID, err)
 		}
 		srvCfg := applyScannerOverlay(globalScanner, s.Scanner)
+		srvCfg.LibraryDiscoveryPending = s.EnabledLibraries == nil && s.LibraryCapabilities == nil
 		if uploadConfig := srvCfg.Uploads; enabled && uploadConfig != nil && uploadConfig.Enabled {
 			endpoints := []string{uploadConfig.RcloneURL}
 			for _, client := range uploadConfig.DownloadClients {

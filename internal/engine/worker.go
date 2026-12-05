@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"math"
@@ -16,6 +15,7 @@ import (
 )
 
 type ServerWorker struct {
+	transferKey       [32]byte
 	uploadRuleWindows map[string]uploadRuleWindow
 	accountVersion    uint64
 	db                *db.DB
@@ -33,6 +33,7 @@ type ServerWorker struct {
 	sessions           []media.SessionInfo
 	sessionsKnown      bool
 	uploadWake         chan struct{}
+	uploadStarted      bool
 	uploadActive       *activeUpload
 	uploadPaused       bool
 	uploadBackfill     bool
@@ -46,6 +47,7 @@ type ServerWorker struct {
 	cachedCatalogVer   int64
 	cachedAgg          db.Aggregates
 	cachedLibs         []db.LibrarySummary
+	discoveredLibs     []db.LibrarySummary
 	cachedNextUp       *db.MediaItem
 	cachedPrioCount    int
 	refreshReq         bool
@@ -89,6 +91,7 @@ func newServerWorker(database *db.DB, rec db.ServerRecord, adapter media.Adapter
 		cachedCatalogVer: -1,
 		refreshReq:       true,
 		wakeCh:           make(chan struct{}, 1),
+		uploadWake:       make(chan struct{}, 1),
 		abortCh:          make(chan struct{}, 1),
 		arrWakeCh:        make(chan struct{}, 1),
 		stopCh:           ctx.Done(),
@@ -98,13 +101,6 @@ func newServerWorker(database *db.DB, rec db.ServerRecord, adapter media.Adapter
 		subscribers:      map[chan struct{}]struct{}{},
 	}
 	if worker.cfg.Uploads != nil && worker.cfg.Uploads.Enabled {
-		var tuning TransferTuning
-		if raw := database.GetAppSetting(worker.transferTuningKey()); raw != "" && json.Unmarshal([]byte(raw), &tuning) == nil {
-			if next, err := tuning.apply(worker.cfg.Uploads); err == nil {
-				worker.cfg.Uploads = next
-			}
-		}
-		worker.uploadWake = make(chan struct{}, 1)
 		worker.uploadPaused = database.GetAppSetting(uploadPauseKey(rec.ID)) == "true"
 	}
 	worker.restoreArrTriggers()
@@ -121,7 +117,8 @@ func (w *ServerWorker) Start() {
 	w.work.Go(w.telemetryLoop)
 	w.work.Go(w.scanLoop)
 	w.work.Go(w.arrLoop)
-	if cfg := w.cfg.Uploads; w.uploadWake != nil {
+	if cfg := w.cfg.Uploads; cfg != nil && cfg.Enabled {
+		w.uploadStarted = true
 		if w.demoMode {
 			w.work.Go(w.simulateTransfers)
 		} else {
@@ -926,11 +923,42 @@ func (w *ServerWorker) syncCatalog(full bool) {
 		w.db.AddEvent(w.rec.ID, "warning", "sync", fmt.Sprintf("Catalog sync failed: %v", err))
 		return
 	}
+	if w.getCfgSnapshot().LibraryDiscoveryPending {
+		selections := map[string][]string{}
+		titles := []string{}
+		ready := true
+		for _, sec := range secs {
+			modes, err := w.adapter.LibraryCapModes(ctx, sec.Key)
+			if err != nil {
+				ready = false
+				break
+			}
+			caps := []string{}
+			for _, cap := range config.AllCapabilities {
+				if modes[cap] != "disabled" && capabilityForSection(cap, sec.Type) {
+					caps = append(caps, cap)
+				}
+			}
+			selections[sec.Title] = caps
+			titles = append(titles, sec.Title)
+		}
+		if ready {
+			w.mu.Lock()
+			if w.cfg.LibraryDiscoveryPending {
+				w.cfg.EnabledLibraries = titles
+				w.cfg.LibraryCapabilities = selections
+				w.cfg.LibraryDiscoveryPending = false
+				_ = w.db.UpdateServerConfig(w.rec.ID, w.cfg)
+			}
+			w.mu.Unlock()
+		}
+	}
 	w.mu.RLock()
 	cfg := w.cfg
 	pageSize := cfg.BulkPageSize
 	w.mu.RUnlock()
 	totalCount := 0
+	discovered := []db.LibrarySummary{}
 	for _, sec := range secs {
 		capModes, err := w.adapter.LibraryCapModes(ctx, sec.Key)
 		var disabled []string
@@ -943,6 +971,10 @@ func (w *ServerWorker) syncCatalog(full bool) {
 			}
 			_ = w.db.SetLibraryDisabledCaps(w.rec.ID, sec.Title, disabled)
 		}
+		discovered = append(discovered, discoveredLibrary(sec, capModes, disabled))
+		w.mu.Lock()
+		w.discoveredLibs = append([]db.LibrarySummary(nil), discovered...)
+		w.mu.Unlock()
 		start := 0
 		for {
 			select {

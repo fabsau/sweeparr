@@ -251,7 +251,7 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 				return
 			}
 			out := wk.TransferSettings()
-			writeJSON(w, http.StatusOK, map[string]any{"settings": out, "editable": out != nil && out.Enabled})
+			writeJSON(w, http.StatusOK, map[string]any{"settings": out, "editable": true})
 		})
 		r.Get("/api/servers/{serverID}/uploads/accounts", func(w http.ResponseWriter, r *http.Request) {
 			wk, ok := requireWorker(w, r, mgr)
@@ -708,7 +708,7 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 			if !decodeJSON(w, r, &policy) {
 				return
 			}
-			if err := wk.SetTransferTuning(policy); err != nil {
+			if err := mgr.SetTransferTuning(wk.Summary().ID, policy); err != nil {
 				writeErr(w, http.StatusBadRequest, err.Error())
 				return
 			}

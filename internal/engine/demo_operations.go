@@ -53,7 +53,7 @@ func (w *ServerWorker) simulateTransfers() {
 			w.mu.RLock()
 			paused := w.uploadPaused
 			w.mu.RUnlock()
-			if paused {
+			if cfg := w.getCfgSnapshot().Uploads; paused || cfg == nil || !cfg.Enabled {
 				break
 			}
 			job, err := w.db.AcquireUpload(w.rec.ID)

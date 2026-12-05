@@ -85,6 +85,7 @@ func newTestServer(t *testing.T) (*httptest.Server, *http.Client, *db.DB) {
 		TrustedProxies: proxies,
 		StateDir:       dir,
 		Port:           "8080",
+		PlexName:       "Default",
 		PlexURL:        "https://plex:32400",
 		PlexToken:      "secret-plex-token",
 		PlexSSLVerify:  false,

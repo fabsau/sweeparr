@@ -1,12 +1,13 @@
 package engine
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"time"
-
-	"github.com/google/uuid"
 
 	"github.com/fabsau/sweeparr/internal/config"
 	"github.com/fabsau/sweeparr/internal/crypto"
@@ -92,6 +93,11 @@ func (m *Manager) bootstrapServers() error {
 				if prev.Config.DefaultPageSize > 0 {
 					cfg.DefaultPageSize = prev.Config.DefaultPageSize
 				}
+				if cfg.LibraryDiscoveryPending {
+					cfg.LibraryDiscoveryPending = prev.Config.LibraryDiscoveryPending
+					cfg.EnabledLibraries = prev.Config.EnabledLibraries
+					cfg.LibraryCapabilities = prev.Config.LibraryCapabilities
+				}
 				cfg.Paused = prev.Config.Paused
 				cfg.PausedUntil = prev.Config.PausedUntil
 			}
@@ -125,16 +131,26 @@ func (m *Manager) bootstrapServers() error {
 		if err != nil {
 			return err
 		}
+		name := m.env.PlexName
+		if name == "" {
+			name = "Plex"
+		}
+		id, err := config.ServerNameID(name)
+		if err != nil {
+			return err
+		}
+		initialConfig := config.DefaultScannerConfig()
+		initialConfig.LibraryDiscoveryPending = true
 		def := db.ServerRecord{
-			ID:         "default",
-			Name:       "Primary Server",
+			ID:         id,
+			Name:       name,
 			Kind:       "plex",
 			URL:        m.env.PlexURL,
 			TokenEnc:   encTok,
 			SSLVerify:  m.env.PlexSSLVerify,
 			EnvManaged: true,
 			Enabled:    true,
-			Config:     config.DefaultScannerConfig(),
+			Config:     initialConfig,
 			CreatedAt:  time.Now().Unix(),
 		}
 		if err := m.db.UpsertServer(def); err != nil {
@@ -222,7 +238,7 @@ func (m *Manager) GetWorker(id string) *ServerWorker {
 	return m.workers[id]
 }
 
-func (m *Manager) AddServer(name, kind, rawURL, token string, sslVerify bool) (ServerSummary, error) {
+func (m *Manager) AddServer(ctx context.Context, name, kind, rawURL, token string, sslVerify bool) (ServerSummary, error) {
 	m.lifecycle.Lock()
 	defer m.lifecycle.Unlock()
 	if m.closed {
@@ -238,12 +254,22 @@ func (m *Manager) AddServer(name, kind, rawURL, token string, sslVerify bool) (S
 	if err != nil {
 		return ServerSummary{}, err
 	}
+	id, err := config.ServerNameID(name)
+	if err != nil {
+		return ServerSummary{}, err
+	}
+	for _, server := range m.ListServers() {
+		existingID, _ := config.ServerNameID(server.Name)
+		if strings.EqualFold(server.ID, id) || existingID == id {
+			return ServerSummary{}, fmt.Errorf("A server with this API name already exists; choose a different name")
+		}
+	}
 	encTok, err := crypto.Encrypt(m.env.MasterKey, token)
 	if err != nil {
 		return ServerSummary{}, err
 	}
 	rec := db.ServerRecord{
-		ID:         uuid.NewString()[:8],
+		ID:         id,
 		Name:       name,
 		Kind:       kind,
 		URL:        cleanURL,
@@ -254,10 +280,54 @@ func (m *Manager) AddServer(name, kind, rawURL, token string, sslVerify bool) (S
 		Config:     config.DefaultScannerConfig(),
 		CreatedAt:  time.Now().Unix(),
 	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	adapter := m.factory(rec, token)
+	discovered := []db.LibrarySummary{}
+	sections, err := adapter.Sections(ctx)
+	if err != nil {
+		return ServerSummary{}, fmt.Errorf("Could not discover Plex libraries; check the connection and try again")
+	}
+	for _, sec := range sections {
+		modes, err := adapter.LibraryCapModes(ctx, sec.Key)
+		if err != nil {
+			return ServerSummary{}, fmt.Errorf("Could not discover library capabilities; check the Plex token and try again")
+		}
+		disabled := []string{}
+		for cap, mode := range modes {
+			if mode == "disabled" {
+				disabled = append(disabled, cap)
+			}
+		}
+		discovered = append(discovered, discoveredLibrary(sec, modes, disabled))
+		rec.Config.EnabledLibraries = append(rec.Config.EnabledLibraries, sec.Title)
+		caps := []string{}
+		for _, cap := range config.AllCapabilities {
+			if modes[cap] != "disabled" && capabilityForSection(cap, sec.Type) {
+				caps = append(caps, cap)
+			}
+		}
+		rec.Config.LibraryCapabilities[sec.Title] = caps
+	}
 	if err := m.db.UpsertServer(rec); err != nil {
 		return ServerSummary{}, err
 	}
+	for _, sec := range sections {
+		disabled := []string{}
+		enabled := map[string]bool{}
+		for _, cap := range rec.Config.LibraryCapabilities[sec.Title] {
+			enabled[cap] = true
+		}
+		for _, cap := range config.AllCapabilities {
+			if !enabled[cap] {
+				disabled = append(disabled, cap)
+			}
+		}
+		_ = m.db.SetLibraryDisabledCaps(rec.ID, sec.Title, disabled)
+	}
+
 	w := m.newWorker(rec, token, false)
+	w.discoveredLibs = discovered
 	w.Start()
 	m.mu.Lock()
 	m.workers[rec.ID] = w
@@ -301,5 +371,30 @@ func (m *Manager) DeleteServer(id string) error {
 func (m *Manager) newWorker(rec db.ServerRecord, token string, managed bool) *ServerWorker {
 	w := newServerWorker(m.db, rec, m.factory(rec, token), managed)
 	w.demoMode = m.env.DemoMode
+	w.transferKey = m.env.MasterKey
+	if stored := m.db.GetAppSetting(w.transferTuningKey()); stored != "" {
+		raw, err := crypto.Decrypt(m.env.MasterKey, stored)
+		var tuning TransferTuning
+		if err == nil && json.Unmarshal([]byte(raw), &tuning) == nil {
+			if next, err := tuning.apply(w.cfg.Uploads); err == nil {
+				w.cfg.Uploads = next
+			}
+		}
+	}
+	if w.cfg.Uploads != nil && w.cfg.Uploads.Enabled {
+		w.uploadPaused = m.db.GetAppSetting(uploadPauseKey(rec.ID)) == "true"
+	}
 	return w
+}
+
+func capabilityForSection(cap, kind string) bool {
+	switch kind {
+	case "movie":
+		return cap != "intro" && cap != "sonic"
+	case "show":
+		return cap != "sonic"
+	case "artist":
+		return cap == "sonic" || cap == "loudness"
+	}
+	return false
 }

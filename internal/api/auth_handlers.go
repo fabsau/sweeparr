@@ -93,6 +93,25 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "user": u})
 	})
 
+	r.With(authLimiter.Middleware).Post("/api/auth/recover", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Username string `json:"username"`
+			Password string `json:"password"`
+			Code     string `json:"code"`
+		}
+		if !decodeJSON(w, r, &req) {
+			return
+		}
+		token, err := authSvc.LoginRecovery(req.Username, req.Password, req.Code, r)
+		if err != nil {
+			writeErr(w, http.StatusUnauthorized, err.Error())
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		authSvc.SetSessionCookie(w, r, token, false)
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	})
+
 	r.With(authLimiter.Middleware).Post("/api/auth/login", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Username   string `json:"username"`
@@ -322,6 +341,30 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 			setOIDCStateCookie(w, r, target)
 			http.Redirect(w, r, target, http.StatusFound)
 		})
+		r.Get("/api/auth/recovery-codes", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			count, err := database.RecoveryCodeCount(auth.UserFromContext(r.Context()).ID)
+			if err != nil {
+				writeErr(w, http.StatusInternalServerError, "Could not read recovery status")
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"remaining": count})
+		})
+		r.With(authLimiter.Middleware).Post("/api/auth/recovery-codes", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			codes, err := authSvc.GenerateRecoveryCodes(auth.UserFromContext(r.Context()), r)
+			if err != nil {
+				writeErr(w, http.StatusForbidden, err.Error())
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"codes": codes})
+		})
+
+		r.Get("/api/auth/verification", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			writeJSON(w, http.StatusOK, map[string]any{"verified": authSvc.RequireRecentVerification(r) == nil})
+		})
+
 		r.With(authLimiter.Middleware).Post("/api/auth/reauth", func(w http.ResponseWriter, r *http.Request) {
 			var req struct {
 				Password  string          `json:"password"`
@@ -1082,7 +1125,7 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 				writeErr(w, http.StatusBadRequest, "Plex token is required")
 				return
 			}
-			srv, err := mgr.AddServer(config.SanitizeText(req.Name, 128), config.SanitizeText(req.Kind, 32), req.URL, cleanTok, req.SSLVerify == nil || *req.SSLVerify)
+			srv, err := mgr.AddServer(r.Context(), req.Name, config.SanitizeText(req.Kind, 32), req.URL, cleanTok, req.SSLVerify == nil || *req.SSLVerify)
 			if err != nil {
 				writeErr(w, http.StatusBadRequest, err.Error())
 				return

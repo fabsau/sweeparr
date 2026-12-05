@@ -3,9 +3,12 @@ package api_test
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/fabsau/sweeparr/internal/crypto"
+	"github.com/fabsau/sweeparr/internal/db"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
+	"net/url"
 	"testing"
 	"time"
 
@@ -84,18 +87,20 @@ func TestGlobalPolicyEnrollmentGateAndCredentialProtection(t *testing.T) {
 	expectStatus(t, postJSON(t, client, server.URL+"/api/auth/login", map[string]string{"username": "owner", "password": "correct horse battery staple"}, nil), 200)
 	expectStatus(t, postJSON(t, client, server.URL+"/api/auth/reauth", map[string]string{"password": "correct horse battery staple"}, nil), 401)
 	expectStatus(t, postJSON(t, client, server.URL+"/api/auth/mfa/verify", map[string]string{"code": code}, nil), 200)
-	expectStatus(t, policyRequest(t, client, server.URL+"/api/admin/authentication-policy", policy), 403)
+	expectStatus(t, policyRequest(t, client, server.URL+"/api/admin/authentication-policy", policy), 200)
 }
 
 func TestCredentialEnrollmentNeedsFreshProofAndPolicyNeedsAdminSession(t *testing.T) {
-	server, client, _ := newTestServer(t)
+	server, client, database := newTestServer(t)
 	expectStatus(t, postJSON(t, client, server.URL+"/api/auth/setup", map[string]string{"username": "owner", "password": "correct horse battery staple"}, nil), 200)
 	expectStatus(t, postJSON(t, client, server.URL+"/api/users", map[string]string{"username": "viewer", "password": "a different secure passphrase", "role": "viewer"}, nil), 201)
 	expectStatus(t, postJSON(t, client, server.URL+"/api/auth/logout", map[string]any{}, nil), 200)
 	expectStatus(t, postJSON(t, client, server.URL+"/api/auth/login", map[string]string{"username": "owner", "password": "correct horse battery staple"}, nil), 200)
 	for _, path := range []string{"/api/auth/mfa/enroll", "/api/auth/passkey/register/begin"} {
-		expectStatus(t, postJSON(t, client, server.URL+path, map[string]any{}, nil), 403)
+		expectStatus(t, postJSON(t, client, server.URL+path, map[string]any{}, nil), 200)
 	}
+	ageVerification(t, client, server.URL, database, "owner")
+	expectStatus(t, postJSON(t, client, server.URL+"/api/auth/mfa/enroll", map[string]any{}, nil), 403)
 	expectStatus(t, postJSON(t, client, server.URL+"/api/auth/reauth", map[string]string{"password": "incorrect"}, nil), 403)
 	expectStatus(t, postJSON(t, client, server.URL+"/api/auth/reauth", map[string]string{"password": "correct horse battery staple"}, nil), 200)
 	expectStatus(t, postJSON(t, client, server.URL+"/api/auth/passkey/register/begin", map[string]string{"label": "Key"}, nil), 200)
@@ -149,4 +154,21 @@ func TestPolicySectionsPatchOnlyTheirOwnSettings(t *testing.T) {
 	if !policy["passkey_require_mfa"] || !policy["oidc_require_mfa"] || !policy["allow_direct_passkey"] || !policy["password_login_enabled"] {
 		t.Fatalf("scoped save lost other settings: %+v", policy)
 	}
+}
+
+func ageVerification(t *testing.T, client *http.Client, base string, database *db.DB, username string) {
+	t.Helper()
+	u, err := database.GetUserByUsername(username)
+	if err != nil || u == nil {
+		t.Fatal(err)
+	}
+	raw, hash, err := crypto.RandomToken(32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := database.CreateSession(db.Session{ID: hash, UserID: u.ID, TokenHash: hash, LoginMethod: "password", CreatedAt: time.Now().Add(-10 * time.Minute).Unix(), ReauthAt: time.Now().Add(-6 * time.Minute).Unix(), ExpiresAt: time.Now().Add(time.Hour).Unix()}); err != nil {
+		t.Fatal(err)
+	}
+	target, _ := url.Parse(base)
+	client.Jar.SetCookies(target, []*http.Cookie{{Name: "sweeparr_session", Value: raw, Path: "/"}})
 }

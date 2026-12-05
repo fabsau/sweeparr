@@ -288,6 +288,7 @@ func TestProfileUpdateRequiresProofAndPreservesAccountOwnership(t *testing.T) {
 	other, _ := database.GetUserByUsername("other")
 	expectStatus(t, postJSON(t, client, server.URL+"/api/auth/logout", map[string]any{}, nil), 200)
 	expectStatus(t, postJSON(t, client, server.URL+"/api/auth/login", map[string]string{"username": "owner", "password": password}, nil), 200)
+	ageVerification(t, client, server.URL, database, "owner")
 	// Display name is harmless metadata. Sign-in identifiers require fresh proof.
 	expectStatus(t, putJSONRequest(t, client, "PATCH", server.URL+"/api/auth/profile", map[string]string{"display_name": "Updated Owner"}), 200)
 	for _, changes := range []map[string]string{{"username": "renamed"}, {"email": "owner+profile@example.test"}, {"display_name": "Bad Partial Update", "email": "owner+profile@example.test"}} {

@@ -309,6 +309,16 @@ func (w *ServerWorker) uploadLoop() {
 		case <-w.uploadWake:
 		}
 		cfg = w.getCfgSnapshot().Uploads
+		if cfg == nil || !cfg.Enabled {
+			ticker.Stop()
+			select {
+			case <-ctx.Done():
+				return
+			case <-w.uploadWake:
+			}
+			ticker.Reset(5 * time.Second)
+			continue
+		}
 		now := time.Now()
 		if len(cfg.Maintenance) > 0 && !now.Before(nextScheduleCheck) {
 			w.scheduleUploadMaintenance(cfg, now)
@@ -317,6 +327,9 @@ func (w *ServerWorker) uploadLoop() {
 
 		for ctx.Err() == nil {
 			cfg = w.getCfgSnapshot().Uploads
+			if cfg == nil || !cfg.Enabled {
+				break
+			}
 			w.mu.RLock()
 			paused := w.uploadPaused
 			w.mu.RUnlock()

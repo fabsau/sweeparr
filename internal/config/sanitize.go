@@ -190,7 +190,7 @@ func ValidateServerID(id string) error {
 	if !serverIDRe.MatchString(id) {
 		return fmt.Errorf("invalid server id %q: must match [a-zA-Z0-9][a-zA-Z0-9._-]{0,63}", SanitizeText(id, 64))
 	}
-	if id == "." || id == ".." {
+	if id == "." || id == ".." || strings.EqualFold(id, "connection") {
 		return fmt.Errorf("invalid server id %q", id)
 	}
 	return nil
@@ -233,4 +233,30 @@ func SanitizeStringSlice(in []string, maxItems, maxRunes int) []string {
 
 func isFinite(v float64) bool {
 	return !math.IsNaN(v) && !math.IsInf(v, 0)
+}
+
+// ServerNameID derives the public API slug from a human-readable name. Callers
+// reject collisions instead of silently pointing integrations at another server.
+func ServerNameID(name string) (string, error) {
+	if name != strings.TrimSpace(name) || len(name) == 0 || len(name) > 128 || HasControlChars(name) {
+		return "", fmt.Errorf("server name must be 1–128 characters without control characters")
+	}
+	var out strings.Builder
+	separator := false
+	for _, r := range strings.ToLower(name) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			if separator && out.Len() > 0 {
+				out.WriteByte('-')
+			}
+			out.WriteRune(r)
+			separator = false
+		} else {
+			separator = true
+		}
+	}
+	id := out.String()
+	if len(id) > 64 || id == "" || id == "connection" {
+		return "", fmt.Errorf("server name must produce a unique API name of 1–64 letters or digits separated by hyphens")
+	}
+	return id, nil
 }

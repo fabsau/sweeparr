@@ -7,6 +7,8 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 	"syscall"
 	"time"
 
@@ -19,10 +21,12 @@ func (w *ServerWorker) GetStatus() map[string]any {
 	w.mu.RLock()
 	catVer := w.catalogVersion
 	cachedVer := w.cachedCatalogVer
+	discovered := append([]db.LibrarySummary(nil), w.discoveredLibs...)
 	w.mu.RUnlock()
 
 	if cachedVer != catVer {
 		agg, libs, _ := w.db.GetAggregates(w.rec.ID)
+		libs = mergeDiscoveredLibraries(libs, discovered)
 		prio, auto, prioCount, _ := w.db.GetQueuePreview(w.rec.ID, 1)
 		var nextUp *db.MediaItem
 		if len(prio) > 0 {
@@ -301,6 +305,10 @@ func (w *ServerWorker) ScanLibrary(library string) int {
 
 func (w *ServerWorker) ListLibraries() []db.LibrarySummary {
 	_, libs, _ := w.db.GetAggregates(w.rec.ID)
+	w.mu.RLock()
+	discovered := append([]db.LibrarySummary(nil), w.discoveredLibs...)
+	w.mu.RUnlock()
+	libs = mergeDiscoveredLibraries(libs, discovered)
 	if libs == nil {
 		return []db.LibrarySummary{}
 	}
@@ -487,4 +495,23 @@ func (w *ServerWorker) CurrentItemKey() string {
 		return w.currentItem.Key
 	}
 	return ""
+}
+
+func discoveredLibrary(sec media.Section, modes map[string]string, disabled []string) db.LibrarySummary {
+	kind := map[string]string{"movie": "movie", "show": "episode", "artist": "track"}[sec.Type]
+	return db.LibrarySummary{Title: sec.Title, Kind: kind, Pct: 100, CapModes: modes, DisabledCaps: disabled, CapStats: map[string]db.CapStat{}}
+}
+
+func mergeDiscoveredLibraries(libs, discovered []db.LibrarySummary) []db.LibrarySummary {
+	seen := map[string]bool{}
+	for _, lib := range libs {
+		seen[lib.Title] = true
+	}
+	for _, lib := range discovered {
+		if !seen[lib.Title] {
+			libs = append(libs, lib)
+		}
+	}
+	sort.Slice(libs, func(i, j int) bool { return strings.ToLower(libs[i].Title) < strings.ToLower(libs[j].Title) })
+	return libs
 }
