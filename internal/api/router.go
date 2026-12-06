@@ -105,13 +105,24 @@ func registerSPAHandler(r chi.Router, webFS fs.FS) {
 				}
 				switch clean {
 				case "manifest.webmanifest":
+					w.Header().Set("Cache-Control", "no-cache")
 					w.Header().Set("Content-Type", "application/manifest+json")
 				case "sw.js":
+					w.Header().Set("Service-Worker-Allowed", "/")
+					w.Header().Set("Cache-Control", "no-cache")
+				case "index.html", "offline.html", "offline.js":
 					w.Header().Set("Cache-Control", "no-cache")
 				}
 				fileServer.ServeHTTP(w, r)
 				return
 			}
+		}
+		// Missing build assets must not become a 200 HTML response. This also
+		// prevents a proxy/deployment mistake from being mistaken for a worker.
+		if strings.HasPrefix(clean, "assets/") || clean == "sw.js" || clean == "manifest.webmanifest" || clean == "offline.html" || clean == "offline.js" {
+			w.Header().Set("Cache-Control", "no-store")
+			http.NotFound(w, r)
+			return
 		}
 		idx, err := fs.ReadFile(webFS, "index.html")
 		if err != nil {

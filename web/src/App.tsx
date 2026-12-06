@@ -1,6 +1,6 @@
 import { LoadingState } from "./components/LoadingState";
 import { DemoResetButton } from "./components/DemoResetButton";
-import { enableInstalledApp } from "./pwa";
+import { InstallApp } from "./components/InstallApp";
 import { Component, Suspense, lazy, useCallback, useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -134,9 +134,6 @@ function AppInner() {
   const { t, i18n } = useTranslation();
   const lang = ((i18n.resolvedLanguage || i18n.language || "en").slice(0, 2) as Lang) || "en";
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
-  useEffect(() => {
-    if (authStatus?.authenticated) enableInstalledApp();
-  }, [authStatus?.authenticated]);
   const [settingsCategory,setSettingsCategory] = useState<SettingsCategory>(()=>settingsCategoryFromPathname(window.location.pathname));
   const [loadError, setLoadError] = useState("");
   const [isOnline, setIsOnline] = useState(() => (typeof navigator !== "undefined" ? navigator.onLine : true));
@@ -711,6 +708,7 @@ function AppInner() {
         </nav>
 
         <div className="sidebar-foot">
+          <InstallApp showText={!sidebarCollapsed || mobileMenuOpen} />
           <a
             href={VIEW_PATHS.docs}
             className={`nav-item ${view === "docs" ? "active" : ""}`}

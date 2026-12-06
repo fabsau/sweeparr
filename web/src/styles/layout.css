@@ -787,3 +787,23 @@ input:disabled, input[readonly], textarea:disabled, textarea[readonly], select:d
 .recovery-codes { display:grid; gap:8px; padding:12px; background:var(--surface-2); border-radius:var(--radius-sm); overflow-x:auto; }
 .recovery-codes code { font-size:0.8rem; user-select:all; white-space:nowrap; }
 .totp-qr { background:#fff; padding:10px; border-radius:8px; width:fit-content; }
+
+/* Installed windows: keep controls clear of notches, rounded corners and home indicators. */
+html, body, .app-layout, .auth-shell { min-height: 100dvh; }
+.sidebar { height: 100dvh; padding-top: max(16px, env(safe-area-inset-top)); padding-bottom: max(16px, env(safe-area-inset-bottom)); }
+.auth-shell { padding: max(24px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left)); }
+.pwa-instructions { display: grid; gap: 6px; margin: 0; }
+.pwa-instructions dt { font-weight: 600; }
+.pwa-instructions dd { margin: 0 0 10px; color: var(--text-secondary); font-size: 13px; }
+@media (max-width: 1024px) {
+  .mobile-topbar { height: calc(56px + env(safe-area-inset-top)); padding-top: env(safe-area-inset-top); padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
+  .sidebar, .sidebar.collapsed { padding-top: max(16px, env(safe-area-inset-top)); padding-left: max(12px, env(safe-area-inset-left)); padding-bottom: max(16px, env(safe-area-inset-bottom)); }
+  .app-main { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); padding-bottom: max(40px, env(safe-area-inset-bottom)); }
+}
+@media (max-width: 640px) {
+  .app-main { padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); padding-bottom: max(32px, env(safe-area-inset-bottom)); }
+}
+
+@media (pointer: coarse) {
+  .auth-card input, .form-section input, .modal input, .modal select, .modal textarea { font-size: 16px; }
+}

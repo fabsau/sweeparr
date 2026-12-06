@@ -82,9 +82,9 @@ API keys keep their explicit role, permission, server and library scopes for int
 
 Only configured `server.trusted_proxies` / `SWEEPARR_TRUSTED_PROXIES` may provide forwarding headers. Use exact proxy addresses or CIDRs; IPv4 and IPv6 are supported. Sessions record the first untrusted hop in the validated chain. Direct HTTP mode ignores proxy headers.
 
-For an authentication outpost, keep public static assets outside forwarding login redirects: `/manifest.webmanifest`, `/sw.js`, `/assets/*`, and icons. This does not exempt API routes from authentication. If an identity-provider origin must be allowed for manifest or connection redirects, set `server.proxy_auth_origins` / `SWEEPARR_PROXY_AUTH_ORIGINS` to exact HTTP(S) origins. Wildcards, paths and arbitrary CSP directives are rejected; scripts remain local. Settings → System displays these deployment-owned settings; restart after changing them.
+For an authentication outpost, keep public static assets outside forwarding login redirects: `/manifest.webmanifest`, `/sw.js`, `/offline.html`, `/offline.js`, `/assets/*`, and icons. This does not exempt API routes from authentication. If an identity-provider origin must be allowed for manifest or connection redirects, set `server.proxy_auth_origins` / `SWEEPARR_PROXY_AUTH_ORIGINS` to exact HTTP(S) origins. Wildcards, paths and arbitrary CSP directives are rejected; scripts remain local. Settings → System displays these deployment-owned settings; restart after changing them.
 
-The PWA includes an iOS touch icon, standard favicon sizes and an Android maskable icon. Service workers and installation require a browser-supported secure context. Its offline response does not cache account or media data.
+The manifest is linked before sign-in with credentials enabled. Only the generic offline screen is precached; account, media and authentication responses remain network-only. External sign-in may temporarily show the browser’s out-of-scope UI. See [PWA installation and platform behavior](pwa.md).
 
 ## Recovery codes and onboarding
 
