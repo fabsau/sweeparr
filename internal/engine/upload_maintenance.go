@@ -36,7 +36,7 @@ func (w *ServerWorker) QueueUploadMaintenance(name string) (bool, error) {
 	if task == nil || cfg.DryRun {
 		return false, nil
 	}
-	added, err := w.db.QueueUploadMaintenance(w.rec.ID, name, task.Kind, maintenanceFingerprint(task)+":"+strconv.FormatInt(time.Now().UnixNano(), 10))
+	added, err := w.db.QueueUploadMaintenance(w.rec.ID, *task, maintenanceFingerprint(task)+":"+strconv.FormatInt(time.Now().UnixNano(), 10))
 	if err == nil && added {
 		w.NotifyUploads()
 		w.bumpVersion(false)
@@ -74,7 +74,7 @@ func (w *ServerWorker) scheduleUploadMaintenance(cfg *config.UploadConfig, now t
 		if w.db.GetAppSetting(key) == slot {
 			continue
 		}
-		added, err := w.db.QueueUploadMaintenance(w.rec.ID, task.Name, task.Kind, maintenanceFingerprint(&task)+":schedule:"+slot)
+		added, err := w.db.QueueUploadMaintenance(w.rec.ID, task, maintenanceFingerprint(&task)+":schedule:"+slot)
 		if added && err == nil {
 			_ = w.db.SetAppSetting(key, slot)
 			w.bumpVersion(false)
@@ -83,7 +83,7 @@ func (w *ServerWorker) scheduleUploadMaintenance(cfg *config.UploadConfig, now t
 }
 
 func (w *ServerWorker) performUploadMaintenance(ctx context.Context, cfg *config.UploadConfig, job db.UploadJob) error {
-	task := findMaintenance(cfg, job.ItemKey)
+	task := job.Task
 	if task == nil || task.Kind != job.Kind || !strings.HasPrefix(job.Identity, maintenanceFingerprint(task)+":") || w.getCfgSnapshot().DryRun {
 		return errSourceChanged
 	}
@@ -92,33 +92,168 @@ func (w *ServerWorker) performUploadMaintenance(ctx context.Context, cfg *config
 		return err
 	}
 	if task.Kind == "whiteout" {
-		return w.cleanWhiteoutFiles(ctx, client, *task)
+		if err := w.cleanWhiteoutFiles(ctx, client, *task); err != nil {
+			return fmt.Errorf("%w: whiteout stopped with remaining markers retained: %v", errTransferIntervention, err)
+		}
+		return nil
 	}
 	rate := w.activeStreamLimits(cfg).UploadKiBps
 	if len(cfg.StreamLimits) != 0 {
-		if err := client.Rate(ctx, rate); err != nil {
+		if err := w.reconcileRcloneBandwidth(ctx, client, cfg, rate, false); err != nil {
 			return err
 		}
 	}
-	for index, target := range task.Targets {
-		group := fmt.Sprintf("sweeparr-%s-maintenance-%d-%d", w.rec.ID, job.ID, index)
-		remote, err := client.Running(ctx, group)
+	execution := job.Execution
+	if execution == nil {
+		execution = &db.UploadExecution{}
+	}
+	if execution.Next < 0 || execution.Next > len(execution.Files) || execution.Target < 0 || execution.Target > len(task.Targets) || (task.Kind == "move" && len(execution.Files) > task.MaxDeletes) {
+		return fmt.Errorf("%w: saved maintenance checkpoint is invalid", errTransferIntervention)
+	}
+	if task.Kind == "move" {
+		if !execution.Planned {
+			files, err := client.MoveCandidates(ctx, *task)
+			if err != nil {
+				return err
+			}
+			execution.Files, execution.Planned = files, true
+			if err := w.db.SaveUploadExecution(w.rec.ID, job.ID, execution); err != nil {
+				return err
+			}
+		}
+		for execution.Next < len(execution.Files) {
+			file := execution.Files[execution.Next]
+			group := fmt.Sprintf("%s-mover-%x", w.uploadJobGroup(job), sha256.Sum256([]byte(file.Path)))
+			err := w.runAccountMaintenance(ctx, client, cfg, job, execution, *task, 0, group, rate, func(target config.UploadRemote, remoteGroup string) (upload.Job, error) {
+				unchanged, err := client.MoveSourceUnchanged(ctx, task.Source, file)
+				if err != nil {
+					return upload.Job{}, err
+				}
+				if !unchanged {
+					return upload.Job{}, fmt.Errorf("%w: remote move source changed or disappeared; inspect the saved task before retrying", errTransferIntervention)
+				}
+				return client.MoveFile(ctx, *task, target, file.Path, remoteGroup)
+			})
+			if err != nil {
+				return err
+			}
+			execution.Next++
+			clearMaintenanceRemote(execution)
+			if err := w.db.SaveUploadExecution(w.rec.ID, job.ID, execution); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	for execution.Target < len(task.Targets) {
+		group := fmt.Sprintf("%s-maintenance-%d", w.uploadJobGroup(job), execution.Target)
+		if err := w.runAccountMaintenance(ctx, client, cfg, job, execution, *task, execution.Target, group, rate, func(target config.UploadRemote, remoteGroup string) (upload.Job, error) {
+			return client.Replicate(ctx, *task, target, remoteGroup)
+		}); err != nil {
+			return err
+		}
+		execution.Target++
+		clearMaintenanceRemote(execution)
+		if err := w.db.SaveUploadExecution(w.rec.ID, job.ID, execution); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+var errTransferIntervention = errors.New("transfer needs intervention")
+
+func clearMaintenanceRemote(execution *db.UploadExecution) {
+	execution.RemoteID = 0
+	execution.ExecuteID = ""
+	execution.Group = ""
+	execution.Started = false
+}
+
+func (w *ServerWorker) runMaintenanceRemote(ctx context.Context, client *upload.Client, job db.UploadJob, execution *db.UploadExecution, group string, rate int64, mirror bool, start func() (upload.Job, error)) (result error) {
+	remote := upload.Job{ID: execution.RemoteID, ExecuteID: execution.ExecuteID}
+	if remote.ID != 0 {
+		if execution.Group != group {
+			return fmt.Errorf("%w: saved remote task does not match its checkpoint", errTransferIntervention)
+		}
+		status, err := client.Status(ctx, remote)
+		if err != nil {
+			if errors.Is(err, upload.ErrJobMissing) || errors.Is(err, upload.ErrInstanceChanged) {
+				if mirror {
+					return fmt.Errorf("%w: mirror outcome is unknown; inspect rclone before queuing another mirror", errTransferIntervention)
+				}
+				clearMaintenanceRemote(execution)
+				if saveErr := w.db.SaveUploadExecution(w.rec.ID, job.ID, execution); saveErr != nil {
+					return saveErr
+				}
+			}
+			return err
+		}
+		if status.Finished && status.Success {
+			return nil
+		}
+	} else {
+		var err error
+		remote, err = client.ExclusiveRunning(ctx, group, "sweeparr-"+w.rec.ID+"-")
 		if err != nil {
 			return err
 		}
 		if remote.ID == 0 {
-			remote, err = client.Replicate(ctx, *task, target, group)
+			if mirror && execution.Started {
+				return fmt.Errorf("%w: previous mirror may have run; inspect its result before queuing another mirror", errTransferIntervention)
+			}
+			execution.Group, execution.Started = group, true
+			if err := w.db.SaveUploadExecution(w.rec.ID, job.ID, execution); err != nil {
+				return err
+			}
+			remote, err = start()
 			if err != nil {
+				if mirror {
+					return fmt.Errorf("%w: mirror submission outcome is unknown; inspect rclone before queuing another mirror", errTransferIntervention)
+				}
 				return err
 			}
 		}
-		status, err := w.waitUpload(ctx, client, cfg, remote, group, job.ID, rate)
-		if err != nil {
+		execution.RemoteID, execution.ExecuteID, execution.Group = remote.ID, remote.ExecuteID, group
+		if err := w.db.SaveUploadExecution(w.rec.ID, job.ID, execution); err != nil {
+			stop, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = client.StopGroup(stop, group)
 			return err
 		}
-		if !status.Success {
-			return errors.New("rclone replication failed; see the rclone service log")
+	}
+	finished := false
+	defer func() {
+		if !finished {
+			stop, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := client.StopGroup(stop, group); err != nil {
+				w.db.AddEvent(w.rec.ID, "warning", "upload", "Remote maintenance cancellation is unconfirmed; retry will reconcile the saved remote task")
+			}
 		}
+		if mirror && result != nil {
+			result = fmt.Errorf("%w: mirror did not complete; inspect rclone before queuing another mirror: %w", errTransferIntervention, result)
+		}
+	}()
+	status, err := w.waitUpload(ctx, client, remote, group, job.ID, rate, true)
+	if err != nil {
+		return err
+	}
+	finished = status.Finished
+	if !status.Success {
+		if !mirror {
+			clearMaintenanceRemote(execution)
+			if err := w.db.SaveUploadExecution(w.rec.ID, job.ID, execution); err != nil {
+				return err
+			}
+		}
+		if status.ImmutableConflict() {
+			return errDestinationConflict
+		}
+		if failure := upload.ClassifyAccountFailure(status.Error); failure != nil {
+			return failure
+		}
+		return errors.New("rclone maintenance job failed; inspect the configured rclone service log")
 	}
 	return nil
 }

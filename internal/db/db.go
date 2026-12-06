@@ -45,26 +45,39 @@ func (d *DB) migrate() error {
 	stmts := []string{
 		`CREATE TABLE IF NOT EXISTS users (
 			id TEXT PRIMARY KEY,
-			username TEXT NOT NULL UNIQUE,
+			username TEXT NOT NULL COLLATE NOCASE UNIQUE,
 			display_name TEXT NOT NULL DEFAULT '',
 			email TEXT NOT NULL DEFAULT '',
 			password_hash TEXT NOT NULL DEFAULT '',
 			role TEXT NOT NULL DEFAULT 'viewer',
 			oidc_subject TEXT NOT NULL DEFAULT '',
 			oidc_issuer TEXT NOT NULL DEFAULT '',
-			totp_secret_enc TEXT NOT NULL DEFAULT '',
-			totp_enabled INTEGER NOT NULL DEFAULT 0,
+			allowed_servers_json TEXT NOT NULL DEFAULT '[]',
+			can_create_api_keys INTEGER NOT NULL DEFAULT 0,
+			require_mfa INTEGER NOT NULL DEFAULT 0,
+			require_passkey INTEGER NOT NULL DEFAULT 0,
+			must_change_password INTEGER NOT NULL DEFAULT 0,
 			created_at INTEGER NOT NULL
 		);`,
-		`CREATE INDEX IF NOT EXISTS idx_users_oidc ON users(oidc_issuer, oidc_subject);`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_users_oidc ON users(oidc_issuer, oidc_subject) WHERE oidc_subject<>'';`,
 		`CREATE TABLE IF NOT EXISTS sessions (
 			id TEXT PRIMARY KEY,
 			user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
 			token_hash TEXT NOT NULL UNIQUE,
+			ip_address TEXT NOT NULL DEFAULT '',
+			user_agent TEXT NOT NULL DEFAULT '',
+			login_method TEXT NOT NULL,
+			reauth_at INTEGER NOT NULL DEFAULT 0,
+			mfa_stage TEXT NOT NULL DEFAULT '',
 			mfa_pending INTEGER NOT NULL DEFAULT 0,
 			expires_at INTEGER NOT NULL,
 			created_at INTEGER NOT NULL
 		);`,
+		`CREATE TABLE IF NOT EXISTS recovery_codes (
+ user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ code_hash TEXT NOT NULL,
+ PRIMARY KEY(user_id,code_hash)
+ );`,
 		`CREATE TABLE IF NOT EXISTS webauthn_credentials (
 			id TEXT PRIMARY KEY,
 			user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -150,10 +163,27 @@ func (d *DB) migrate() error {
 			finished_at INTEGER NOT NULL DEFAULT 0,
 			error TEXT NOT NULL DEFAULT '',
 			created_at INTEGER NOT NULL,
+			history_hidden INTEGER NOT NULL DEFAULT 0,
+			task_json TEXT NOT NULL DEFAULT 'null',
+			execution_json TEXT NOT NULL DEFAULT 'null',
+			account_wait TEXT NOT NULL DEFAULT '',
 			UNIQUE(server_id, source_path, identity)
 		);`,
 		`CREATE INDEX IF NOT EXISTS idx_upload_jobs_queue ON upload_jobs(server_id, status, next_at, id);`,
 		`CREATE INDEX IF NOT EXISTS idx_upload_jobs_scan ON upload_jobs(server_id, item_key, status);`,
+		`CREATE TABLE IF NOT EXISTS transfer_accounts (
+		 server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+		 service_key TEXT NOT NULL, remote TEXT NOT NULL,
+		 blocked_until INTEGER NOT NULL DEFAULT 0, reason TEXT NOT NULL DEFAULT '',
+		 failures INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0,
+		 PRIMARY KEY(server_id,service_key,remote)
+		);`,
+		`CREATE TABLE IF NOT EXISTS transfer_account_pools (
+		 server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+		 service_key TEXT NOT NULL, pool_key TEXT NOT NULL, active_remote TEXT NOT NULL DEFAULT '',
+		 blocked_until INTEGER NOT NULL DEFAULT 0, reason TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL DEFAULT 0,
+		 PRIMARY KEY(server_id,service_key,pool_key)
+		);`,
 		`CREATE TABLE IF NOT EXISTS upload_rate_leases (
 			server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
 			client_key TEXT NOT NULL,
@@ -189,6 +219,7 @@ func (d *DB) migrate() error {
 			user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
 			name TEXT NOT NULL DEFAULT 'Authenticator',
 			secret_enc TEXT NOT NULL,
+			last_used_step INTEGER NOT NULL DEFAULT -1,
 			created_at INTEGER NOT NULL
 		);`,
 		`CREATE TABLE IF NOT EXISTS scan_history (
@@ -214,15 +245,24 @@ func (d *DB) migrate() error {
 			return fmt.Errorf("migrate: %w", err)
 		}
 	}
+	for _, query := range []string{`SELECT task_json,history_hidden,execution_json,account_wait FROM upload_jobs LIMIT 0`, `SELECT login_method,reauth_at,mfa_stage FROM sessions LIMIT 0`, `SELECT last_used_step FROM user_mfa LIMIT 0`} {
+		rows, err := d.sql.Query(query)
+		if err != nil {
+			return fmt.Errorf("development database schema changed; use a fresh development database: %w", err)
+		}
+		rows.Close()
+	}
+
+	for _, query := range []string{
+		`CREATE INDEX IF NOT EXISTS idx_upload_jobs_visible ON upload_jobs(server_id,status) WHERE history_hidden=0`,
+		`CREATE INDEX IF NOT EXISTS idx_upload_jobs_current_part ON upload_jobs(server_id,item_key,source_path,id DESC)`,
+	} {
+		if _, err := d.sql.Exec(query); err != nil {
+			return err
+		}
+	}
+
 	// Idempotent column additions for existing installations
-	_, _ = d.sql.Exec(`ALTER TABLE users ADD COLUMN password_login_disabled INTEGER NOT NULL DEFAULT 0`)
-	_, _ = d.sql.Exec(`ALTER TABLE users ADD COLUMN passkey_require_mfa INTEGER NOT NULL DEFAULT 0`)
-	_, _ = d.sql.Exec(`ALTER TABLE users ADD COLUMN allowed_servers_json TEXT NOT NULL DEFAULT '[]'`)
-	_, _ = d.sql.Exec(`ALTER TABLE users ADD COLUMN can_create_api_keys INTEGER NOT NULL DEFAULT 1`)
-	_, _ = d.sql.Exec(`ALTER TABLE users ADD COLUMN require_mfa INTEGER NOT NULL DEFAULT 0`)
-	_, _ = d.sql.Exec(`ALTER TABLE users ADD COLUMN require_passkey INTEGER NOT NULL DEFAULT 0`)
-	_, _ = d.sql.Exec(`ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0`)
-	_, _ = d.sql.Exec(`ALTER TABLE sessions ADD COLUMN ip_address TEXT NOT NULL DEFAULT ''`)
 	_, _ = d.sql.Exec(`ALTER TABLE api_keys ADD COLUMN allowed_servers_json TEXT NOT NULL DEFAULT '[]'`)
 	_, _ = d.sql.Exec(`ALTER TABLE api_keys ADD COLUMN allowed_libraries_json TEXT NOT NULL DEFAULT '[]'`)
 	_, _ = d.sql.Exec(`ALTER TABLE api_keys ADD COLUMN expires_at INTEGER NOT NULL DEFAULT 0`)

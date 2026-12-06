@@ -1,6 +1,8 @@
 package db
 
 import (
+	"encoding/json"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -173,5 +175,144 @@ func TestBlocklistAttributionAndRetention(t *testing.T) {
 	evDel, _ := d.PruneRetention("srv1", 14, 30, 5)
 	if evDel != 5 {
 		t.Fatalf("expected 5 excess events pruned by max_log_rows=5, got %d", evDel)
+	}
+}
+
+func TestPasswordlessAccountKeepsLastPasskey(t *testing.T) {
+	d := openTestDB(t)
+	user := User{ID: "passwordless", Username: "passwordless", Role: "viewer"}
+	if err := d.CreateUser(user); err != nil {
+		t.Fatal(err)
+	}
+	key := StoredPasskey{ID: "key", UserID: user.ID, CredentialJSON: "{}"}
+	if err := d.AddPasskey(key); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.DeletePasskey(user.ID, key.ID); !errors.Is(err, ErrLastSignInMethod) {
+		t.Fatalf("removing the only passkey: %v", err)
+	}
+	if err := d.UpdateUserPassword(user.ID, "", "new"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.DeletePasskey(user.ID, key.ID); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := d.GetUserByID(user.ID)
+	if err != nil || !updated.HasPassword {
+		t.Fatalf("password was not set: %+v %v", updated, err)
+	}
+}
+
+func TestClearEventsPreservesOtherServersAndAppEvents(t *testing.T) {
+	d := openTestDB(t)
+	d.AddEventUser("srv1", "info", "config", "alex", "first")
+	d.AddEventUser("srv2", "info", "config", "carol", "second")
+	d.AddEventUser("", "info", "config", "robin", "app-wide")
+	if err := d.ClearEvents("srv1"); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := d.ListEvents("", "", "", "", 10)
+	if err != nil || len(entries) != 2 || entries[0].Username != "robin" || entries[1].Username != "carol" {
+		t.Fatalf("other events must survive: %+v, %v", entries, err)
+	}
+}
+
+func TestAuthenticationPolicyDefaultsAndCredentialGuards(t *testing.T) {
+	d := openTestDB(t)
+	user := User{ID: "owner", Username: "owner", PasswordHash: "hash", Role: "admin"}
+	if err := d.CreateUser(user); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := d.InitializeAuthenticationPolicy()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var policy map[string]bool
+	if err := json.Unmarshal([]byte(raw), &policy); err != nil {
+		t.Fatal(err)
+	}
+	if !policy["allow_direct_passkey"] || policy["passkey_require_mfa"] || !policy["password_login_enabled"] {
+		t.Fatalf("bad defaults: %s", raw)
+	}
+	if err := d.AddUserMFA(UserMFA{ID: "totp", UserID: user.ID, SecretEnc: "encrypted"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.AddPasskey(StoredPasskey{ID: "key", UserID: user.ID, CredentialJSON: "{}"}); err != nil {
+		t.Fatal(err)
+	}
+	policy["passkey_require_mfa"] = true
+	required, _ := json.Marshal(policy)
+	if err := d.SetAppSetting("authentication_policy", string(required)); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := d.DeleteUserMFA(user.ID, "totp"); err == nil {
+		t.Fatal("global passkey+TOTP requirement bypassed")
+	}
+	policy["require_passkey"] = true
+	encoded, _ := json.Marshal(policy)
+	if err := d.SetAppSetting("authentication_policy", string(encoded)); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.DeletePasskey(user.ID, "key"); err == nil {
+		t.Fatal("global passkey requirement bypassed")
+	}
+	if err := d.ResetUserAuthentication(user.ID, true, true); err != nil {
+		t.Fatal(err)
+	}
+	recovered, _ := d.GetUserByID(user.ID)
+	if recovered.PasskeyCount != 0 || recovered.TOTPEnabled || recovered.PasswordHash != "hash" {
+		t.Fatalf("recovery failed: %+v", recovered)
+	}
+	// Reading defaults never rewrites saved choices.
+	again, err := d.InitializeAuthenticationPolicy()
+	if err != nil || again != string(encoded) {
+		t.Fatalf("saved choices were overwritten: %s %v", again, err)
+	}
+}
+
+func TestTOTPTimeStepConsumedOnceConcurrently(t *testing.T) {
+	d := openTestDB(t)
+	if err := d.CreateUser(User{ID: "u", Username: "u"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.AddUserMFA(UserMFA{ID: "totp", UserID: "u", SecretEnc: "encrypted"}); err != nil {
+		t.Fatal(err)
+	}
+	results := make(chan bool, 20)
+	for i := 0; i < 20; i++ {
+		go func() { results <- d.ConsumeTOTP("totp", 123) }()
+	}
+	accepted := 0
+	for i := 0; i < 20; i++ {
+		if <-results {
+			accepted++
+		}
+	}
+	if accepted != 1 {
+		t.Fatalf("accepted time step %d times", accepted)
+	}
+	if d.ConsumeTOTP("totp", 122) || d.ConsumeTOTP("totp", 123) || !d.ConsumeTOTP("totp", 124) {
+		t.Fatal("TOTP counter moved backwards or failed to advance")
+	}
+}
+
+func TestConcurrentInitialSetupCreatesOnlyOneAdministrator(t *testing.T) {
+	d := openTestDB(t)
+	results := make(chan error, 2)
+	for _, id := range []string{"first", "second"} {
+		go func() {
+			results <- d.CreateInitialAdmin(User{ID: id, Username: id, Role: "admin", PasswordHash: "hash"})
+		}()
+	}
+	successes := 0
+	for i := 0; i < 2; i++ {
+		if <-results == nil {
+			successes++
+		}
+	}
+	count, err := d.CountUsers()
+	if err != nil || successes != 1 || count != 1 {
+		t.Fatalf("initial setup created %d users (%d successful requests): %v", count, successes, err)
 	}
 }

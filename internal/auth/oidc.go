@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -19,11 +21,13 @@ import (
 )
 
 type OIDCSettings struct {
+	Enabled        bool     `json:"enabled"`
 	Issuer         string   `json:"issuer"`
 	ClientID       string   `json:"client_id"`
-	HasSecret      bool     `json:"has_secret"`
+	HasSecret      bool     `json:"has_client_secret"`
 	RedirectURL    string   `json:"redirect_url"`
 	AutoCreate     bool     `json:"auto_create"`
+	EmailMatching  bool     `json:"email_matching"`
 	GroupsClaim    string   `json:"groups_claim"`
 	AdminGroups    []string `json:"admin_groups"`
 	OperatorGroups []string `json:"operator_groups"`
@@ -33,11 +37,13 @@ type OIDCSettings struct {
 }
 
 type storedOIDC struct {
+	Enabled         bool     `json:"enabled"`
 	Issuer          string   `json:"issuer"`
 	ClientID        string   `json:"client_id"`
 	ClientSecretEnc string   `json:"client_secret_enc"`
 	RedirectURL     string   `json:"redirect_url"`
 	AutoCreate      bool     `json:"auto_create"`
+	EmailMatching   bool     `json:"email_matching"`
 	GroupsClaim     string   `json:"groups_claim"`
 	AdminGroups     []string `json:"admin_groups"`
 	OperatorGroups  []string `json:"operator_groups"`
@@ -45,72 +51,85 @@ type storedOIDC struct {
 }
 
 func (s *Service) loadStoredOIDC() {
-	if s.cfg.OIDCEnabled() {
-		return // env/YAML config takes precedence
-	}
 	raw := s.db.GetAppSetting("oidc_config")
 	if raw == "" {
 		return
 	}
-	var st storedOIDC
-	if err := json.Unmarshal([]byte(raw), &st); err != nil {
+	var stored storedOIDC
+	if json.Unmarshal([]byte(raw), &stored) != nil {
 		return
 	}
-	secret := ""
-	if st.ClientSecretEnc != "" {
-		if dec, err := crypto.Decrypt(s.cfg.MasterKey, st.ClientSecretEnc); err == nil {
-			secret = dec
-		}
+	secret, _ := crypto.Decrypt(s.cfg.MasterKey, stored.ClientSecretEnc)
+	cfg := stored.config(secret)
+	enabled := stored.Enabled
+	s.oidcSettings, s.oidcEnabled = cfg, enabled
+	if err := s.applyOIDCConfig(cfg, enabled, nil); err != nil {
+		slog.Warn("failed to initialize stored OIDC provider", "error", err)
 	}
-	s.applyOIDCConfig(st.Issuer, st.ClientID, secret, st.RedirectURL, st.AutoCreate, st.GroupsClaim, st.AdminGroups, st.OperatorGroups, st.ViewerGroups)
 }
 
-func (s *Service) applyOIDCConfig(issuer, clientID, clientSecret, redirectURL string, autoCreate bool, groupsClaim string, adminGroups, operatorGroups, viewerGroups []string) error {
-	s.mu.Lock()
-	s.cfg.OIDCIssuer = strings.TrimSpace(issuer)
-	s.cfg.OIDCClientID = strings.TrimSpace(clientID)
-	if clientSecret != "" {
-		s.cfg.OIDCClientSecret = clientSecret
+func (stored storedOIDC) config(secret string) config.EnvConfig {
+	claim := strings.TrimSpace(stored.GroupsClaim)
+	if claim == "" {
+		claim = "groups"
 	}
-	s.cfg.OIDCRedirectURL = strings.TrimSpace(redirectURL)
-	s.cfg.OIDCAutoCreate = autoCreate
-	if strings.TrimSpace(groupsClaim) == "" {
-		groupsClaim = "groups"
+	return config.EnvConfig{
+		OIDCIssuer:         strings.TrimSpace(stored.Issuer),
+		OIDCClientID:       strings.TrimSpace(stored.ClientID),
+		OIDCClientSecret:   secret,
+		OIDCRedirectURL:    strings.TrimSpace(stored.RedirectURL),
+		OIDCAutoCreate:     stored.AutoCreate,
+		OIDCEmailMatching:  stored.EmailMatching,
+		OIDCGroupsClaim:    claim,
+		OIDCAdminGroups:    stored.AdminGroups,
+		OIDCOperatorGroups: stored.OperatorGroups,
+		OIDCViewerGroups:   stored.ViewerGroups,
 	}
-	s.cfg.OIDCGroupsClaim = strings.TrimSpace(groupsClaim)
-	s.cfg.OIDCAdminGroups = config.SanitizeStringSlice(adminGroups, 64, 128)
-	s.cfg.OIDCOperatorGroups = config.SanitizeStringSlice(operatorGroups, 64, 128)
-	s.cfg.OIDCViewerGroups = config.SanitizeStringSlice(viewerGroups, 64, 128)
-	cfgCopy := s.cfg
-	s.mu.Unlock()
+}
 
-	if !cfgCopy.OIDCEnabled() {
-		s.mu.Lock()
-		s.oidcProv = nil
-		s.oidcVer = nil
-		s.oauthCfg = nil
-		s.mu.Unlock()
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	prov, err := oidc.NewProvider(ctx, cfgCopy.OIDCIssuer)
+func (s *Service) applyOIDCConfig(cfg config.EnvConfig, enabled bool, persist func() error) error {
+	users, err := s.db.ListUsers()
 	if err != nil {
-		slog.Warn("failed to initialize OIDC provider", "issuer", cfgCopy.OIDCIssuer, "error", err)
 		return err
 	}
-	s.mu.Lock()
-	s.oidcProv = prov
-	s.oidcVer = prov.Verifier(&oidc.Config{ClientID: cfgCopy.OIDCClientID})
-	s.oauthCfg = &oauth2.Config{
-		ClientID:     cfgCopy.OIDCClientID,
-		ClientSecret: cfgCopy.OIDCClientSecret,
-		RedirectURL:  cfgCopy.OIDCRedirectURL,
-		Endpoint:     prov.Endpoint(),
-		Scopes:       []string{oidc.ScopeOpenID, "profile", "email", "groups"},
+	issuer := ""
+	if enabled {
+		issuer = cfg.OIDCIssuer
 	}
-	s.mu.Unlock()
-	slog.Info("initialized OIDC provider", "issuer", cfgCopy.OIDCIssuer)
+	if err := validateSignInAvailability(s.AuthenticationPolicy(), users, issuer); err != nil {
+		return err
+	}
+	var verifier *oidc.IDTokenVerifier
+	var oauth *oauth2.Config
+	if enabled && !s.cfg.DemoMode {
+		if !cfg.OIDCEnabled() {
+			return errors.New("OIDC sign-in requires an issuer, client ID, client secret, and callback URL")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		provider, err := discoverOIDCProvider(ctx, cfg.OIDCIssuer)
+		if err != nil {
+			return err
+		}
+		verifier = provider.Verifier(&oidc.Config{ClientID: cfg.OIDCClientID})
+		oauth = &oauth2.Config{
+			ClientID:     cfg.OIDCClientID,
+			ClientSecret: cfg.OIDCClientSecret,
+			RedirectURL:  cfg.OIDCRedirectURL,
+			Endpoint:     provider.Endpoint(),
+			Scopes:       []string{oidc.ScopeOpenID, "profile", "email", "groups"},
+		}
+	}
+	if persist != nil {
+		if err := persist(); err != nil {
+			return err
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	clear(s.oidcStates)
+	s.oidcSettings, s.oidcEnabled = cfg, enabled
+	s.oidcVer, s.oauthCfg = verifier, oauth
 	return nil
 }
 
@@ -118,21 +137,28 @@ func (s *Service) GetOIDCSettings() OIDCSettings {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return OIDCSettings{
-		Issuer:         s.cfg.OIDCIssuer,
-		ClientID:       s.cfg.OIDCClientID,
-		HasSecret:      s.cfg.OIDCClientSecret != "",
-		RedirectURL:    s.cfg.OIDCRedirectURL,
-		AutoCreate:     s.cfg.OIDCAutoCreate,
-		GroupsClaim:    s.cfg.OIDCGroupsClaim,
-		AdminGroups:    s.cfg.OIDCAdminGroups,
-		OperatorGroups: s.cfg.OIDCOperatorGroups,
-		ViewerGroups:   s.cfg.OIDCViewerGroups,
-		Configured:     s.oauthCfg != nil && s.oidcVer != nil,
-		EnvManaged:     s.cfg.ConfigManaged,
+		Enabled:        s.oidcEnabled,
+		Issuer:         s.oidcSettings.OIDCIssuer,
+		ClientID:       s.oidcSettings.OIDCClientID,
+		HasSecret:      s.oidcSettings.OIDCClientSecret != "",
+		RedirectURL:    s.oidcSettings.OIDCRedirectURL,
+		AutoCreate:     s.oidcSettings.OIDCAutoCreate,
+		EmailMatching:  s.oidcSettings.OIDCEmailMatching,
+		GroupsClaim:    s.oidcSettings.OIDCGroupsClaim,
+		AdminGroups:    s.oidcSettings.OIDCAdminGroups,
+		OperatorGroups: s.oidcSettings.OIDCOperatorGroups,
+		ViewerGroups:   s.oidcSettings.OIDCViewerGroups,
+		Configured:     (s.oauthCfg != nil && s.oidcVer != nil) || (s.cfg.DemoMode && s.oidcEnabled && s.oidcSettings.OIDCEnabled()),
+		EnvManaged:     s.oidcManaged,
 	}
 }
 
-func (s *Service) UpdateOIDCSettings(issuer, clientID, clientSecret, redirectURL string, autoCreate bool, groupsClaim string, adminGroups, operatorGroups, viewerGroups []string) error {
+func (s *Service) UpdateOIDCSettings(enabled bool, issuer, clientID, clientSecret, redirectURL string, autoCreate, emailMatching bool, groupsClaim string, adminGroups, operatorGroups, viewerGroups []string) error {
+	if s.oidcManaged {
+		return errors.New("OIDC settings are managed outside this page")
+	}
+	s.oidcUpdateMu.Lock()
+	defer s.oidcUpdateMu.Unlock()
 	if issuer != "" {
 		cleanIss, err := config.ValidateHTTPURL(issuer, false)
 		if err != nil {
@@ -148,8 +174,13 @@ func (s *Service) UpdateOIDCSettings(issuer, clientID, clientSecret, redirectURL
 		redirectURL = cleanRedir
 	}
 	s.mu.Lock()
-	existingSecret := s.cfg.OIDCClientSecret
+	existingSecret := s.oidcSettings.OIDCClientSecret
+	existingIssuer := s.oidcSettings.OIDCIssuer
 	s.mu.Unlock()
+	// Keep the stored identity namespace when the only edit is a terminal slash.
+	if existingIssuer != "" && strings.TrimSuffix(issuer, "/") == strings.TrimSuffix(existingIssuer, "/") {
+		issuer = existingIssuer
+	}
 	secToSave := strings.TrimSpace(clientSecret)
 	if secToSave == "" {
 		secToSave = existingSecret
@@ -163,21 +194,35 @@ func (s *Service) UpdateOIDCSettings(issuer, clientID, clientSecret, redirectURL
 		}
 	}
 	st := storedOIDC{
+		Enabled:         enabled,
 		Issuer:          issuer,
 		ClientID:        config.SanitizeText(clientID, 256),
 		ClientSecretEnc: encSec,
 		RedirectURL:     redirectURL,
 		AutoCreate:      autoCreate,
+		EmailMatching:   emailMatching,
 		GroupsClaim:     config.SanitizeText(groupsClaim, 64),
 		AdminGroups:     config.SanitizeStringSlice(adminGroups, 64, 128),
 		OperatorGroups:  config.SanitizeStringSlice(operatorGroups, 64, 128),
 		ViewerGroups:    config.SanitizeStringSlice(viewerGroups, 64, 128),
 	}
 	b, _ := json.Marshal(st)
-	if err := s.db.SetAppSetting("oidc_config", string(b)); err != nil {
-		return err
+	return s.applyOIDCConfig(st.config(secToSave), enabled, func() error {
+		return s.db.SetAppSetting("oidc_config", string(b))
+	})
+}
+
+// A provider may advertise the issuer with a terminal slash even when the
+// operator omits it. Each attempt still requires an exact OIDC issuer match.
+func discoverOIDCProvider(ctx context.Context, issuer string) (*oidc.Provider, error) {
+	provider, err := oidc.NewProvider(ctx, issuer)
+	if err == nil || !strings.Contains(err.Error(), "did not match the issuer URL returned by provider") {
+		return provider, err
 	}
-	return s.applyOIDCConfig(st.Issuer, st.ClientID, secToSave, st.RedirectURL, st.AutoCreate, st.GroupsClaim, st.AdminGroups, st.OperatorGroups, st.ViewerGroups)
+	if strings.HasSuffix(issuer, "/") {
+		return oidc.NewProvider(ctx, strings.TrimSuffix(issuer, "/"))
+	}
+	return oidc.NewProvider(ctx, issuer+"/")
 }
 
 func (s *Service) TestOIDCDiscovery(ctx context.Context, issuer string) (map[string]any, error) {
@@ -185,9 +230,12 @@ func (s *Service) TestOIDCDiscovery(ctx context.Context, issuer string) (map[str
 	if err != nil {
 		return nil, err
 	}
+	if s.cfg.DemoMode {
+		return map[string]any{"ok": true, "issuer": cleanIss, "auth_url": cleanIss + "/authorize", "token_url": cleanIss + "/token", "simulated": true}, nil
+	}
 	tctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	prov, err := oidc.NewProvider(tctx, cleanIss)
+	prov, err := discoverOIDCProvider(tctx, cleanIss)
 	if err != nil {
 		return nil, err
 	}
@@ -205,8 +253,12 @@ func (s *Service) BeginOIDCLogin(remember bool) (string, error) {
 }
 
 func (s *Service) BeginOIDCLink(userID string) (string, error) {
-	if strings.TrimSpace(userID) == "" {
-		return "", errors.New("user ID is required")
+	user, err := s.db.GetUserByID(userID)
+	if err != nil || user == nil {
+		return "", errors.New("Account not found")
+	}
+	if user.OIDCSubject != "" {
+		return "", errors.New("Unlink the existing SSO identity before linking another")
 	}
 	return s.beginOIDCFlow(userID, false)
 }
@@ -224,12 +276,18 @@ func (s *Service) beginOIDCFlow(linkUserID string, remember bool) (string, error
 		return "", err
 	}
 	s.mu.Lock()
+	if s.oauthCfg == nil {
+		s.mu.Unlock()
+		return "", errors.New("OIDC is not configured")
+	}
 	s.pruneChallengesLocked()
 	s.oidcStates[state] = OIDCState{RememberMe: remember, Nonce: nonce, LinkUserID: linkUserID, ExpiresAt: time.Now().Add(10 * time.Minute)}
 	oauthCfg := s.oauthCfg
 	s.mu.Unlock()
 	return oauthCfg.AuthCodeURL(state, oidc.Nonce(nonce)), nil
 }
+
+var ErrOIDCEmailMatch = errors.New("Sign in to your existing account and link SSO from Account")
 
 func (s *Service) HandleOIDCCallback(ctx context.Context, state, code string, ip ...string) (user *db.User, token string, linked bool, remember bool, err error) {
 	if !s.OIDCConfigured() {
@@ -240,9 +298,9 @@ func (s *Service) HandleOIDCCallback(ctx context.Context, state, code string, ip
 	delete(s.oidcStates, state)
 	oauthCfg := s.oauthCfg
 	ver := s.oidcVer
-	cfg := s.cfg
+	cfg := s.oidcSettings
 	s.mu.Unlock()
-	if !ok || time.Now().After(st.ExpiresAt) {
+	if oauthCfg == nil || ver == nil || !ok || time.Now().After(st.ExpiresAt) {
 		return nil, "", false, false, errors.New("invalid or expired OIDC state")
 	}
 	tok, err := oauthCfg.Exchange(ctx, code)
@@ -261,13 +319,42 @@ func (s *Service) HandleOIDCCallback(ctx context.Context, state, code string, ip
 		return nil, "", false, false, errors.New("invalid OIDC nonce")
 	}
 	var claims struct {
+		AuthTime          int64  `json:"auth_time"`
 		Sub               string `json:"sub"`
 		Email             string `json:"email"`
+		EmailVerified     bool   `json:"email_verified"`
 		PreferredUsername string `json:"preferred_username"`
 		Name              string `json:"name"`
 	}
 	if err := idToken.Claims(&claims); err != nil {
 		return nil, "", false, false, err
+	}
+
+	if claims.Sub == "" {
+		return nil, "", false, false, errors.New("Missing OIDC subject")
+	}
+
+	var rawClaims map[string]any
+	_ = idToken.Claims(&rawClaims)
+	groups := ExtractClaimsGroups(rawClaims, cfg.OIDCGroupsClaim)
+	mappedRole, allowed := cfg.EvaluateOIDCRole(groups)
+	if !allowed {
+		slog.Warn("oidc login denied by group policy", "username", claims.PreferredUsername, "groups", groups)
+		return nil, "", false, false, errors.New("user is not a member of any authorized OIDC group")
+	}
+
+	if st.Reauthenticate {
+		if claims.AuthTime < time.Now().Add(-5*time.Minute).Unix() || claims.AuthTime > time.Now().Add(30*time.Second).Unix() {
+			return nil, "", true, false, errors.New("SSO provider did not confirm a fresh sign-in")
+		}
+		u, err := s.db.GetUserByOIDC(cfg.OIDCIssuer, claims.Sub)
+		if err != nil || u == nil || u.ID != st.LinkUserID {
+			return nil, "", true, false, errors.New("Sign in with the SSO identity linked to this account")
+		}
+		if err := s.db.MarkSessionReauthenticated(st.SessionHash, u.ID); err != nil {
+			return nil, "", true, false, err
+		}
+		return u, "", true, false, nil
 	}
 
 	// Account-linking flow for an already signed-in Sweeparr user
@@ -286,20 +373,26 @@ func (s *Service) HandleOIDCCallback(ctx context.Context, state, code string, ip
 		return u, "", true, false, err
 	}
 
-	var rawClaims map[string]any
-	_ = idToken.Claims(&rawClaims)
-	groups := ExtractClaimsGroups(rawClaims, cfg.OIDCGroupsClaim)
-	mappedRole, allowed := cfg.EvaluateOIDCRole(groups)
-	if !allowed {
-		slog.Warn("oidc login denied by group policy", "username", claims.PreferredUsername, "groups", groups)
-		return nil, "", false, false, errors.New("user is not a member of any authorized OIDC group")
-	}
-
 	u, err := s.db.GetUserByOIDC(cfg.OIDCIssuer, claims.Sub)
 	if err != nil {
 		return nil, "", false, false, err
 	}
 	if u == nil {
+		// A matching profile claim never authenticates an existing account.
+		// The user must sign in and explicitly link from the Account page.
+		if cfg.OIDCEmailMatching {
+			email := strings.TrimSpace(claims.Email)
+			if !claims.EmailVerified || email == "" || validateProfileEmail(email) != nil {
+				return nil, "", false, false, errors.New("Email matching requires a verified email address from the SSO provider")
+			}
+			matched, err := s.db.HasUserWithEmail(email)
+			if err != nil {
+				return nil, "", false, false, err
+			}
+			if matched {
+				return nil, "", false, false, ErrOIDCEmailMatch
+			}
+		}
 		if !cfg.OIDCAutoCreate {
 			return nil, "", false, false, errors.New("OIDC user not provisioned")
 		}
@@ -326,10 +419,13 @@ func (s *Service) HandleOIDCCallback(ctx context.Context, state, code string, ip
 		}
 		u = &newUser
 	} else if u.Role != mappedRole {
-		_ = s.db.UpdateUserRole(u.ID, mappedRole)
+		if err := s.db.UpdateUserRole(u.ID, mappedRole); err != nil {
+			return nil, "", false, false, err
+		}
 		u.Role = mappedRole
 	}
-	rawTok, _, err := s.issueSession(u.ID, false, ip...)
+	u = s.effectiveUser(u, "oidc")
+	rawTok, _, err := s.issueSession(u.ID, "oidc", s.loginStage(u, "oidc"), ip...)
 	return u, rawTok, false, st.RememberMe, err
 }
 
@@ -367,4 +463,76 @@ func ExtractClaimsGroups(raw map[string]any, claimName string) []string {
 	default:
 		return nil
 	}
+}
+
+// BindOIDCFlow binds linking and reauthentication to the initiating browser
+// session. The public callback also requires a matching HttpOnly state cookie.
+func (s *Service) BindOIDCFlow(target string, r *http.Request, reauthenticate bool) error {
+	parsed, err := url.Parse(target)
+	if err != nil {
+		return err
+	}
+	cookie, err := r.Cookie(SessionCookieName)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	state := parsed.Query().Get("state")
+	flow, ok := s.oidcStates[state]
+	if !ok {
+		return errors.New("Invalid SSO flow")
+	}
+	flow.SessionHash = crypto.HashToken(cookie.Value)
+	flow.Reauthenticate = reauthenticate
+	s.oidcStates[state] = flow
+	return nil
+}
+
+func (s *Service) ValidateOIDCBrowser(state string, r *http.Request) (string, error) {
+	s.mu.Lock()
+	flow, ok := s.oidcStates[state]
+	s.mu.Unlock()
+	if !ok {
+		return "", errors.New("Invalid or expired SSO flow")
+	}
+	if flow.SessionHash != "" {
+		// SameSite=Strict session cookies are intentionally absent on an
+		// external provider's callback. The matching Lax state cookie binds this
+		// browser to the stored initiating session, which must still be active.
+
+		session, err := s.db.GetSessionByTokenHash(flow.SessionHash)
+		if err != nil || session == nil || session.UserID != flow.LinkUserID || session.MFAPending || session.ExpiresAt <= time.Now().Unix() || s.sessionIPMismatch(r, session) {
+			return "", errors.New("SSO session expired")
+		}
+	}
+	if flow.Reauthenticate {
+		return "reauth", nil
+	}
+	if flow.LinkUserID != "" {
+		return "link", nil
+	}
+	return "login", nil
+}
+
+func (s *Service) BeginOIDCReauthentication(u *db.User, r *http.Request) (string, error) {
+	target, err := s.beginOIDCFlow(u.ID, false)
+	if err != nil {
+		return "", err
+	}
+	if err := s.BindOIDCFlow(target, r, true); err != nil {
+		return "", err
+	}
+	parsed, _ := url.Parse(target)
+	query := parsed.Query()
+	query.Set("prompt", "login")
+	query.Set("max_age", "0")
+	parsed.RawQuery = query.Encode()
+	return parsed.String(), nil
+}
+
+func (s *Service) CancelOIDCFlow(state string) {
+	s.mu.Lock()
+	delete(s.oidcStates, state)
+	s.mu.Unlock()
 }

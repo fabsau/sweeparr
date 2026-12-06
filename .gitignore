@@ -9,6 +9,7 @@ coverage.*
 
 # Frontend
 /web/node_modules/
+/scripts/openapi/node_modules/
 /web/dist/
 /web/.vite/
 /web/coverage/
@@ -34,3 +35,6 @@ Thumbs.db
 
 # Local agent instructions
 /AGENTS.md
+
+# Python verification tools
+__pycache__/

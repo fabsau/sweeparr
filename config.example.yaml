@@ -31,6 +31,13 @@ server:
   # For a trusted LAN without a proxy, use an http:// public URL and enable direct_http.
   # Proxy headers are ignored in this mode.
   direct_http: false
+  # Only these connection peers may provide forwarding headers (IPv4/IPv6 CIDRs).
+  trusted_proxies: []
+  # trusted_proxies: ["172.20.0.2/32", "fd00::2/128"]
+  # Exact identity-provider origins permitted for manifest/connect redirects.
+  # Prefer bypassing proxy authentication for public static PWA assets.
+  proxy_auth_origins: []
+  # proxy_auth_origins: ["https://id.example.com"]
 
   # Optional hostnames/IPs allowed for media server SSRF validation.
   # Leave empty to allow any private/configured media server host.
@@ -77,6 +84,7 @@ auth:
   #   # client_secret: "your-oidc-client-secret"
   #   redirect_url: "https://sweeparr.example.com/api/auth/oidc/callback"
   #   auto_create: false            # Create Sweeparr users on first OIDC sign-in
+  #   email_matching: false         # Verified email match requires existing-account sign-in and explicit linking
   #   groups_claim: "groups"        # JWT/UserInfo claim containing group names
   #   admin_groups: ["sweeparr-admins"]
   #   operator_groups: ["sweeparr-operators"]
@@ -108,7 +116,7 @@ scanner:
   retry_max_seconds: 86400          # Maximum backoff delay (24 hours)
 
   # Scheduled catalog synchronization (set to 0 to disable)
-  catalog_refresh_minutes: 60       # Fast delta sync interval (minutes)
+  catalog_refresh_minutes: 60       # Delta catalog refresh (minutes; 0 disables scheduled refresh)
   full_sync_interval_hours: 24      # Complete library re-index interval (hours)
   bulk_page_size: 200               # Items fetched per Plex API page (50-500)
 
@@ -148,15 +156,11 @@ scanner:
   # Place items arriving from Plex or *arr webhooks at the top of the scan queue
   webhook_prioritize_top: true
 
-  # Defer scanning files modified within this hold window (seconds)
+  # Delay new webhook items to let imports finish (seconds; 0 disables the delay)
   webhook_hold_seconds: 60
 
   # Defer scanning an item if it is currently being played on Plex
   hold_playing_items: true
-
-  # Defer scanning files whose mtime is within webhook_hold_seconds (requires
-  # read-only media mount + path_mappings below if paths differ from Plex)
-  hold_modified_files: false
 
   # Optional *arr -> Plex path rewrites (if Sonarr/Radarr/Lidarr mount paths
   # differ from the library root paths configured inside Plex)
@@ -169,8 +173,8 @@ scanner:
   #   - remote: "/data/music"
   #     local: "/media/music"
 
-  # Optional Plex -> Sweeparr container path rewrites (only needed if
-  # hold_modified_files is true and container mount paths differ from Plex)
+  # Optional Plex -> Sweeparr paths for uploads and the file-access diagnostic.
+  # Scanning and playback holds do not require local media mounts.
   path_mappings: []
   # path_mappings:
   #   - remote: "/media"
@@ -185,8 +189,9 @@ scanner:
 # Media Servers (Multi-Server Supported)
 # ==============================================================================
 servers:
-  - id: "plex-primary"
-    name: "Main Plex"
+  # The name generates API id "main-plex". Optionally set id to pin a different path.
+  - name: "Main Plex"
+    # id: "plex-primary"
     kind: "plex"
     url: "https://plex.internal:32400"
     token_file: "/run/secrets/plex_token"
@@ -219,6 +224,72 @@ servers:
     #   "Movies": ["chapters", "credits", "deep_analysis", "loudness", "previews", "voice"]
     #   "TV Shows": ["ads", "chapters", "credits", "deep_analysis", "intro", "loudness", "previews", "voice"]
     #   "Music": ["loudness", "sonic"]
+
+    # Transfer connections are deployment-owned; policy below can be adjusted
+    # in Settings -> Transfers. Use one controller per rclone/download client.
+    scanner:
+      uploads:
+        enabled: false
+        rclone_url: "http://rclone-uploads:5572"
+        rclone_user: "sweeparr"
+        rclone_password_file: "/run/secrets/rclone_password"
+        # Private (0700), same filesystem as sources and same path in rclone.
+        staging_dir: "/media/local/.sweeparr-staging"
+        minimum_age_seconds: 900
+        max_attempts: 6
+        ignore_local_streams: false
+        stall_timeout_seconds: 0        # 0 disables stall detection
+        quota_cooldown_minutes: 1440       # Estimated account quota retry window
+        account_error_cooldown_minutes: 60
+        request_cooldown_seconds: 60
+        # Optional active_hours: {from_hour: 4, until_hour: 8}
+        mappings:
+          - source: "/media/local/movies"
+            remote: "archive"
+            destination: "Movies"
+            analysis_mode: required    # required: enabled analysis; none: Plex import only
+            service_accounts: []       # Ordered aliases; same destination and encoding; primary remote is final fallback
+            # For Drive aliases, enable stop_on_upload_limit in the underlying rclone backend.
+            exclude: ["**/*.tmp", "**/*.partial", ".unionfs/**"]
+            start_size_gib: 0          # 0 starts eligible uploads immediately
+            check_interval_minutes: 1  # Size-trigger check; 0 uses one minute
+            remove_empty_dir_depth: 0  # 0 disables empty parent cleanup
+            unthrottled: false
+            verified_remote_mount: ""  # Empty retains local copies
+            after_upload_task: ""      # Optional maintenance job name
+            rclone_options: {BufferSize: "16M"}
+            error_rules: []
+            # error_rules:
+            #   - pattern: "rate limit exceeded"
+            #     count: 3
+            #     window_seconds: 3600
+            #     cooldown_minutes: 60
+        stream_limits:
+          - streams: 0
+            upload_kibps: 12288
+          - streams: 1
+            upload_kibps: 1024
+            download_kibps: 4096
+            torrent_upload_kibps: 512
+        download_clients: []
+        # download_clients:
+        #   - name: "torrent"
+        #     kind: "qbittorrent"       # Also RDTClient/Decypharr-compatible APIs
+        #     url: "http://torrent:8080"
+        #     username: "sweeparr"
+        #     secret_file: "/run/secrets/torrent_password"
+        maintenance: []
+        # maintenance:
+        #   - name: "archive-copy"
+        #     kind: "replication"      # replication | move | whiteout
+        #     source: {remote: "archive", prefix: "Movies"}
+        #     targets: [{remote: "backup", prefix: "Movies"}]
+        #     every_minutes: 0         # 0 disables scheduling; manual runs work
+        #     dry_run: true
+        #     mirror: false            # Mirror also removes extra target files
+        #     max_deletes: 100         # Required for mirror, move and whiteout
+        #     exclude: ["**/*.partial"]
+        #     rclone_options: {Transfers: 4, Checkers: 8}
 
     # Optional per-server scanner overrides
     # scanner:

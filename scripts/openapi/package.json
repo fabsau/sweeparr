@@ -1,0 +1,12 @@
+{
+  "name": "sweeparr-openapi-tools",
+  "private": true,
+  "scripts": {
+    "generate": "sh generate.sh",
+    "check": "sh generate.sh --check"
+  },
+  "devDependencies": {
+    "openapi-typescript": "7.13.0",
+    "typescript": "5.9.3"
+  }
+}

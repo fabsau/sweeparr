@@ -9,8 +9,8 @@ COPY --link web/ ./
 RUN npm run build
 
 FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS go-build
-ARG TARGETOS=linux
-ARG TARGETARCH=amd64
+ARG TARGETOS
+ARG TARGETARCH
 ARG VERSION=0.9.4-dev
 ARG COMMIT=""
 ARG BUILD_DATE=""
@@ -29,13 +29,16 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     -ldflags="-s -w -X github.com/fabsau/sweeparr/internal/version.Version=${VERSION} -X github.com/fabsau/sweeparr/internal/version.Commit=${COMMIT} -X github.com/fabsau/sweeparr/internal/version.BuildDate=${BUILD_DATE}" \
     -o /out/sweeparr ./cmd/sweeparr
 
+FROM scratch AS binary-check
+COPY --from=go-build /out/sweeparr /sweeparr
+
 FROM alpine:3.24
 ARG VERSION=0.9.4-dev
 ARG COMMIT=""
 ARG BUILD_DATE=""
 
 LABEL org.opencontainers.image.title="Sweeparr" \
-      org.opencontainers.image.description="Programmatic media analysis orchestrator for Plex servers" \
+      org.opencontainers.image.description="Sweeparr: self-hosted Plex media analysis, Sonarr/Radarr/Lidarr webhooks, and verified rclone uploads. Configure scanning, transfer policies, access and activity in one local web interface. Documentation and container setup: https://github.com/fabsau/sweeparr#readme" \
       org.opencontainers.image.url="https://github.com/fabsau/sweeparr" \
       org.opencontainers.image.source="https://github.com/fabsau/sweeparr" \
       org.opencontainers.image.documentation="https://github.com/fabsau/sweeparr#readme" \
@@ -44,7 +47,8 @@ LABEL org.opencontainers.image.title="Sweeparr" \
       org.opencontainers.image.created="${BUILD_DATE}" \
       org.opencontainers.image.licenses="MIT"
 
-RUN apk add --no-cache ca-certificates su-exec \
+RUN apk upgrade --no-cache \
+    && apk add --no-cache ca-certificates su-exec \
     && addgroup -S -g 1000 sweeparr \
     && adduser -S -u 1000 -G sweeparr sweeparr \
     && mkdir -p /state \

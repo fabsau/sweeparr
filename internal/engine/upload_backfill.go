@@ -11,14 +11,14 @@ import (
 func (w *ServerWorker) QueueUploadBacklog() bool {
 	w.mu.Lock()
 	cfg := w.cfg
-	if w.uploadBackfill || cfg.DryRun || cfg.Uploads == nil || !cfg.Uploads.Enabled {
+	if w.ctx.Err() != nil || w.uploadBackfill || cfg.DryRun || cfg.Uploads == nil || !cfg.Uploads.Enabled {
 		w.mu.Unlock()
 		return false
 	}
 	w.uploadBackfill = true
+	w.work.Go(func() { w.queueUploadBacklog(cfg) })
 	w.mu.Unlock()
 	w.bumpVersion(false)
-	go w.queueUploadBacklog(cfg)
 	return true
 }
 
@@ -50,7 +50,7 @@ func (w *ServerWorker) queueUploadBacklog(cfg config.ScannerConfig) {
 		for _, item := range candidates {
 			if w.checkBackfillItem(item, cfg) {
 				added++
-				if item.Status != "complete" {
+				if item.Status != "complete" && w.uploadNeedsAnalysis(item, cfg) {
 					queue = append(queue, item.Key)
 				}
 			}
@@ -65,6 +65,9 @@ func (w *ServerWorker) queueUploadBacklog(cfg config.ScannerConfig) {
 }
 
 func (w *ServerWorker) checkBackfillItem(item db.MediaItem, cfg config.ScannerConfig) bool {
+	if w.demoMode {
+		return w.registerDemoUpload(item)
+	}
 	parts := make(map[string]struct{}, len(item.Parts))
 	for _, name := range item.Parts {
 		parts[filepath.ToSlash(filepath.Clean(name))] = struct{}{}
@@ -73,6 +76,23 @@ func (w *ServerWorker) checkBackfillItem(item db.MediaItem, cfg config.ScannerCo
 	for _, entry := range locks {
 		defer entry.file.Close()
 	}
-	_, added := w.registerUploads(item, locks, cfg.Uploads)
-	return added > 0
+	_, added, err := w.registerUploads(item, locks, cfg.Uploads)
+	return err == nil && added > 0
+}
+
+func (w *ServerWorker) uploadNeedsAnalysis(item db.MediaItem, cfg config.ScannerConfig) bool {
+	if w.demoMode && cfg.Uploads != nil && len(cfg.Uploads.Mappings) != 0 {
+		return cfg.Uploads.Mappings[0].AnalysisMode != "none"
+	}
+	matched := false
+	for _, part := range item.Parts {
+		mapping, _ := uploadMapping(cfg.Uploads, normalizeArrPath(part, cfg.PathMappings))
+		if mapping != nil {
+			matched = true
+			if mapping.AnalysisMode != "none" {
+				return true
+			}
+		}
+	}
+	return !matched
 }

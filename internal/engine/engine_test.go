@@ -104,7 +104,7 @@ func (m *mockMediaAdapter) FetchThumb(context.Context, string) ([]byte, string, 
 	return nil, "", nil
 }
 
-func newTestWorker(t *testing.T, adapter *mockMediaAdapter, cfg config.ScannerConfig) (*ServerWorker, *db.DB) {
+func newTestWorker(t testing.TB, adapter media.Adapter, cfg config.ScannerConfig) (*ServerWorker, *db.DB) {
 	t.Helper()
 	database, err := db.Open(filepath.Join(t.TempDir(), "engine.db"))
 	if err != nil {
@@ -273,8 +273,8 @@ func TestArrAutoscanSeasonCoalescingAndPickup(t *testing.T) {
 	cfg.WebhookPickupWaitSeconds = 2
 	cfg.ArrPathMappings = []config.PathMapping{{Remote: "/data/tv", Local: "/0/series"}}
 	wk, database := newTestWorker(t, adapter, cfg)
-	go wk.arrLoop()
-	t.Cleanup(func() { close(wk.stopCh) })
+	wk.work.Go(wk.arrLoop)
+	t.Cleanup(wk.Stop)
 
 	// Two episodes arrive from Sonarr using /data/tv -> rewritten to /0/series -> coalesced into 1 trigger!
 	res1, err := wk.SubmitArrEvent(context.Background(), "Sonarr", "sonarr", "", []string{"/data/tv/Andor/Season 01/S01E01.mkv"}, []string{"Andor"})
@@ -349,5 +349,43 @@ func TestTriggersForItemTargetedCapabilities(t *testing.T) {
 	got = triggersForItem(&dvrEp, cfg)
 	if len(got) != 2 {
 		t.Fatalf("expected [ads intro] for DVR episode, got %v", got)
+	}
+}
+
+func TestNamedServerDiscoveryAndCollision(t *testing.T) {
+	database, err := db.Open(filepath.Join(t.TempDir(), "named.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	adapter := &mockMediaAdapter{sections: []media.Section{{Key: "1", Title: "Movies", Type: "movie"}, {Key: "2", Title: "Series", Type: "show"}, {Key: "3", Title: "Music", Type: "artist"}}}
+	manager, err := NewManager(database, config.EnvConfig{}, func(db.ServerRecord, string) media.Adapter { return adapter })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.StopAll()
+	server, err := manager.AddServer(context.Background(), "Main Plex", "plex", "https://plex:32400", "token", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if server.ID != "main-plex" || server.Name != "Main Plex" {
+		t.Fatal("name was not used for API path", server)
+	}
+	cfg := manager.GetWorker(server.ID).getCfgSnapshot()
+	if len(manager.GetWorker(server.ID).ListLibraries()) != 3 {
+		t.Fatal("empty discovered libraries were hidden")
+	}
+	if len(cfg.EnabledLibraries) != 3 || len(cfg.LibraryCapabilities["Music"]) != 2 || len(cfg.LibraryCapabilities["Movies"]) != 7 {
+		t.Fatalf("discovered selections: %+v", cfg.LibraryCapabilities)
+	}
+	if _, err := manager.AddServer(context.Background(), "MAIN_Plex", "plex", "https://plex:32400", "token", true); err == nil {
+		t.Fatal("normalized duplicate replaced a server")
+	}
+	renamed, err := manager.UpdateConnection(server.ID, "Home Plex", "https://plex:32400", "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if renamed.ID != server.ID {
+		t.Fatal("display rename broke existing integrations")
 	}
 }

@@ -1,20 +1,20 @@
-import { Component, Suspense, lazy, useEffect, useState, type MouseEvent, type ReactNode } from "react";
+import { LoadingState } from "./components/LoadingState";
+import { DemoResetButton } from "./components/DemoResetButton";
+import { InstallApp } from "./components/InstallApp";
+import { Component, Suspense, lazy, useCallback, useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Activity,
-  AlertCircle,
+  Monitor, Server, ScanLine, Webhook, SlidersHorizontal, ArrowRightLeft, Shield,
   BookOpen,
-  CheckCircle2,
   Home,
   Info,
-  CloudUpload,
   Layers,
   LogOut,
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
   Settings,
-  Shield,
   User as UserIcon,
   WifiOff,
   X,
@@ -32,29 +32,31 @@ import {
   type AccentColor,
   type ThemeMode,
 } from "./utils/theme";
+import { Toast, type ToastTone } from "./components/Toast";
 import { VersionStatus } from "./components/VersionStatus";
+import { AddPlexServer } from "./components/AddPlexServer";
 import { AuthGate } from "./components/AuthGate";
 import { LanguageMenu, ServerMenu, ThemeMenu } from "./components/Controls";
 import { ConfirmModal, StreamsModal, SyncModal } from "./components/Modals";
 import { type Lang } from "./i18n";
-import type { AuthStatus, ServerStatus, ServerSummary, VersionInfo } from "./types";
+import type { AuthStatus, ServerStatus, ServerSummary, VersionInfo, SettingsCategory } from "./types";
 const AccessView = lazy(() => import("./views/AccessView").then((module) => ({ default: module.AccessView })));
 const AccountView = lazy(() => import("./views/AccountView").then((module) => ({ default: module.AccountView })));
 const ApiDocsView = lazy(() => import("./views/ApiDocsView").then((module) => ({ default: module.ApiDocsView })));
 const OverviewView = lazy(() => import("./views/OverviewView").then((module) => ({ default: module.OverviewView })));
 const QueueView = lazy(() => import("./views/QueueView").then((module) => ({ default: module.QueueView })));
-const UploadsView = lazy(() => import("./views/UploadsView").then((module) => ({ default: module.UploadsView })));
+const TransferSettingsView = lazy(() => import("./views/TransferSettingsView").then((module) => ({ default: module.TransferSettingsView })));
 const SettingsView = lazy(() => import("./views/SettingsView").then((module) => ({ default: module.SettingsView })));
 
-type View = "overview" | "queue" | "uploads" | "settings" | "access" | "account" | "docs";
+type View = "overview" | "queue" | "settings" | "transfer-settings" | "access" | "account" | "docs";
 export type ActivityTab = "queue" | "history" | "blocklist" | "logs";
 
 const VIEW_PATHS: Record<View, string> = {
   overview: "/overview",
   queue: "/activity/queue",
-  uploads: "/uploads",
   settings: "/settings",
-  access: "/access",
+  "transfer-settings": "/settings/transfers",
+  access: "/settings/access",
   account: "/account",
   docs: "/docs",
 };
@@ -62,10 +64,20 @@ const VIEW_PATHS: Record<View, string> = {
 function viewFromPathname(pathname: string): View {
   const seg = pathname.replace(/^\/+|\/+$/g, "").split("/")[0]?.toLowerCase() || "";
   if (seg === "activity") return "queue";
-  if (seg === "queue" || seg === "uploads" || seg === "settings" || seg === "access" || seg === "account" || seg === "docs" || seg === "overview") {
+  const section = pathname.replace(/^\/+|\/+$/g, "").split("/")[1];
+  if (seg === "settings" && section === "transfers") return "transfer-settings";
+  if (seg === "settings" && section === "access") return "access";
+  if (seg === "queue" || seg === "settings" || seg === "access" || seg === "account" || seg === "docs" || seg === "overview") {
     return seg;
   }
   return "overview";
+}
+
+const SETTINGS_ICONS = {display:Monitor,servers:Server,scanner:ScanLine,webhooks:Webhook,system:SlidersHorizontal};
+const SETTINGS_CATEGORIES: SettingsCategory[] = ["display", "servers", "scanner", "webhooks", "system"];
+function settingsCategoryFromPathname(pathname:string):SettingsCategory {
+  const section=pathname.split("/")[2] as SettingsCategory;
+  return SETTINGS_CATEGORIES.includes(section) ? section : "scanner";
 }
 
 function activityTabFromPathname(pathname: string): ActivityTab {
@@ -80,7 +92,7 @@ function activityTabFromPathname(pathname: string): ActivityTab {
 const VIEW_TITLE_KEYS: Record<View, string> = {
   overview: "nav.overview",
   queue: "nav.queue",
-  uploads: "nav.uploads",
+  "transfer-settings": "transfers.heading",
   settings: "nav.settings",
   access: "nav.access",
   account: "nav.account",
@@ -110,89 +122,6 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { err: string }> 
   }
 }
 
-function ForcedPasswordChangeGate({
-  username,
-  onDone,
-  onSignOut,
-}: {
-  username: string;
-  onDone: () => Promise<void>;
-  onSignOut: () => Promise<void>;
-}) {
-  const { t } = useTranslation();
-  const [curPw, setCurPw] = useState("");
-  const [newPw, setNewPw] = useState("");
-  const [confirmPw, setConfirmPw] = useState("");
-  const [err, setErr] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    setErr("");
-    if (newPw !== confirmPw) {
-      setErr(t("auth.pw_mismatch"));
-      return;
-    }
-    setBusy(true);
-    try {
-      await api("/api/auth/password", "POST", { current_password: curPw, new_password: newPw });
-      await onDone();
-    } catch (ex) {
-      setErr((ex as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <main className="auth-shell">
-      <form className="auth-card" onSubmit={submit}>
-        <h2 style={{ margin: 0 }}>{t("auth.force_pw_title")}</h2>
-        <p className="small muted" style={{ margin: 0 }}>
-          {t("auth.force_pw_desc", { username })}
-        </p>
-        {err && <div className="err-banner">{err}</div>}
-        <input
-          type="password"
-          aria-label={t("security.current_pw")}
-          placeholder={t("security.current_pw")}
-          value={curPw}
-          onChange={(e) => setCurPw(e.target.value)}
-          required
-          autoFocus
-        />
-        <input
-          type="password"
-          aria-label={t("security.new_pw")}
-          placeholder={t("security.new_pw")}
-          value={newPw}
-          onChange={(e) => setNewPw(e.target.value)}
-          minLength={10}
-          required
-        />
-        <input
-          type="password"
-          aria-label={t("auth.confirm_pw")}
-          placeholder={t("auth.confirm_pw")}
-          value={confirmPw}
-          onChange={(e) => setConfirmPw(e.target.value)}
-          minLength={10}
-          required
-        />
-        <span className="small muted">{t("auth.password_hint", { min: 10 })}</span>
-        <div className="action-group" style={{ justifyContent: "space-between", marginTop: 4 }}>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={() => void onSignOut()}>
-            {t("sidebar.sign_out")}
-          </button>
-          <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>
-            {t("security.update_pw")}
-          </button>
-        </div>
-      </form>
-    </main>
-  );
-}
-
 export function App() {
   return (
     <ErrorBoundary>
@@ -205,6 +134,7 @@ function AppInner() {
   const { t, i18n } = useTranslation();
   const lang = ((i18n.resolvedLanguage || i18n.language || "en").slice(0, 2) as Lang) || "en";
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
+  const [settingsCategory,setSettingsCategory] = useState<SettingsCategory>(()=>settingsCategoryFromPathname(window.location.pathname));
   const [loadError, setLoadError] = useState("");
   const [isOnline, setIsOnline] = useState(() => (typeof navigator !== "undefined" ? navigator.onLine : true));
   const [servers, setServers] = useState<ServerSummary[]>([]);
@@ -223,7 +153,6 @@ function AppInner() {
   const [activityTab, setActivityTab] = useState<ActivityTab>(() =>
     typeof window !== "undefined" ? activityTabFromPathname(window.location.pathname) : "queue"
   );
-  const [historyStatusFilter, setHistoryStatusFilter] = useState<string>("");
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [versionInfo, setVersionInfo] = useState<VersionInfo | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
@@ -236,7 +165,9 @@ function AppInner() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => getStoredThemeMode());
   const [accentColor, setAccentColor] = useState<AccentColor>(() => getStoredAccentColor());
-  const [toasts, setToasts] = useState<{ id: number; message: string; tone: "info" | "success" | "error" }[]>([]);
+  const [toasts, setToasts] = useState<{ id: number; message: string; tone: ToastTone }[]>([]);
+  const [confirmSignOut, setConfirmSignOut] = useState(false);
+  const [demoSeconds, setDemoSeconds] = useState(0);
   const [syncOpen, setSyncOpen] = useState(false);
   const [streamsOpen, setStreamsOpen] = useState(false);
   const [confirmState, setConfirmState] = useState<{
@@ -259,24 +190,38 @@ function AppInner() {
     });
   }
 
-  function dismissToast(id: number) {
+  const dismissToast = useCallback((id: number) => {
     setToasts((cur) => cur.filter((x) => x.id !== id));
-  }
+  }, []);
 
-  function toast(msg: string) {
+  function toast(msg: string, explicitTone?: ToastTone) {
     const id = Date.now() + Math.floor(Math.random() * 10000);
     const low = msg.toLowerCase();
-    const tone: "info" | "success" | "error" =
+    const inferredTone: ToastTone =
       low.includes("fail") || low.includes("error") || low.includes("denied") || low.includes("invalid") || low.includes("required")
         ? "error"
         : low.includes("saved") || low.includes("created") || low.includes("updated") || low.includes("registered") || low.includes("completed") || low.includes("resumed") || low.includes("removed") || low.includes("cleaned") || low.includes("terminated")
           ? "success"
           : "info";
-    setToasts((cur) => [...cur.slice(-3), { id, message: msg, tone }]);
-    window.setTimeout(() => {
-      setToasts((cur) => cur.filter((x) => x.id !== id));
-    }, 4500);
+    setToasts((cur) => [...cur.slice(-3), { id, message: msg, tone: explicitTone || inferredTone }]);
   }
+
+  useEffect(() => {
+    const resetAt = authStatus?.demo_credentials?.reset_at;
+    if (!resetAt) return;
+    let refreshing = false;
+    const tick = () => {
+      const remaining = Math.max(0, Math.ceil(resetAt - Date.now() / 1000));
+      setDemoSeconds(remaining);
+      if (remaining === 0 && !refreshing) {
+        refreshing = true;
+        void refreshAuth().catch(() => {}).finally(() => { refreshing = false; });
+      }
+    };
+    tick();
+    const interval = window.setInterval(tick, 1000);
+    return () => window.clearInterval(interval);
+  }, [authStatus?.demo_credentials?.reset_at]);
 
   useEffect(() => {
     document.title = `${t(VIEW_TITLE_KEYS[view])} — ${t("brand.title")}`;
@@ -327,6 +272,7 @@ function AppInner() {
   useEffect(() => {
     const onPop = () => {
       setView(viewFromPathname(window.location.pathname));
+      setSettingsCategory(settingsCategoryFromPathname(window.location.pathname));
       setActivityTab(activityTabFromPathname(window.location.pathname));
     };
     const onOnline = () => setIsOnline(true);
@@ -337,16 +283,20 @@ function AppInner() {
         authenticated: false,
         mfa_pending: false,
         oidc_enabled: prev?.oidc_enabled ?? false,
+        authentication_policy: prev?.authentication_policy,
         demo_credentials: prev?.demo_credentials,
         user: null,
       }));
       setVersionInfo(null);
     };
+    const onPolicyChange = () => { void refreshAuth(); };
+    window.addEventListener("sweeparr:auth-policy-changed",onPolicyChange);
     window.addEventListener("popstate", onPop);
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
     window.addEventListener("sweeparr:unauthorized", onUnauthorized);
     return () => {
+      window.removeEventListener("sweeparr:auth-policy-changed",onPolicyChange);
       window.removeEventListener("popstate", onPop);
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
@@ -381,29 +331,29 @@ function AppInner() {
     }
   }
 
-  function navigateToHistory(statusFilter: string) {
-    setHistoryStatusFilter(statusFilter);
-    setActivityTab("history");
-    setHasUnsavedChanges(false);
-    setMobileMenuOpen(false);
-    setView("queue");
-    const targetPath = "/activity/history";
-    if (window.location.pathname !== targetPath) {
-      window.history.pushState({ view: "queue", tab: "history" }, "", targetPath);
-    }
+  function navigateToActivity(tab:"queue"|"history",operation="",status="") {
+    setActivityTab(tab);setHasUnsavedChanges(false);setMobileMenuOpen(false);setView("queue");
+    const query=new URLSearchParams();if(operation)query.set("operation",operation);if(status)query.set("status",status);
+    window.history.pushState({view:"queue",tab},"",`/activity/${tab}${query.size?`?${query}`:""}`);
   }
 
-  function navigateTo(next: View, e?: MouseEvent) {
+  function navigateTo(next: View, e?: MouseEvent, category?: SettingsCategory) {
     if (e) {
       if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
       e.preventDefault();
     }
-    if (next === view) return;
+    if (next === view) {
+      if (next === "settings" && category) {
+        setSettingsCategory(category);
+        window.history.pushState({view:next},"",`/settings/${category}`);
+      }
+      return;
+    }
     const commit = () => {
       setHasUnsavedChanges(false);
       setMobileMenuOpen(false);
-      setView(next);
-      const targetPath = next === "queue" ? `/activity/${activityTab}` : VIEW_PATHS[next];
+      setView(next); if(category) setSettingsCategory(category);
+      const targetPath = next === "queue" ? `/activity/${activityTab}` : next === "settings" ? `/settings/${category || settingsCategory}` : VIEW_PATHS[next];
       if (window.location.pathname !== targetPath) {
         window.history.pushState({ view: next }, "", targetPath);
       }
@@ -471,7 +421,7 @@ function AppInner() {
   useEffect(() => {
     void refreshAuth()
       .then((st) => {
-        if (st.authenticated) {
+        if (st.authenticated && !st.user?.must_change_password && !st.user?.enrollment_required) {
           return refreshServers();
         }
       })
@@ -479,7 +429,7 @@ function AppInner() {
   }, []);
 
   useEffect(() => {
-    if (!authStatus?.authenticated || !serverId) return;
+    if (!authStatus?.authenticated || authStatus.user?.enrollment_required || authStatus.user?.must_change_password || !serverId) return;
     const es = new EventSource(serverPath(serverId, "/stream"));
     es.addEventListener("status", (ev) => {
       try {
@@ -492,7 +442,7 @@ function AppInner() {
       void refreshStatus(serverId).catch(() => {});
     };
     return () => es.close();
-  }, [authStatus?.authenticated, serverId]);
+  }, [authStatus?.authenticated, authStatus?.user?.enrollment_required, authStatus?.user?.must_change_password, serverId]);
 
   if (loadError) {
     return (
@@ -511,7 +461,7 @@ function AppInner() {
   if (!authStatus) {
     return (
       <main className="auth-shell muted" role="status" aria-live="polite">
-        {t("loading.app")}
+        <LoadingState />
       </main>
     );
   }
@@ -522,25 +472,19 @@ function AppInner() {
         status={authStatus}
         onSuccess={async () => {
           const st = await refreshAuth();
-          if (st.authenticated && !st.user?.must_change_password) await refreshServers();
+          if (st.authenticated && !st.user?.must_change_password && !st.user?.enrollment_required) await refreshServers();
         }}
       />
     );
   }
 
-  if (authStatus.user.must_change_password) {
-    return (
-      <ForcedPasswordChangeGate
-        username={authStatus.user.username}
-        onDone={async () => {
-          await refreshAuth();
-        }}
-        onSignOut={async () => {
-          await api("/api/auth/logout", "POST");
-          await refreshAuth();
-        }}
-      />
-    );
+  if (authStatus.user.must_change_password || authStatus.user.enrollment_required) {
+    return <main className="auth-shell"><div className="security-setup">
+      <h1>{t("account.policy_notice_title")}</h1>
+      <Suspense fallback={<LoadingState />}><AccountView user={authStatus.user} authenticationPolicy={authStatus.authentication_policy}
+        oidcEnabled={authStatus.oidc_enabled} onUserRefresh={async () => { const next = await refreshAuth(); if (next.authenticated && !next.user?.enrollment_required && !next.user?.must_change_password) await refreshServers(); }} toast={toast} /></Suspense>
+      <button type="button" className="btn btn-ghost" onClick={async () => { await api("/api/auth/logout","POST"); await refreshAuth(); }}>{t("sidebar.sign_out")}</button>
+    </div></main>;
   }
 
   const canScan = authStatus.user.role === "admin" || authStatus.user.role === "operator";
@@ -655,15 +599,6 @@ function AppInner() {
               <span className="brand-title">{t("brand.title")}</span>
             </button>
           </div>
-          <button
-            type="button"
-            className="pill"
-            aria-label={t("a11y.inspect_streams")}
-            onClick={() => setStreamsOpen(true)}
-          >
-            <span className={`dot ${(status?.plex.active_streams || 0) > 0 ? "live" : ""}`} aria-hidden="true" />
-            <span className="mono">{localeFmt.fmtNum(status?.plex.active_streams || 0)}</span>
-          </button>
         </header>
 
       <div
@@ -708,6 +643,14 @@ function AppInner() {
           </button>
         </div>
 
+          {authStatus.demo_credentials?.reset_at && (
+            <div className="demo-reset-pill demo-reset-controls" title={t("auth.demo_resets")}>
+              {!sidebarCollapsed || mobileMenuOpen ? `${t("auth.demo_reset") } · ` : ""}
+              <span className="tabular-nums">{Math.floor(demoSeconds / 60)}:{String(demoSeconds % 60).padStart(2, "0")}</span>
+              <DemoResetButton/>
+            </div>
+          )}
+
         {/* Grouped Workspace Preferences: Theme -> Language -> Account */}
         <div className="sidebar-section-group">
           {(!sidebarCollapsed || mobileMenuOpen) && (
@@ -715,30 +658,14 @@ function AppInner() {
           )}
           <ThemeMenu mode={themeMode} collapsed={sidebarCollapsed && !mobileMenuOpen} direction="down" onChange={updateThemeMode} />
           <LanguageMenu collapsed={sidebarCollapsed && !mobileMenuOpen} direction="down" />
-          <a
-            href={VIEW_PATHS.account}
-            className={`nav-item sidebar-lang-btn ${view === "account" ? "active" : ""}`}
-            aria-label={t("nav.account")}
-            aria-current={view === "account" ? "page" : undefined}
-            title={sidebarCollapsed && !mobileMenuOpen ? `${t("nav.account")} (${authStatus.user.username})` : undefined}
-            onClick={(e) => navigateTo("account", e)}
-          >
-            <UserIcon size={17} strokeWidth={1.6} aria-hidden="true" />
-            {(!sidebarCollapsed || mobileMenuOpen) && (
-              <>
-                <span className="sidebar-item-label">{authStatus.user.username}</span>
-                <span className="lang-code-pill" style={{ marginLeft: "auto" }}>
-                  {t(`role.${authStatus.user.role}`)}
-                </span>
-              </>
-            )}
-          </a>
+
         </div>
 
         {/* Styled Active Server Switcher */}
-        {servers.length > 0 && (!sidebarCollapsed || mobileMenuOpen) && (
+        {servers.length > 0 && (
           <ServerMenu
-            servers={servers}
+            collapsed={sidebarCollapsed && !mobileMenuOpen}
+            servers={servers.map((server) => server.id === status?.server.id ? status.server : server)}
             serverId={serverId}
             onSelect={(id) => {
               selectServer(id);
@@ -769,30 +696,10 @@ function AppInner() {
             {(!sidebarCollapsed || mobileMenuOpen) && <span>{t("nav.queue")}</span>}
           </a>
           <a
-            href={VIEW_PATHS.uploads}
-            className={`nav-item ${view === "uploads" ? "active" : ""}`}
-            aria-label={t("nav.uploads")}
-            aria-current={view === "uploads" ? "page" : undefined}
-            onClick={(e) => navigateTo("uploads", e)}
-          >
-            <CloudUpload size={17} strokeWidth={1.5} aria-hidden="true" />
-            {(!sidebarCollapsed || mobileMenuOpen) && <span>{t("nav.uploads")}</span>}
-          </a>
-          <a
-            href={VIEW_PATHS.access}
-            className={`nav-item ${view === "access" ? "active" : ""}`}
-            aria-label={t("nav.access")}
-            aria-current={view === "access" ? "page" : undefined}
-            onClick={(e) => navigateTo("access", e)}
-          >
-            <Shield size={17} strokeWidth={1.5} aria-hidden="true" />
-            {(!sidebarCollapsed || mobileMenuOpen) && <span>{t("nav.access")}</span>}
-          </a>
-          <a
             href={VIEW_PATHS.settings}
-            className={`nav-item ${view === "settings" ? "active" : ""}`}
+            className={`nav-item ${["settings", "transfer-settings", "access"].includes(view) ? "active" : ""}`}
             aria-label={t("nav.settings")}
-            aria-current={view === "settings" ? "page" : undefined}
+            aria-current={["settings", "transfer-settings", "access"].includes(view) ? "page" : undefined}
             onClick={(e) => navigateTo("settings", e)}
           >
             <Settings size={17} strokeWidth={1.5} aria-hidden="true" />
@@ -801,6 +708,7 @@ function AppInner() {
         </nav>
 
         <div className="sidebar-foot">
+          <InstallApp showText={!sidebarCollapsed || mobileMenuOpen} />
           <a
             href={VIEW_PATHS.docs}
             className={`nav-item ${view === "docs" ? "active" : ""}`}
@@ -815,24 +723,33 @@ function AppInner() {
             <VersionStatus
               info={versionInfo}
               showText={!sidebarCollapsed || mobileMenuOpen}
-              canManage={isAdmin && !authStatus.demo_credentials}
+              canManage={isAdmin}
               demo={Boolean(authStatus.demo_credentials)}
               onUpdate={setVersionInfo}
             />
           )}
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm btn-signout"
-            aria-label={t("sidebar.sign_out")}
-            style={{ width: "100%", justifyContent: sidebarCollapsed && !mobileMenuOpen ? "center" : "flex-start" }}
-            onClick={async () => {
-              await api("/api/auth/logout", "POST");
-              await refreshAuth();
-            }}
+          <div className="sidebar-account-row">
+          <a
+            href={VIEW_PATHS.account}
+            className={`nav-item ${view === "account" ? "active" : ""}`}
+            aria-label={t("nav.account")}
+            aria-current={view === "account" ? "page" : undefined}
+            title={sidebarCollapsed && !mobileMenuOpen ? `${t("nav.account")} (${authStatus.user.username})` : undefined}
+            onClick={(e) => navigateTo("account", e)}
           >
-            <LogOut size={15} aria-hidden="true" />
-            {(!sidebarCollapsed || mobileMenuOpen) && <span>{t("sidebar.sign_out")}</span>}
-          </button>
+            <UserIcon size={17} strokeWidth={1.6} aria-hidden="true" />
+            {(!sidebarCollapsed || mobileMenuOpen) && (
+              <>
+                <span className="sidebar-item-label">{authStatus.user.username} <span className="muted small">({t(`role.${authStatus.user.role}`)})</span></span>
+
+              </>
+            )}
+          </a>
+            <button type="button" className="btn btn-sm btn-signout" aria-label={t("sidebar.sign_out")}
+              title={t("sidebar.sign_out")} onClick={() => setConfirmSignOut(true)}>
+              <LogOut size={15} aria-hidden="true" />
+            </button>
+          </div>
         </div>
       </aside>
 
@@ -853,9 +770,11 @@ function AppInner() {
                 aria-label={t("a11y.inspect_streams")}
                 onClick={() => setStreamsOpen(true)}
               >
-                <span className={`dot ${(status?.plex.active_streams || 0) > 0 ? "live" : ""}`} aria-hidden="true" />
-                <span>
-                  {status?.plex.active_streams === 1
+                <span className={`dot ${status && !status.plex.connected ? "offline" : (status?.plex.active_streams || 0) > 0 ? "live" : ""}`} aria-hidden="true" />
+                <span className={status && !status.plex.connected ? "offline-text" : undefined}>
+                  {status && !status.plex.connected ? t("status.disconnected")
+                    : status?.plex.streams_available === false || !status ? t("topbar.streams_unavailable")
+                    : status.plex.active_streams === 1
                     ? t("topbar.stream_one", { count: localeFmt.fmtNum(1) as unknown as number })
                     : t("topbar.stream_many", { count: localeFmt.fmtNum(status?.plex.active_streams || 0) as unknown as number })}
                 </span>
@@ -864,12 +783,24 @@ function AppInner() {
           </header>
         )}
 
-        {serversLoaded && servers.length === 0 && (view === "overview" || view === "queue" || view === "uploads" || view === "settings") && (
+        {serversLoaded && servers.length === 0 && (view === "overview" || view === "queue" || view === "settings") && (
           <div className="card" role="status" style={{ padding: 20 }}>
             <h3 style={{ marginTop: 0 }}>{t("error.no_servers")}</h3>
+            {view === "settings" && isAdmin && <div className="modal-actions"><AddPlexServer user={authStatus.user} demo={Boolean(authStatus.demo_credentials)} enabled={true} onAdded={async () => { await refreshServers(); }} /></div>}
           </div>
         )}
-        <Suspense fallback={<div className="card" role="status">{t("loading.app")}</div>}>
+        {["settings", "transfer-settings", "access"].includes(view) && (
+          <nav className="tab-bar settings-tabs" aria-label={t("nav.settings")}>
+            {SETTINGS_CATEGORIES.map((category)=><a key={category} className={`tab-btn ${view === "settings" && settingsCategory === category ? "active" : ""}`}
+              href={`/settings/${category}`} aria-current={view === "settings" && settingsCategory === category ? "page" : undefined}
+              onClick={(event)=>navigateTo("settings",event,category)}>{(() => {const Icon=SETTINGS_ICONS[category];return <Icon size={15} aria-hidden="true" />;})()}{t(`settings.category.${category}`)}</a>)}
+            {([["transfer-settings","transfers.heading"],["access","nav.access"]] as const).map(([target,key])=><a key={target}
+              className={`tab-btn ${view === target ? "active" : ""}`} href={VIEW_PATHS[target]} aria-current={view === target ? "page" : undefined}
+              onClick={(event)=>navigateTo(target,event)}>{target==="access" ? <Shield size={15} aria-hidden="true" /> : <ArrowRightLeft size={15} aria-hidden="true" />}{t(key)}</a>)}
+          </nav>
+        )}
+        {!status && servers.length > 0 && (view === "overview" || view === "settings") && <LoadingState />}
+        <Suspense fallback={<LoadingState />}>
           {view === "overview" && status && (
             <OverviewView
               key={serverId}
@@ -881,8 +812,8 @@ function AppInner() {
               onConfirmIgnoreCurrent={openConfirmIgnoreCurrent}
               onConfirmInterrupt={openConfirmInterrupt}
               onConfirmScanLib={openConfirmScanLib}
-              onNavigateHistory={navigateToHistory}
-              onNavigateUploads={(e) => navigateTo("uploads", e)}
+              onNavigateActivity={navigateToActivity}
+              canManage={isAdmin}
               onRefreshStatus={() => void refreshStatus()}
               toast={toast}
             />
@@ -894,28 +825,29 @@ function AppInner() {
               libraries={status?.libraries || []}
               catalogVersion={status?.catalog_version || 0}
               canScan={canScan}
-              dateLocale={status?.config.datetime_locale || "de-DE"}
-              timeFormat={status?.config.time_format || "24h"}
               activeTab={activityTab}
               onTabChange={handleActivityTabChange}
-              initialHistoryStatus={historyStatusFilter}
-              onConsumeHistoryStatus={() => setHistoryStatusFilter("")}
-              currentItemStartedAt={status?.daemon.current_item_started_at || 0}
-              pendingTriggers={status?.daemon.pending_triggers || []}
+              canManage={isAdmin}
+              version={status?.version || 0}
+              uploadState={status?.uploads}
+              pendingTriggers={status?.daemon.pending_triggers||[]}
               onConfirmSkip={openConfirmSkip}
               toast={toast}
             />
           )}
-          {view === "uploads" && serverId && (
-            <UploadsView key={serverId} serverId={serverId} state={status?.uploads} version={status?.version} canScan={canScan} canManage={isAdmin} toast={toast} />
+          {view === "transfer-settings" && (
+            <TransferSettingsView accountRevision={status?.uploads?.accounts_version ?? 0} user={authStatus.user} key={serverId} serverId={serverId} isAdmin={isAdmin} onDirtyChange={setHasUnsavedChanges} toast={toast} />
           )}
           {view === "settings" && status && (
             <SettingsView
+              category={settingsCategory}
+              user={authStatus.user}
               key={serverId}
               serverId={serverId}
               servers={servers}
               status={status}
               isAdmin={isAdmin}
+              demo={Boolean(authStatus.demo_credentials)}
               canScan={canScan}
               themeMode={themeMode}
               accentColor={accentColor}
@@ -936,9 +868,9 @@ function AppInner() {
           )}
           {view === "access" && (
             <AccessView
+              demoMode={Boolean(authStatus.demo_credentials)}
               user={authStatus.user}
               servers={servers}
-              libraries={status?.libraries || []}
               onDirtyChange={setHasUnsavedChanges}
               toast={toast}
             />
@@ -946,6 +878,8 @@ function AppInner() {
           {view === "account" && (
             <AccountView
               user={authStatus.user}
+              authenticationPolicy={authStatus.authentication_policy}
+              demoMode={Boolean(authStatus.demo_credentials)}
               oidcEnabled={authStatus.oidc_enabled}
               onDirtyChange={setHasUnsavedChanges}
               onUserRefresh={async () => {
@@ -955,7 +889,7 @@ function AppInner() {
               toast={toast}
             />
           )}
-          {view === "docs" && <ApiDocsView serverId={serverId} />}
+          {view === "docs" && <ApiDocsView serverId={serverId} servers={servers} />}
         </Suspense>
       </main>
 
@@ -991,35 +925,27 @@ function AppInner() {
         open={streamsOpen}
         serverId={serverId}
         server={activeServer}
-        sessions={status?.plex.sessions || []}
+        connected={Boolean(status?.plex.connected)}
+        sessions={status?.plex.connected ? status.plex.sessions || [] : []}
         transcodes={status?.plex.active_transcodes || 0}
         onClose={() => setStreamsOpen(false)}
       />
 
+      <ConfirmModal open={confirmSignOut} title={t("sidebar.sign_out")} message={t("sidebar.sign_out_confirm")}
+        confirmLabel={t("sidebar.sign_out")} onCancel={() => setConfirmSignOut(false)} onConfirm={async () => {
+          try {
+            await api("/api/auth/logout", "POST");
+            setConfirmSignOut(false);
+            setStatus(null);
+            await refreshAuth();
+          } catch (error) {
+            if (error instanceof Error) toast(error.message, "error");
+          }
+        }} />
+
       {toasts.length > 0 && (
-        <div className="toast-stack" role="region" aria-label="Notifications" aria-live="polite">
-          {toasts.map((item) => (
-            <div key={item.id} className={`toast-item toast-${item.tone}`} role="status">
-              <span className="toast-icon" aria-hidden="true">
-                {item.tone === "error" ? (
-                  <AlertCircle size={15} strokeWidth={1.75} />
-                ) : item.tone === "success" ? (
-                  <CheckCircle2 size={15} strokeWidth={1.75} />
-                ) : (
-                  <Info size={15} strokeWidth={1.75} />
-                )}
-              </span>
-              <span className="toast-msg">{item.message}</span>
-              <button
-                type="button"
-                className="toast-close"
-                aria-label={t("modal.close")}
-                onClick={() => dismissToast(item.id)}
-              >
-                <X size={14} aria-hidden="true" />
-              </button>
-            </div>
-          ))}
+        <div className="toast-stack" role="region" aria-label={t("notifications.title")}>
+          {toasts.map((item) => <Toast key={item.id} {...item} dismiss={dismissToast} />)}
         </div>
       )}
       </div>

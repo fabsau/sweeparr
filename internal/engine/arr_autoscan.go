@@ -13,7 +13,7 @@ import (
 	"github.com/fabsau/sweeparr/internal/media"
 )
 
-// PendingArrTrigger tracks a debounced/coalesced *arr directory refresh + capability scan batch.
+// PendingArrTrigger tracks a debounced/coalesced Arr directory refresh + capability scan batch.
 type PendingArrTrigger struct {
 	ID          string   `json:"id"`
 	Source      string   `json:"source"`
@@ -27,10 +27,11 @@ type PendingArrTrigger struct {
 	FirstSeenAt int64    `json:"first_seen_at"`
 	FiresAt     int64    `json:"fires_at"`
 
-	files map[string]struct{}
+	files    map[string]struct{}
+	attempts int
 }
 
-// ArrSubmitResult summarizes how an incoming *arr webhook batch was accepted/coalesced.
+// ArrSubmitResult summarizes how an incoming Arr webhook batch was accepted/coalesced.
 type ArrSubmitResult struct {
 	Accepted  bool                `json:"accepted"`
 	Coalesced bool                `json:"coalesced"`
@@ -54,7 +55,7 @@ func normalizeArrPath(raw string, mappings []config.PathMapping) string {
 	if p == "" {
 		return ""
 	}
-	// Apply longest-prefix *arr -> Plex mapping
+	// Apply longest-prefix Arr -> Plex mapping
 	bestLen := 0
 	mapped := p
 	for _, m := range mappings {
@@ -123,10 +124,10 @@ func (w *ServerWorker) getCfgSnapshot() config.ScannerConfig {
 // SubmitArrEvent coalesces incoming Sonarr/Radarr/Lidarr/script paths by (library, directory)
 // with a sliding debounce window so full season or album imports trigger ONE targeted Plex refresh
 // followed by automatic capability analysis of all picked-up items.
-func (w *ServerWorker) SubmitArrEvent(ctx context.Context, source, actor, libraryHint string, rawPaths []string, titles []string) (ArrSubmitResult, error) {
+func (w *ServerWorker) SubmitArrEvent(ctx context.Context, source, actor, libraryHint string, rawPaths []string, titles []string, libraryAccess ...func(string) bool) (ArrSubmitResult, error) {
 	cfg := w.getCfgSnapshot()
 	if !cfg.ArrAutoscanEnabled {
-		return ArrSubmitResult{Accepted: false}, fmt.Errorf("*arr auto-scan is disabled for this server")
+		return ArrSubmitResult{Accepted: false}, fmt.Errorf("Arr auto-scan is disabled for this server")
 	}
 	if strings.TrimSpace(source) == "" {
 		source = "Arr"
@@ -140,6 +141,10 @@ func (w *ServerWorker) SubmitArrEvent(ctx context.Context, source, actor, librar
 		return ArrSubmitResult{}, fmt.Errorf("fetch media server libraries: %w", err)
 	}
 
+	canAccess := func(section media.Section) bool {
+		return len(libraryAccess) == 0 || libraryAccess[0](section.Title)
+	}
+
 	// Group paths by (sectionKey, targetDir)
 	type groupKey struct {
 		sec media.Section
@@ -151,7 +156,7 @@ func (w *ServerWorker) SubmitArrEvent(ctx context.Context, source, actor, librar
 	}{}
 
 	if len(rawPaths) == 0 && strings.TrimSpace(libraryHint) != "" {
-		if sec, ok := matchSectionForPath(sections, "", libraryHint); ok {
+		if sec, ok := matchSectionForPath(sections, "", libraryHint); ok && canAccess(sec) {
 			id := sec.Key + "|"
 			grouped[id] = &struct {
 				key   groupKey
@@ -167,7 +172,7 @@ func (w *ServerWorker) SubmitArrEvent(ctx context.Context, source, actor, librar
 		}
 		dir := dirForArrPath(mapped)
 		sec, ok := matchSectionForPath(sections, dir, libraryHint)
-		if !ok {
+		if !ok || !canAccess(sec) {
 			continue
 		}
 		id := sec.Key + "|" + dir
@@ -201,6 +206,10 @@ func (w *ServerWorker) SubmitArrEvent(ctx context.Context, source, actor, librar
 		w.arrTriggers = map[string]*PendingArrTrigger{}
 	}
 	for id, g := range grouped {
+		if _, exists := w.arrTriggers[id]; !exists && len(w.arrTriggers) >= 1024 {
+			w.arrMu.Unlock()
+			return ArrSubmitResult{}, fmt.Errorf("pending Arr import queue is full; retry this webhook later")
+		}
 		existing, ok := w.arrTriggers[id]
 		if ok && existing.State == "debouncing" {
 			anyCoalesced = true
@@ -226,6 +235,13 @@ func (w *ServerWorker) SubmitArrEvent(ctx context.Context, source, actor, librar
 			out = append(out, *existing)
 		} else {
 			fileMap := map[string]struct{}{}
+			// An import arriving during a refresh starts the next batch without
+			// dropping files still being processed by the previous batch.
+			if existing != nil {
+				for file := range existing.files {
+					fileMap[file] = struct{}{}
+				}
+			}
 			for _, f := range g.files {
 				fileMap[f] = struct{}{}
 			}
@@ -259,8 +275,11 @@ func (w *ServerWorker) SubmitArrEvent(ctx context.Context, source, actor, librar
 			w.db.AddEventUser(w.rec.ID, "info", "webhook", actor, fmt.Sprintf("%s webhook: coalescing %s in %s (%d file(s), refreshing Plex in %ds)", source, g.key.dir, g.key.sec.Title, fc, debounce))
 		}
 	}
+	err = w.persistArrTriggersLocked()
 	w.arrMu.Unlock()
-
+	if err != nil {
+		return ArrSubmitResult{}, err
+	}
 	w.bumpVersion(false)
 	w.wakeArr()
 
@@ -280,7 +299,7 @@ func containsString(list []string, target string) bool {
 	return false
 }
 
-// ListPendingArrTriggers returns a sorted snapshot of active/debouncing *arr triggers.
+// ListPendingArrTriggers returns a sorted snapshot of active/debouncing Arr triggers.
 func (w *ServerWorker) ListPendingArrTriggers() []PendingArrTrigger {
 	w.arrMu.Lock()
 	defer w.arrMu.Unlock()
@@ -302,7 +321,7 @@ func (w *ServerWorker) ListPendingArrTriggers() []PendingArrTrigger {
 	return out
 }
 
-// FlushArrTriggers immediately fires all pending debounced *arr triggers without waiting for countdown.
+// FlushArrTriggers immediately fires all pending debounced Arr triggers without waiting for countdown.
 func (w *ServerWorker) FlushArrTriggers() int {
 	now := time.Now().Unix()
 	flushed := 0
@@ -312,6 +331,9 @@ func (w *ServerWorker) FlushArrTriggers() int {
 			tr.FiresAt = now
 			flushed++
 		}
+	}
+	if flushed > 0 {
+		w.persistArrOrReportLocked()
 	}
 	w.arrMu.Unlock()
 	if flushed > 0 {
@@ -357,16 +379,16 @@ func (w *ServerWorker) processReadyArrTriggers() {
 
 	for _, tr := range ready {
 		w.bumpVersion(false)
-		go w.executeArrTrigger(tr)
+		w.work.Go(func() { w.executeArrTrigger(tr) })
 	}
 }
 
 func (w *ServerWorker) executeArrTrigger(tr *PendingArrTrigger) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(w.ctx, 3*time.Minute)
 	defer cancel()
 
 	cfg := w.getCfgSnapshot()
-	locked, busy := lockArrFiles(cfg, tr.files)
+	locked, busy := lockArrFiles(w.demoFileConfig(cfg), tr.files)
 	if len(locked) != 0 {
 		defer w.NotifyUploads()
 	}
@@ -374,14 +396,8 @@ func (w *ServerWorker) executeArrTrigger(tr *PendingArrTrigger) {
 		defer entry.file.Close()
 	}
 
-	if busy && time.Now().Unix()-tr.FirstSeenAt < int64(max(cfg.WebhookMaxWaitSeconds, 60)) {
-		w.arrMu.Lock()
-		if cur := w.arrTriggers[tr.ID]; cur == tr {
-			cur.State = "debouncing"
-			cur.FiresAt = time.Now().Add(5 * time.Second).Unix()
-		}
-		w.arrMu.Unlock()
-		w.bumpVersion(false)
+	if busy {
+		w.retryArrTrigger(tr, "Imported file is still locked")
 		return
 	}
 
@@ -393,7 +409,7 @@ func (w *ServerWorker) executeArrTrigger(tr *PendingArrTrigger) {
 	w.db.AddEventUser(w.rec.ID, "info", "webhook", tr.Actor, fmt.Sprintf("%s auto-scan: triggering targeted Plex refresh for %s (%s, %d %s)", tr.Source, tr.Library, tr.Dir, tr.FileCount, fileWord))
 	if err := w.adapter.RefreshSectionPath(ctx, tr.SectionKey, tr.Dir); err != nil {
 		w.db.AddEventUser(w.rec.ID, "error", "webhook", tr.Actor, fmt.Sprintf("%s auto-scan: Plex refresh failed for %s (%s): %v", tr.Source, tr.Library, tr.Dir, err))
-		w.removeArrTrigger(tr)
+		w.retryArrTrigger(tr, "Plex library refresh failed")
 		return
 	}
 
@@ -411,7 +427,6 @@ func (w *ServerWorker) executeArrTrigger(tr *PendingArrTrigger) {
 	}
 	select {
 	case <-w.stopCh:
-		w.removeArrTrigger(tr)
 		return
 	case <-time.After(pickupWait):
 	}
@@ -420,7 +435,7 @@ func (w *ServerWorker) executeArrTrigger(tr *PendingArrTrigger) {
 	sections, err := w.adapter.Sections(ctx)
 	if err != nil {
 		w.db.AddEventUser(w.rec.ID, "warning", "webhook", tr.Actor, fmt.Sprintf("%s auto-scan: failed to list libraries after refresh: %v", tr.Source, err))
-		w.removeArrTrigger(tr)
+		w.retryArrTrigger(tr, "Could not list Plex libraries after refresh")
 		return
 	}
 
@@ -432,7 +447,7 @@ func (w *ServerWorker) executeArrTrigger(tr *PendingArrTrigger) {
 		}
 	}
 	if targetSec == nil {
-		w.removeArrTrigger(tr)
+		w.retryArrTrigger(tr, "Plex library is not available after refresh")
 		return
 	}
 
@@ -451,9 +466,14 @@ func (w *ServerWorker) executeArrTrigger(tr *PendingArrTrigger) {
 	}
 	start := 0
 	var syncedItems []db.MediaItem
+	defer func() { w.NotifyCatalogChanged(); w.wake() }()
 	for {
 		batch, total, err := w.adapter.ListSectionItems(ctx, *targetSec, start, pageSize)
-		if err != nil || len(batch) == 0 {
+		if err != nil {
+			w.retryArrTrigger(tr, "Could not read the refreshed Plex catalog")
+			return
+		}
+		if len(batch) == 0 {
 			break
 		}
 		for i := range batch {
@@ -462,7 +482,10 @@ func (w *ServerWorker) executeArrTrigger(tr *PendingArrTrigger) {
 				batch[i].Status = "complete"
 			}
 		}
-		_ = w.db.UpsertItems(w.rec.ID, batch)
+		if err := w.db.UpsertItems(w.rec.ID, batch); err != nil {
+			w.retryArrTrigger(tr, "Could not store the refreshed Plex catalog")
+			return
+		}
 		syncedItems = append(syncedItems, batch...)
 		start += len(batch)
 		if total > 0 && start >= total {
@@ -476,8 +499,19 @@ func (w *ServerWorker) executeArrTrigger(tr *PendingArrTrigger) {
 	cutoffTs := tr.FirstSeenAt - 180
 
 	keysToQueue := make([]string, 0)
+	pickedUp := map[string]bool{}
 	for _, it := range syncedItems {
-		exactImport, _ := w.registerUploads(it, locked, cfg.Uploads)
+		for _, part := range it.Parts {
+			pickedUp[normalizeArrPath(part, nil)] = true
+		}
+		if it.Skipped {
+			continue
+		}
+		exactImport, _, err := w.registerUploads(it, locked, cfg.Uploads)
+		if err != nil {
+			w.retryArrTrigger(tr, "Could not register imported media for upload")
+			return
+		}
 		if it.Status == "complete" || it.Skipped || len(it.Missing) == 0 {
 			continue
 		}
@@ -497,7 +531,7 @@ func (w *ServerWorker) executeArrTrigger(tr *PendingArrTrigger) {
 				matched = true
 			}
 		}
-		if matched {
+		if matched && (!exactImport || w.uploadNeedsAnalysis(it, cfg)) {
 			keysToQueue = append(keysToQueue, it.Key)
 		}
 	}
@@ -505,8 +539,24 @@ func (w *ServerWorker) executeArrTrigger(tr *PendingArrTrigger) {
 	queued := 0
 	if len(keysToQueue) > 0 {
 		reason := fmt.Sprintf("auto-scan (%d %s)", tr.FileCount, fileWord)
-		queued, _ = w.db.EnqueueKeysBy(w.rec.ID, keysToQueue, cfg.WebhookPrioritizeTop, tr.Source, reason)
-		w.Resume()
+		var err error
+		queued, err = w.db.EnqueueKeysBy(w.rec.ID, keysToQueue, cfg.WebhookPrioritizeTop, tr.Source, reason)
+		if err != nil {
+			w.retryArrTrigger(tr, "Could not queue imported media for analysis")
+			return
+		}
+	}
+	// Plex refresh is asynchronous. Keep the import batch until each local
+	// transfer source has actually appeared in the catalog, rather than losing
+	// its upload just because Plex needed longer than the first pickup wait.
+	for file := range tr.files {
+		if !isPrimaryMediaFile(file) || pickedUp[file] {
+			continue
+		}
+		if mapping, _ := uploadMapping(cfg.Uploads, normalizeArrPath(file, cfg.PathMappings)); mapping != nil {
+			w.retryArrTrigger(tr, "Waiting for Plex to import the exact local media file")
+			return
+		}
 	}
 
 	w.db.AddEventUser(w.rec.ID, "info", "webhook", tr.Actor, fmt.Sprintf("%s auto-scan complete: %s (%s) — queued %d item(s) for capability analysis", tr.Source, tr.Library, tr.Dir, queued))
@@ -515,10 +565,43 @@ func (w *ServerWorker) executeArrTrigger(tr *PendingArrTrigger) {
 	w.wake()
 }
 
+func isPrimaryMediaFile(file string) bool {
+	switch strings.ToLower(path.Ext(file)) {
+	case ".srt", ".ass", ".ssa", ".sub", ".vtt", ".nfo":
+		return false
+	}
+	return isMediaFilePath(file)
+}
+
+func (w *ServerWorker) retryArrTrigger(tr *PendingArrTrigger, reason string) {
+	w.arrMu.Lock()
+	if w.arrTriggers[tr.ID] != tr || w.ctx.Err() != nil {
+		w.arrMu.Unlock()
+		return
+	}
+	tr.attempts++
+	attempt := tr.attempts
+	if attempt >= 8 {
+		delete(w.arrTriggers, tr.ID)
+	} else {
+		tr.State = "debouncing"
+		tr.FiresAt = time.Now().Add(time.Duration(min(5<<uint(attempt-1), 60)) * time.Second).Unix()
+	}
+	w.persistArrOrReportLocked()
+	w.arrMu.Unlock()
+	if attempt >= 8 {
+		w.db.AddEventUser(w.rec.ID, "error", "webhook", tr.Actor, reason+"; import retries exhausted. Check Plex and resend the Arr webhook or queue the local backlog.")
+	} else {
+		w.db.AddEventUser(w.rec.ID, "warning", "webhook", tr.Actor, fmt.Sprintf("%s; import retry %d/8 scheduled", reason, attempt))
+	}
+	w.bumpVersion(false)
+}
+
 func (w *ServerWorker) removeArrTrigger(tr *PendingArrTrigger) {
 	w.arrMu.Lock()
 	if w.arrTriggers[tr.ID] == tr {
 		delete(w.arrTriggers, tr.ID)
+		w.persistArrOrReportLocked()
 	}
 	w.arrMu.Unlock()
 	w.bumpVersion(false)
@@ -526,7 +609,7 @@ func (w *ServerWorker) removeArrTrigger(tr *PendingArrTrigger) {
 
 func filterAllowedMissing(kind string, missing []string, disabled map[string]bool, libAllowed []string) []string {
 	var allowedSet map[string]bool
-	if len(libAllowed) > 0 {
+	if libAllowed != nil {
 		allowedSet = make(map[string]bool, len(libAllowed))
 		for _, c := range libAllowed {
 			allowedSet[c] = true

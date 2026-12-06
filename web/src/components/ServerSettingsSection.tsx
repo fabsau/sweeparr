@@ -1,9 +1,12 @@
-import { useRef, useState } from "react";
+import { libraryOrder } from "../utils/settings";
+import { RowOrderControls, useRowReorder } from "./RowReorder";
+import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowLeftRight, ClipboardCheck, FolderSearch, GripVertical, Wifi, X } from "lucide-react";
 import { serverApi } from "../api";
 import { useLocaleFormat } from "../utils/format";
-import { Checkbox, InfoPopover, useClickOutside } from "./Controls";
+import { Checkbox, InfoPopover } from "./Controls";
+import { moveEntry } from "./DataTable";
 import { CAP_DEFS } from "./MediaExplorer";
 import type { LibrarySummary, ScannerConfig, ServerSummary } from "../types";
 
@@ -29,6 +32,8 @@ export function MediaServersCard({
   servers,
   canScan,
   iacLocked,
+  addButton,
+  connectionEditor,
   onSelectServer,
   onChangeCfg,
   onLibrariesDiscovered,
@@ -37,6 +42,8 @@ export function MediaServersCard({
   servers: ServerSummary[];
   canScan: boolean;
   iacLocked?: boolean;
+  addButton?: ReactNode;
+  connectionEditor?: (server: ServerSummary) => ReactNode;
   onSelectServer: (id: string) => void;
   onChangeCfg: (updater: (prev: ScannerConfig) => ScannerConfig) => void;
   onLibrariesDiscovered: (libs: LibrarySummary[]) => void;
@@ -44,8 +51,6 @@ export function MediaServersCard({
   const { t } = useTranslation();
   const { fmtNum } = useLocaleFormat();
   const [panel, setPanel] = useState<DiagnosticPanel | null>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
-  useClickOutside(panelRef, Boolean(panel), () => setPanel(null));
 
   return (
     <div className="card form-section">
@@ -78,6 +83,7 @@ export function MediaServersCard({
                 </div>
               </div>
               <div className="action-group">
+                {connectionEditor?.(s)}
                 {!isCurrent && (
                   <button type="button" className="btn btn-xs btn-primary" onClick={() => onSelectServer(s.id)}>
                     <ArrowLeftRight size={12} aria-hidden="true" />
@@ -235,7 +241,6 @@ export function MediaServersCard({
 
       {panel && (
         <div
-          ref={panelRef}
           className="engine-subbox"
           style={{ marginTop: 8, gap: 8, borderColor: "var(--border-strong)" }}
           role="region"
@@ -316,6 +321,7 @@ export function MediaServersCard({
             ))}
         </div>
       )}
+      {addButton && <div className="modal-actions">{addButton}</div>}
     </div>
   );
 }
@@ -333,16 +339,12 @@ export function LibrariesAndCapsCard({
 }) {
   const { t } = useTranslation();
   const { fmtNum } = useLocaleFormat();
-  const [dragLib, setDragLib] = useState<string | null>(null);
-  const [dragOverLib, setDragOverLib] = useState<string | null>(null);
-
   const sortedCapDefs = [...CAP_DEFS].sort((a, b) => t(a.labelKey).localeCompare(t(b.labelKey)));
 
-  const orderedLibs = [...libraries].sort((a, b) => {
-    const ia = cfg.library_priority.indexOf(a.title);
-    const ib = cfg.library_priority.indexOf(b.title);
-    return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
-  });
+  const names = libraryOrder(cfg.library_priority, libraries.map((lib) => lib.title));
+  const orderedLibs = names.map((name) => libraries.find((lib) => lib.title === name)!);
+  const reorder = useRowReorder(names, canScan, reorderLib);
+  const canDrag = reorder.canDrag;
 
   function toggleLib(title: string) {
     onChangeCfg((prev) => {
@@ -352,15 +354,10 @@ export function LibrariesAndCapsCard({
     });
   }
 
-  function reorderLib(targetTitle: string) {
-    if (!dragLib || dragLib === targetTitle) return;
-    const names = orderedLibs.map((l) => l.title);
-    const from = names.indexOf(dragLib);
-    const to = names.indexOf(targetTitle);
-    if (from < 0 || to < 0) return;
-    names.splice(to, 0, names.splice(from, 1)[0]);
+  function reorderLib(from: string, to: string) {
+    if (from === to) return;
+    const names = moveEntry(orderedLibs.map((lib) => lib.title), from, to);
     onChangeCfg((prev) => ({ ...prev, library_priority: names }));
-    setDragLib(null);
   }
 
   function getLibCaps(lib: LibrarySummary): string[] {
@@ -395,39 +392,13 @@ export function LibrariesAndCapsCard({
           const kind = lib.kind || "movie";
           const applicableCaps = sortedCapDefs.filter((c) => c.kinds.includes(kind));
           const activeCaps = getLibCaps(lib);
+          const dragProps = reorder.rowProps(lib.title);
           return (
-            <div
-              key={lib.title}
-              className={`priority-row ${dragLib === lib.title ? "dragging" : ""} ${dragOverLib === lib.title ? "drag-over" : ""}`}
-              style={{ flexDirection: "column", alignItems: "stretch", gap: 8, cursor: canScan ? "grab" : "default" }}
-              draggable={canScan}
-              onDragStart={(e) => {
-                setDragLib(lib.title);
-                e.dataTransfer.effectAllowed = "move";
-                e.dataTransfer.setData("text/plain", lib.title);
-              }}
-              onDragOver={(e) => {
-                if (!canScan) return;
-                e.preventDefault();
-                e.dataTransfer.dropEffect = "move";
-                if (dragOverLib !== lib.title) setDragOverLib(lib.title);
-              }}
-              onDragLeave={() => {
-                if (dragOverLib === lib.title) setDragOverLib(null);
-              }}
-              onDrop={(e) => {
-                e.preventDefault();
-                setDragOverLib(null);
-                reorderLib(lib.title);
-              }}
-              onDragEnd={() => {
-                setDragLib(null);
-                setDragOverLib(null);
-              }}
-            >
+            <div key={lib.title} {...dragProps} className={`priority-row ${dragProps.className}`}
+              style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}>
               <div className="section-head-row">
                 <div className="action-group" style={{ gap: 10 }}>
-                  {canScan && <GripVertical size={14} className="muted" aria-hidden="true" />}
+                  {canDrag && <GripVertical size={14} className="muted" aria-hidden="true" />}
                   <Checkbox
                     checked={enabled}
                     disabled={!canScan}
@@ -438,46 +409,47 @@ export function LibrariesAndCapsCard({
                 </div>
                 <div className="action-group">
                   <span className="badge st-paused">#{fmtNum(idx + 1)}</span>
+                  <RowOrderControls title={lib.title} index={idx} count={orderedLibs.length} disabled={!canScan}
+                    onMove={(direction) => reorderLib(lib.title, orderedLibs[idx + direction].title)} />
                 </div>
               </div>
-              {enabled && (
-                <div className="action-group" style={{ paddingLeft: 24, gap: 12, flexWrap: "wrap" }}>
-                  {applicableCaps.map((c) => {
-                    const mode = lib.cap_modes?.[c.id];
-                    const disabledOnServer = mode === "disabled" || (lib.disabled_caps || []).includes(c.id);
-                    const recordedOnly = mode === "recorded_only";
-                    return (
-                      <span key={c.id} className="field-label-row">
-                        <span style={disabledOnServer ? { opacity: 0.48 } : undefined}>
-                          <Checkbox
-                            checked={!disabledOnServer && activeCaps.includes(c.id)}
-                            disabled={!canScan || disabledOnServer}
-                            onChange={() => toggleLibCap(lib, c.id)}
-                            label={t(c.labelKey)}
-                          />
-                        </span>
-                        {disabledOnServer && (
-                          <InfoPopover
-                            title={t(c.labelKey)}
-                            text={t("settings.cap_disabled_server")}
-                          />
-                        )}
-                        {!disabledOnServer && recordedOnly && (
-                          <>
-                            <span className="badge st-paused" style={{ fontSize: 10 }}>
-                              {t("settings.cap_recorded_only")}
-                            </span>
-                            <InfoPopover
-                              title={t("settings.cap_recorded_only")}
-                              text={t("settings.cap_recorded_only.tip")}
-                            />
-                          </>
-                        )}
+              <div className="action-group" style={{ paddingLeft: 24, gap: 12, flexWrap: "wrap" }}>
+                {applicableCaps.map((c) => {
+                  const mode = lib.cap_modes?.[c.id];
+                  const disabledOnServer = mode === "disabled" || (lib.disabled_caps || []).includes(c.id);
+                  const recordedOnly = mode === "recorded_only";
+                  return (
+                    <span key={c.id} className="field-label-row">
+                      <span style={disabledOnServer ? { opacity: 0.48 } : undefined}>
+                        <Checkbox
+                          checked={!disabledOnServer && activeCaps.includes(c.id)}
+                          disabled={!canScan || !enabled || disabledOnServer}
+                          onChange={() => toggleLibCap(lib, c.id)}
+                          label={t(c.labelKey)}
+                        />
                       </span>
-                    );
-                  })}
-                </div>
-              )}
+                      {(disabledOnServer || !enabled) && (
+                        <InfoPopover
+                          title={t(c.labelKey)}
+                          text={t(disabledOnServer ? "settings.cap_disabled_server" : "settings.cap_disabled_library")}
+                        />
+                      )}
+                      {!disabledOnServer && recordedOnly && (
+                        <>
+                          <span className="badge st-paused" style={{ fontSize: 10 }}>
+                            {t("settings.cap_recorded_only")}
+                          </span>
+                          <InfoPopover
+                            title={t("settings.cap_recorded_only")}
+                            text={t("settings.cap_recorded_only.tip")}
+                          />
+                        </>
+                      )}
+                    </span>
+                  );
+                })}
+              </div>
+
             </div>
           );
         })}

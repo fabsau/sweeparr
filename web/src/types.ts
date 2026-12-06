@@ -1,3 +1,13 @@
+export interface AuthenticationPolicy {
+  password_login_enabled: boolean;
+  allow_direct_passkey: boolean;
+  passkey_require_mfa: boolean;
+  require_mfa: boolean;
+  require_passkey: boolean;
+  oidc_require_mfa: boolean;
+  oidc_require_passkey: boolean;
+}
+
 export interface User {
   id: string;
   username: string;
@@ -6,8 +16,11 @@ export interface User {
   role: "admin" | "operator" | "viewer";
   allowed_servers?: string[];
   totp_enabled: boolean;
-  password_login_disabled?: boolean;
-  passkey_require_mfa?: boolean;
+  has_password?: boolean;
+  password_configured?: boolean;
+  enrollment_required?: boolean;
+  can_remove_last_totp?: boolean;
+  can_remove_last_passkey?: boolean;
   can_create_api_keys?: boolean;
   require_mfa?: boolean;
   require_passkey?: boolean;
@@ -16,14 +29,20 @@ export interface User {
   passkey_count?: number;
   session_count?: number;
   oidc_linked?: boolean;
+  oidc_signin_available?: boolean;
+  password_signin_allowed?: boolean;
+  passkey_signin_allowed?: boolean;
   created_at: number;
 }
 
 export interface AuthStatus {
-  demo_credentials?: { username: string; password: string } | null;
+  demo_credentials?: { accounts: {username:string;password:string;role:User["role"]}[]; reset_at?: number } | null;
+  authentication_policy?: AuthenticationPolicy;
   needs_setup: boolean;
   authenticated: boolean;
   mfa_pending: boolean;
+  mfa_passkey?: boolean;
+  mfa_totp?: boolean;
   oidc_enabled: boolean;
   user: User | null;
 }
@@ -94,6 +113,7 @@ export interface LibrarySummary {
 }
 
 export interface MediaItem {
+  transfer?: import("./generated/openapi").components["schemas"]["MediaTransferState"];
   server_id: string;
   key: string;
   rating_key: string;
@@ -142,6 +162,7 @@ export interface PathMapping {
 }
 
 export interface ScannerConfig {
+  library_discovery_pending?: boolean;
   enabled_libraries: string[];
   library_priority: string[];
   library_triggers: Record<string, string[]>;
@@ -182,7 +203,6 @@ export interface ScannerConfig {
   webhook_pickup_wait_seconds?: number;
   arr_path_mappings?: PathMapping[];
   hold_playing_items: boolean;
-  hold_modified_files: boolean;
   path_mappings: PathMapping[];
   log_retention_days: number;
   history_retention_days: number;
@@ -192,6 +212,9 @@ export interface ScannerConfig {
 }
 
 export interface UploadJob {
+  account?: string;
+ item_key?: string;
+ attempts: number;
   id: number;
   kind: string;
   title: string;
@@ -206,12 +229,13 @@ export interface UploadJob {
 }
 
 export interface UploadState {
+  accounts_version?: number;
   enabled: boolean;
   paused: boolean;
   demo?: boolean;
   backfill?: boolean;
   summary?: { waiting: number; pending: number; active: number; failed: number; completed: number; pending_bytes: number };
-  active?: { id: number; bytes: number; speed: number; eta?: number };
+  active?: { account?: string; id: number; title?: string; kind?: string; total_bytes?: number; bytes: number; speed: number; eta?: number };
 }
 
 export interface ServerStatus {
@@ -239,6 +263,7 @@ export interface ServerStatus {
     version: string;
     error: string;
     active_streams: number;
+    streams_available?: boolean;
     active_transcodes: number;
     sessions: SessionInfo[];
     activities: number;
@@ -293,6 +318,7 @@ export interface APIKeyRecord {
 }
 
 export interface GroupRow {
+ transfer?: MediaItem["transfer"];
   library: string;
   kind: string;
   group_title: string;
@@ -317,6 +343,7 @@ export interface UserMFARecord {
 }
 
 export interface HistoryRow {
+  blocklisted?: boolean;
   id: number;
   server_id: string;
   item_key: string;
@@ -341,6 +368,7 @@ export interface OIDCSettings {
   has_client_secret: boolean;
   redirect_url: string;
   auto_create: boolean;
+  email_matching: boolean;
   groups_claim: string;
   admin_groups: string;
   operator_groups: string;
@@ -349,8 +377,12 @@ export interface OIDCSettings {
 }
 
 export interface SecuritySettings {
+  trusted_proxies?: string[];
+  proxy_auth_origins?: string[];
+  direct_http?: boolean;
   session_ip_binding: boolean;
   session_ttl_hours: number;
+  debug_logging: boolean;
   update_check_enabled: boolean;
 }
 
@@ -367,7 +399,6 @@ export interface PathCheckResult {
 
 export interface VersionInfo {
   current_version: string;
-  commit?: string;
   latest_version: string;
   update_available: boolean;
   update_check_verified?: boolean;
@@ -377,3 +408,7 @@ export interface VersionInfo {
   published_at?: string;
   checked_at?: string;
 }
+
+export type SettingsCategory = "display" | "servers" | "scanner" | "webhooks" | "system";
+
+export type ActivityRow = import("./generated/openapi").components["schemas"]["ActivityRow"];

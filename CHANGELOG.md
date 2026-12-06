@@ -4,6 +4,38 @@ All notable changes to **Sweeparr** are documented in this file.
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and uses [Conventional Commits](https://www.conventionalcommits.org/).
 
+## 0.9.4 development
+- Persist rclone account blocks, reasons and pool selection; rotate eligible aliases on upload/account limits, distinguish shared limits, preserve resumed-account attribution and failure retry budgets, and expose live account availability/reset controls in Settings. Extend safe replication/move targets with account aliases.
+- Review against rclone 1.76: validate canonical RC performance options, use backend-scoped source checks, confirm cancellation, persist move/replication execution checkpoints, avoid automatic destructive replay, preserve directional bandwidth baselines, and verify real RC contracts with local files.
+- Integrate current-file transfer counts and details into flat/grouped Overview and full exports, refresh catalog state after transfers, and color queue icons purple.
+- Preserve the durable transfer ledger independently of visible history, snapshot maintenance tasks, and expose typed/filterable file-job details and retry actions. This development ledger schema requires a fresh development database.
+- Persist a labelled multi-select for release-note channels; default to Stable, add the GitHub mark and use the shared action style for update checks.
+- Share library/queue row ordering, restore clean settings after order changes are reversed, align Activity headers and time labels, and add subtle loading feedback and reset confirmation.
+- Persist accepted Arr batches across restarts, retry delayed Arr/Plex import pickup and registration failures, enforce current analysis readiness before transfer, and retain staging when remote cancellation cannot be confirmed. Add per-source upload readiness after analysis or Plex import.
+- Verify exactly two runnable container architectures plus branded package/README annotations before release promotion; store provenance separately from the runnable image index.
+- Expand the isolated demo with generated credentials for all three roles, editable local authentication/settings, simulated Plex/OIDC/transfers, masked revocable sessions and manual reset.
+- Standardize primary action buttons, move engine actions and pause choices to headers, order counters Failed/Completed/Queued/Running, and restore Activity panel titles.
+
+- Redesign the Overview engine with matching Media Analysis/Rclone panels, consistent linked counters and independent pause controls plus Pause all.
+- Merge transfer operations into Activity Queue and History; remove the Transfers tab. Use server-side combined search/sort/pagination and full exports, preserving safe operation-specific actions.
+- Show analysis/upload stages in catalog status; share column date filters including Added; keep table headers and toolbars on one row and shorten queue prioritization to Next.
+
+
+- Unify settings categories, user roles/server grants, session details/revocation, API-key timestamps, table controls and responsive row actions. Use one searchable transfer activity table with complete filtered exports.
+- Present Plex analysis and rclone transfers through shared operation panels; show offline streams explicitly and remove duplicate mobile stream and failure counters.
+- Add safe Plex connection editing, TLS verification and draft connection probes; cancel and wait for replaced workers before reconnecting status streams.
+- Expand structured transfer policy with size-triggered batches, per-operation rclone tuning, error cooldown rules, stall detection, source cleanup and bounded remote moves/follow-up tasks. Keep connections and credentials deployment-owned.
+- Allow exact proxy-auth CSP origins, expose proxy ownership, add Android/iOS PWA assets, and keep installed-app data network-only.
+- Run independent CI jobs in parallel, remove binary attachments, and prepare signed dev/nightly tags and a two-platform image index with separate provenance attestations. CI signing requires a configured registered signing identity.
+- **Breaking:** remove `hold_modified_files` and native `rdtclient`/`rdt_download_mibps` configuration. Playback holds use Plex media IDs without local file access; configure compatible torrent clients as `qbittorrent`. Upload source mappings must not overlap.
+
+- Account usernames are editable with fresh credential verification for username, email and password changes; OIDC email matching is opt-in and requires authenticated, explicit linking. Access groups global and SSO factor settings separately.
+- Redesign Account around identity details, an explicit password-change action, and separate passkey and TOTP enrollment.
+- Move sign-in choices to a global Access policy. Enable direct passkey sign-in by default and configure local TOTP and passkey verification after SSO independently.
+- Enforce required enrollment before application access, verify security changes, prevent removal of required credentials, and reject sign-in policy changes that would lock out accounts.
+- Require passkey user verification and add persistent TOTP replay protection, expiring challenges, and session revocation after security changes.
+- **Breaking:** replace the development authentication schema and remove obsolete account-level policy and duplicate user-access endpoints. Use a fresh development database; no legacy migration is provided. See [Authentication](docs/authentication.md).
+
 ## [0.9.3](https://github.com/fabsau/sweeparr/compare/v0.9.2...v0.9.3) (2026-11-30)
 
 - Customize history columns and their order. Smaller screens show fewer columns and provide touch controls for reordering. History errors appear alongside scan status.

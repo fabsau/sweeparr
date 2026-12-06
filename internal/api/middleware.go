@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"html"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -80,6 +79,7 @@ func parseItemQuery(r *http.Request) db.ItemQuery {
 		ps = 500
 	}
 	return db.ItemQuery{
+		AddedSince: parseTimeRange(q.Get("added_since")),
 		ColumnText: parseTableText(q),
 		ServerID:   config.SanitizeText(chi.URLParam(r, "serverID"), 64),
 		Search:     config.SanitizeText(q.Get("search"), 256),
@@ -100,10 +100,14 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 	return true
 }
 
-func bodyLimitMiddleware(maxBytes int64) func(http.Handler) http.Handler {
+func bodyLimitMiddleware(maxBytes int64, deadline time.Duration) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Body != nil {
+			if r.Body != nil && r.Body != http.NoBody {
+				controller := http.NewResponseController(w)
+				if controller.SetReadDeadline(time.Now().Add(deadline)) == nil {
+					defer controller.SetReadDeadline(time.Time{})
+				}
 				r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
 			}
 			next.ServeHTTP(w, r)
@@ -130,26 +134,7 @@ func requestLoggerMiddleware(next http.Handler) http.Handler {
 	})
 }
 
-func clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		host = r.RemoteAddr
-	}
-	peerIP := net.ParseIP(host)
-	// Only trust X-Forwarded-For / X-Real-IP when immediate peer is loopback or private reverse-proxy network.
-	if peerIP != nil && (peerIP.IsLoopback() || peerIP.IsPrivate()) {
-		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			parts := strings.Split(xff, ",")
-			if candidate := strings.TrimSpace(parts[0]); net.ParseIP(candidate) != nil {
-				return candidate
-			}
-		}
-		if xrip := strings.TrimSpace(r.Header.Get("X-Real-IP")); net.ParseIP(xrip) != nil {
-			return xrip
-		}
-	}
-	return host
-}
+func clientIP(r *http.Request) string { return auth.RequestClientIP(r) }
 
 func csvSafe(s string) string {
 	if s == "" {
@@ -232,26 +217,37 @@ func (l *ipRateLimiter) Middleware(next http.Handler) http.Handler {
 	})
 }
 
-func securityHeadersMiddleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h := w.Header()
-		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("X-Frame-Options", "DENY")
-		h.Set("Referrer-Policy", "no-referrer")
-		h.Set("X-Robots-Tag", "noindex, nofollow, noarchive, nosnippet, noimageindex")
-		h.Set("X-Permitted-Cross-Domain-Policies", "none")
-		h.Set("Cross-Origin-Opener-Policy", "same-origin")
-		h.Set("Cross-Origin-Embedder-Policy", "require-corp")
-		h.Set("Cross-Origin-Resource-Policy", "same-origin")
-		h.Set("Permissions-Policy", "accelerometer=(), autoplay=(), bluetooth=(), browsing-topics=(), camera=(), display-capture=(), fullscreen=(self), geolocation=(), gyroscope=(), hid=(), magnetometer=(), microphone=(), midi=(), payment=(), picture-in-picture=(), publickey-credentials-create=(self), publickey-credentials-get=(self), screen-wake-lock=(), serial=(), usb=(), xr-spatial-tracking=()")
-		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; manifest-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
-		h.Del("Server")
-		h.Del("X-Powered-By")
-		if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
-			h.Set("Strict-Transport-Security", "max-age=63072000; includeSubDomains; preload")
+func configuredSecurityHeaders(origins []string) func(http.Handler) http.Handler {
+	// Only exact validated origins are allowed for proxy auth redirects. Executable
+	// resources remain local; this does not accept arbitrary CSP directives.
+	extra := ""
+	for _, raw := range origins {
+		if origin, err := config.ValidateOrigin(raw); err == nil {
+			extra += " " + origin
 		}
-		next.ServeHTTP(w, r)
-	})
+	}
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			h := w.Header()
+			h.Set("X-Content-Type-Options", "nosniff")
+			h.Set("X-Frame-Options", "DENY")
+			h.Set("Referrer-Policy", "no-referrer")
+			h.Set("X-Robots-Tag", "noindex, nofollow, noarchive, nosnippet, noimageindex")
+			h.Set("X-Permitted-Cross-Domain-Policies", "none")
+			h.Set("Cross-Origin-Opener-Policy", "same-origin")
+			h.Set("Cross-Origin-Embedder-Policy", "require-corp")
+			h.Set("Cross-Origin-Resource-Policy", "same-origin")
+			h.Set("Permissions-Policy", "accelerometer=(), autoplay=(), bluetooth=(), browsing-topics=(), camera=(), display-capture=(), fullscreen=(self), geolocation=(), gyroscope=(), hid=(), magnetometer=(), microphone=(), midi=(), payment=(), picture-in-picture=(), publickey-credentials-create=(self), publickey-credentials-get=(self), screen-wake-lock=(), serial=(), usb=(), xr-spatial-tracking=()")
+			h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'"+extra+"; manifest-src 'self'"+extra+"; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+			h.Del("Server")
+			h.Del("X-Powered-By")
+			if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+				h.Set("Strict-Transport-Security", "max-age=63072000; includeSubDomains; preload")
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+
 }
 
 var reSafeHostHeader = regexp.MustCompile(`^([a-zA-Z0-9.-]+|\[[0-9a-fA-F:]+\])(:[0-9]{1,5})?$`)
@@ -350,4 +346,12 @@ func renderStandaloneDocsHTML(baseURL string) string {
   <div id="list">%s</div>
 </body>
 </html>`, escBase, b.String())
+}
+
+func parseTimeRange(raw string) int64 {
+	seconds := map[string]int64{"1h": 3600, "24h": 86400, "7d": 604800, "30d": 2592000}[raw]
+	if seconds > 0 {
+		return time.Now().Unix() - seconds
+	}
+	return 0
 }
