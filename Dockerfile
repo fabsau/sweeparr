@@ -29,7 +29,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     -ldflags="-s -w -X github.com/fabsau/sweeparr/internal/version.Version=${VERSION} -X github.com/fabsau/sweeparr/internal/version.Commit=${COMMIT} -X github.com/fabsau/sweeparr/internal/version.BuildDate=${BUILD_DATE}" \
     -o /out/sweeparr ./cmd/sweeparr
 
-FROM alpine:3.24
+FROM alpine:3.25
 ARG VERSION=0.9.4-dev
 ARG COMMIT=""
 ARG BUILD_DATE=""
