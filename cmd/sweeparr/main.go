@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -90,6 +91,29 @@ func main() {
 		"rp_id", env.RPID,
 	)
 
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	for ctx.Err() == nil {
+		if env.DemoMode {
+			env.DemoResetAt = time.Now().Add(demo.ResetInterval)
+		}
+		runServer(ctx, env)
+	}
+}
+
+func runServer(ctx context.Context, env config.EnvConfig) {
+	serverContext, cancelServer := context.WithCancel(ctx)
+	defer cancelServer()
+	resetRequested := make(chan struct{}, 1)
+	if env.DemoMode {
+		env.DemoReset = func() {
+			select {
+			case resetRequested <- struct{}{}:
+			default:
+			}
+		}
+	}
+
 	databasePath := filepath.Join(env.StateDir, "sweeparr.db")
 	if env.DemoMode {
 		databasePath = ":memory:"
@@ -100,6 +124,7 @@ func main() {
 		os.Exit(1)
 	}
 	defer database.Close()
+	config.SetDebugLogging(env.LogLevel, database.GetAppSetting("debug_logging") == "true")
 
 	authSvc, err := auth.NewService(database, env)
 	if err != nil {
@@ -118,7 +143,7 @@ func main() {
 
 	var adapterFactory engine.AdapterFactory
 	if env.DemoMode {
-		adapter, err := demo.Seed(database)
+		adapter, err := demo.Seed(database, env)
 		if err != nil {
 			slog.Error("failed to initialize demo catalog", "error", err)
 			os.Exit(1)
@@ -138,6 +163,7 @@ func main() {
 		Handler:           api.NewRouter(database, authSvc, mgr, sweeparr.WebDistFS()),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
+		BaseContext:       func(net.Listener) context.Context { return serverContext },
 	}
 
 	go func() {
@@ -148,11 +174,23 @@ func main() {
 		}
 	}()
 
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
-	s := <-sig
-	slog.Info("shutting down sweeparr", "signal", s.String())
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	if env.DemoMode {
+		reset := time.NewTimer(time.Until(env.DemoResetAt))
+		defer reset.Stop()
+		select {
+		case <-ctx.Done():
+		case <-reset.C:
+		case <-resetRequested:
+			slog.Info("resetting the isolated demo")
+		}
+	} else {
+		<-ctx.Done()
+	}
+
+	cancelServer()
+	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	_ = srv.Shutdown(ctx)
+	if err := srv.Shutdown(shutdown); err != nil {
+		_ = srv.Close()
+	}
 }

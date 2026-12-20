@@ -19,6 +19,7 @@ type Section struct {
 }
 
 type SessionInfo struct {
+	RatingKey       string  `json:"rating_key"`
 	User            string  `json:"user"`
 	Title           string  `json:"title"`
 	RawTitle        string  `json:"raw_title"`

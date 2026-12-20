@@ -55,7 +55,7 @@ export function useTableSelection<T extends { id: string }>({
     const end = rows.findIndex(({ id }) => id === row.id);
     if (end < 0) return;
     const start = range ? rows.findIndex(({ id }) => id === anchor.current) : -1;
-    if (start < 0) anchor.current = row.id;
+    anchor.current = row.id;
     setSelected((previous) => applyTableSelection(previous, rows, start < 0 ? end : start, end, checked));
   }
 
@@ -65,7 +65,7 @@ export function useTableSelection<T extends { id: string }>({
   async function cycle() {
     if (!enabled || loading || rows.length === 0) return;
     anchor.current = null;
-    if (!allVisible && !matchingLoaded) {
+    if (selected.size === 0 || (!allVisible && total <= rows.length)) {
       setSelected((previous) => applyTableSelection(previous, rows, 0, rows.length - 1, true));
     } else if (!matchingLoaded && total > rows.length) {
       const current = ++revision.current;

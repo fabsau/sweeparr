@@ -19,6 +19,7 @@ case "$GITHUB_REF" in
     channel=stable
     ;;
   refs/heads/codex/*)
+    channel=dev
     candidate="${GITHUB_REF#refs/heads/codex/}"
     [[ "$candidate" =~ ^${stable_pattern}$ ]] || exit 0
     ;;
@@ -43,12 +44,12 @@ case "$GITHUB_REF" in
   *) exit 0 ;;
 esac
 
-if [[ "$channel" == nightly ]]; then
+if [[ "$channel" != stable ]]; then
   [[ "$run_number" =~ ^[1-9][0-9]*$ ]]
-  tag="${candidate}-nightly.${run_number}"
+  tag="${candidate}-${channel}.${run_number}"
   # A dependency merge may be discovered by both the push and the scheduled poll.
   while IFS= read -r existing; do
-    if [[ "$existing" == "$candidate-nightly."* && "$existing" != "$tag" ]] &&
+    if [[ "$existing" == "$candidate-$channel."* && "$existing" != "$tag" ]] &&
       gh release view "$existing" --repo "$repo" --json isDraft --jq '.isDraft' 2>/dev/null | grep -qx false; then
       exit 0
     fi

@@ -51,17 +51,19 @@ type YAMLFile struct {
 }
 
 type YAMLServerSection struct {
-	PublicURL       string   `yaml:"public_url"`
-	DirectHTTP      *bool    `yaml:"direct_http"`
-	AllowedHosts    []string `yaml:"allowed_hosts"`
-	LogLevel        string   `yaml:"log_level"`
-	LogFormat       string   `yaml:"log_format"`
-	RPID            string   `yaml:"rp_id"`
-	RPDisplayName   string   `yaml:"rp_display_name"`
-	RPOrigins       []string `yaml:"rp_origins"`
-	SessionTTLHours int      `yaml:"session_ttl_hours"`
-	MasterKeyFile   string   `yaml:"master_key_file"`
-	MasterKey       string   `yaml:"master_key"`
+	PublicURL        string   `yaml:"public_url"`
+	DirectHTTP       *bool    `yaml:"direct_http"`
+	TrustedProxies   []string `yaml:"trusted_proxies"`
+	ProxyAuthOrigins []string `yaml:"proxy_auth_origins"`
+	AllowedHosts     []string `yaml:"allowed_hosts"`
+	LogLevel         string   `yaml:"log_level"`
+	LogFormat        string   `yaml:"log_format"`
+	RPID             string   `yaml:"rp_id"`
+	RPDisplayName    string   `yaml:"rp_display_name"`
+	RPOrigins        []string `yaml:"rp_origins"`
+	SessionTTLHours  int      `yaml:"session_ttl_hours"`
+	MasterKeyFile    string   `yaml:"master_key_file"`
+	MasterKey        string   `yaml:"master_key"`
 }
 
 type YAMLAuthSection struct {
@@ -82,6 +84,7 @@ type YAMLOIDCSection struct {
 	ClientSecret     string   `yaml:"client_secret"`
 	RedirectURL      string   `yaml:"redirect_url"`
 	AutoCreate       *bool    `yaml:"auto_create"`
+	EmailMatching    *bool    `yaml:"email_matching"`
 	GroupsClaim      string   `yaml:"groups_claim"`
 	AdminGroups      []string `yaml:"admin_groups"`
 	OperatorGroups   []string `yaml:"operator_groups"`
@@ -122,7 +125,6 @@ type YAMLScannerSection struct {
 	WebhookPickupWaitSeconds *int           `yaml:"webhook_pickup_wait_seconds"`
 	ArrPathMappings          []PathMapping  `yaml:"arr_path_mappings"`
 	HoldPlayingItems         *bool          `yaml:"hold_playing_items"`
-	HoldModifiedFiles        *bool          `yaml:"hold_modified_files"`
 	PathMappings             []PathMapping  `yaml:"path_mappings"`
 	LogRetentionDays         *int           `yaml:"log_retention_days"`
 	HistoryRetentionDays     *int           `yaml:"history_retention_days"`
@@ -245,9 +247,7 @@ func applyScannerOverlay(base ScannerConfig, ov YAMLScannerSection) ScannerConfi
 	if ov.HoldPlayingItems != nil {
 		c.HoldPlayingItems = *ov.HoldPlayingItems
 	}
-	if ov.HoldModifiedFiles != nil {
-		c.HoldModifiedFiles = *ov.HoldModifiedFiles
-	}
+
 	if len(ov.PathMappings) > 0 {
 		c.PathMappings = ov.PathMappings
 	}
@@ -281,6 +281,23 @@ func ApplyYAMLConfig(env *EnvConfig, path string) error {
 
 	if yf.Server.DirectHTTP != nil {
 		env.DirectHTTP = *yf.Server.DirectHTTP
+	}
+	if yf.Server.ProxyAuthOrigins != nil {
+		env.ProxyAuthOrigins = nil
+		for _, raw := range yf.Server.ProxyAuthOrigins {
+			origin, err := ValidateOrigin(raw)
+			if err != nil {
+				return fmt.Errorf("server.proxy_auth_origins: %w", err)
+			}
+			env.ProxyAuthOrigins = append(env.ProxyAuthOrigins, origin)
+		}
+	}
+	if yf.Server.TrustedProxies != nil {
+		proxies, err := ParseTrustedProxies(yf.Server.TrustedProxies)
+		if err != nil {
+			return fmt.Errorf("server.trusted_proxies: %w", err)
+		}
+		env.TrustedProxies = proxies
 	}
 	if yf.Server.PublicURL != "" {
 		cleanPub, err := ValidateHTTPURL(yf.Server.PublicURL, false)
@@ -439,6 +456,9 @@ func ApplyYAMLConfig(env *EnvConfig, path string) error {
 	if yf.Auth.OIDC.AutoCreate != nil {
 		env.OIDCAutoCreate = *yf.Auth.OIDC.AutoCreate
 	}
+	if yf.Auth.OIDC.EmailMatching != nil {
+		env.OIDCEmailMatching = *yf.Auth.OIDC.EmailMatching
+	}
 	if yf.Auth.OIDC.GroupsClaim != "" {
 		env.OIDCGroupsClaim = SanitizeText(yf.Auth.OIDC.GroupsClaim, 64)
 	}
@@ -457,24 +477,35 @@ func ApplyYAMLConfig(env *EnvConfig, path string) error {
 	}
 	globalScanner := applyScannerOverlay(DefaultScannerConfig(), yf.Scanner)
 	seenIDs := map[string]bool{}
+	seenNames := map[string]bool{}
 	transferEndpoints := map[string]string{}
 	specs := make([]ServerSpec, 0, len(yf.Servers))
-	for i, s := range yf.Servers {
+	for _, s := range yf.Servers {
+		if HasControlChars(s.Name) || len(s.Name) > 128 {
+			return fmt.Errorf("invalid server name")
+		}
+		nameKey := strings.ToLower(strings.TrimSpace(s.Name))
+		if nameKey != "" {
+			if seenNames[nameKey] {
+				return fmt.Errorf("duplicate server name %q", s.Name)
+			}
+			seenNames[nameKey] = true
+		}
 		id := strings.TrimSpace(s.ID)
 		if id == "" {
-			if i == 0 {
-				id = "default"
-			} else {
-				id = fmt.Sprintf("server-%d", i+1)
+			var err error
+			id, err = ServerNameID(strings.TrimSpace(s.Name))
+			if err != nil {
+				return err
 			}
 		}
 		if err := ValidateServerID(id); err != nil {
 			return err
 		}
-		if seenIDs[id] {
+		if seenIDs[strings.ToLower(id)] {
 			return fmt.Errorf("duplicate server id %q in config.yaml", id)
 		}
-		seenIDs[id] = true
+		seenIDs[strings.ToLower(id)] = true
 
 		kind := strings.ToLower(strings.TrimSpace(s.Kind))
 		if kind == "" {
@@ -516,6 +547,7 @@ func ApplyYAMLConfig(env *EnvConfig, path string) error {
 			return fmt.Errorf("server %s: %w", s.ID, err)
 		}
 		srvCfg := applyScannerOverlay(globalScanner, s.Scanner)
+		srvCfg.LibraryDiscoveryPending = s.EnabledLibraries == nil && s.LibraryCapabilities == nil
 		if uploadConfig := srvCfg.Uploads; enabled && uploadConfig != nil && uploadConfig.Enabled {
 			endpoints := []string{uploadConfig.RcloneURL}
 			for _, client := range uploadConfig.DownloadClients {

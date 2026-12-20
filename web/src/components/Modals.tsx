@@ -1,4 +1,7 @@
+import { usePopupExit } from "../utils/popupExit";
+import { WifiOff } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { Tv, X } from "lucide-react";
 import { serverPath } from "../api";
@@ -8,6 +11,8 @@ import type { ServerSummary, SessionInfo } from "../types";
 /** Traps keyboard focus inside an open modal and closes on Escape. */
 function useModalA11y(open: boolean, onClose: () => void) {
   const modalRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
 
   useEffect(() => {
     if (!open) return;
@@ -21,9 +26,11 @@ function useModalA11y(open: boolean, onClose: () => void) {
     }
 
     const onKey = (e: KeyboardEvent) => {
+      const dialogs = document.querySelectorAll('[aria-modal="true"]');
+      if (dialogs.length && dialogs[dialogs.length - 1] !== modalRef.current) return;
       if (e.key === "Escape") {
         e.preventDefault();
-        onClose();
+        closeRef.current();
         return;
       }
       if (e.key === "Tab" && modalRef.current) {
@@ -50,7 +57,7 @@ function useModalA11y(open: boolean, onClose: () => void) {
       window.removeEventListener("keydown", onKey);
       prevActive?.focus?.();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   return modalRef;
 }
@@ -61,28 +68,43 @@ export function ModalShell({
   ariaLabel,
   onClose,
   children,
+  locked = false,
+  alert = false,
 }: {
   open: boolean;
   wide?: boolean;
   ariaLabel: string;
   onClose: () => void;
   children: ReactNode;
+  locked?: boolean;
+  alert?: boolean;
 }) {
-  const modalRef = useModalA11y(open, onClose);
+  const { t } = useTranslation();
+  const close = () => { if (!locked) onClose(); };
+  const modalRef = useModalA11y(open, close);
+  const backdropRef = useRef<HTMLDivElement>(null);
+  usePopupExit(open,modalRef);
+  usePopupExit(open,backdropRef);
   if (!open) return null;
-  return (
+  return createPortal(
     <>
-      <div className="modal-backdrop" onClick={onClose} aria-hidden="true" />
+      <div ref={backdropRef} className="modal-backdrop" onClick={close} aria-hidden="true" />
       <div
         ref={modalRef}
         className={`modal ${wide ? "modal-wide" : ""}`}
-        role="dialog"
+        role={alert ? "alertdialog" : "dialog"}
         aria-modal="true"
         aria-label={ariaLabel}
       >
+        <header className="modal-head">
+          <h3>{ariaLabel}</h3>
+          <button type="button" className="btn btn-ghost btn-sm" aria-label={t("modal.close")} onClick={close} disabled={locked}>
+            <X size={15} aria-hidden="true" />
+          </button>
+        </header>
         {children}
       </div>
-    </>
+    </>, document.body,
   );
 }
 
@@ -104,7 +126,6 @@ export function ConfirmModal({
   const { t } = useTranslation();
   return (
     <ModalShell open={open} ariaLabel={title} onClose={onCancel}>
-      <h3 style={{ margin: 0 }}>{title}</h3>
       <p className="muted small" style={{ margin: 0 }}>{message}</p>
       <div className="modal-actions">
         <button type="button" className="btn btn-ghost" onClick={onCancel}>{t("modal.cancel")}</button>
@@ -128,7 +149,6 @@ export function SyncModal({
   const { t } = useTranslation();
   return (
     <ModalShell open={open} ariaLabel={t("modal.sync_title")} onClose={onCancel}>
-      <h3 style={{ margin: 0 }}>{t("modal.sync_title")}</h3>
       <p className="muted small" style={{ margin: 0 }}>{t("modal.sync_desc")}</p>
       <div className="modal-actions">
         <button type="button" className="btn btn-ghost" onClick={onCancel}>{t("modal.cancel")}</button>
@@ -168,6 +188,7 @@ export function StreamsModal({
   serverId,
   server,
   sessions,
+  connected,
   transcodes,
   onClose,
 }: {
@@ -175,6 +196,7 @@ export function StreamsModal({
   serverId: string;
   server?: ServerSummary;
   sessions: SessionInfo[];
+  connected: boolean;
   transcodes: number;
   onClose: () => void;
 }) {
@@ -185,28 +207,13 @@ export function StreamsModal({
 
   return (
     <ModalShell open={open} wide ariaLabel={t("modal.streams_title")} onClose={onClose}>
-      <div className="modal-head">
-        <div>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-            <h3 style={{ margin: 0 }}>{t("modal.streams_title")}</h3>
-            <span className="badge st-queued">
-              {t("modal.streams_server", { kind: serverKindLabel, name: serverDisplayName })}
-            </span>
-          </div>
-          <p className="muted small" style={{ marginTop: 4 }}>
-            {sessions.length
-              ? t("modal.streams_summary", {
-                  count: fmtNum(sessions.length) as unknown as number,
-                  transcodes: fmtNum(transcodes) as unknown as number,
-                })
-              : t("modal.streams_none_sub")}
-          </p>
-        </div>
-        <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} aria-label={t("modal.close")}>
-          <X size={15} aria-hidden="true" /> {t("modal.close")}
-        </button>
+      {!connected && <div className="connection-state" role="status"><WifiOff size={28} aria-hidden="true" /><strong>{t("status.disconnected")}</strong><span className="small muted">{t("modal.streams_offline")}</span></div>}
+      <div className="action-group">
+        <span className="badge st-queued">{t("modal.streams_server", { kind: serverKindLabel, name: serverDisplayName })}</span>
+        <span className="muted small">{sessions.length ? t("modal.streams_summary", {
+          count: fmtNum(sessions.length) as unknown as number, transcodes: fmtNum(transcodes) as unknown as number,
+        }) : t("modal.streams_none_sub")}</span>
       </div>
-
       <div className="streams-list">
         {!sessions.length ? (
           <div className="muted small">{t("modal.streams_none")}</div>

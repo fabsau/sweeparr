@@ -77,16 +77,22 @@ func newTestServer(t *testing.T) (*httptest.Server, *http.Client, *db.DB) {
 	}
 	t.Cleanup(func() { _ = database.Close() })
 
+	proxies, err := config.ParseTrustedProxies([]string{"127.0.0.1"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	env := config.EnvConfig{
-		StateDir:      dir,
-		Port:          "8080",
-		PlexURL:       "https://plex:32400",
-		PlexToken:     "secret-plex-token",
-		PlexSSLVerify: false,
-		RPID:          "localhost",
-		RPDisplayName: "Sweeparr",
-		RPOrigins:     []string{"http://localhost"},
-		SessionTTL:    24 * time.Hour,
+		TrustedProxies: proxies,
+		StateDir:       dir,
+		Port:           "8080",
+		PlexName:       "Default",
+		PlexURL:        "https://plex:32400",
+		PlexToken:      "secret-plex-token",
+		PlexSSLVerify:  false,
+		RPID:           "localhost",
+		RPDisplayName:  "Sweeparr",
+		RPOrigins:      []string{"http://localhost"},
+		SessionTTL:     24 * time.Hour,
 	}
 	authSvc, err := auth.NewService(database, env)
 	if err != nil {
@@ -258,6 +264,13 @@ func TestAuthMFAPasskeyRBACAndProtectedAutopulseAPI(t *testing.T) {
 		}
 		_ = resp.Body.Close()
 	}
+
+	reauthCode, _ := totp.GenerateCode(enrollRes.Secret, time.Now().Add(30*time.Second))
+	reauth := postJSON(t, client, ts.URL+"/api/auth/reauth", map[string]any{"password": "supersecurepass", "mfa_code": reauthCode}, nil)
+	if reauth.StatusCode != http.StatusOK {
+		t.Fatalf("reauthentication failed: %d", reauth.StatusCode)
+	}
+	reauth.Body.Close()
 
 	// 6. Passkey registration begin
 	rPKBegin := postJSON(t, client, ts.URL+"/api/auth/passkey/register/begin", map[string]any{"label": "YubiKey"}, nil)
@@ -579,9 +592,9 @@ func TestMultiServerRBAC(t *testing.T) {
 		t.Fatalf("expected 403 for server-scoped API key on disallowed server, got %d", rKeyDeny.StatusCode)
 	}
 
-	// 8. Admin grants access to srv2 via PATCH /api/users/{id}/servers -> now 200
+	// 8. Admin grants access to srv2 via PATCH /api/users/{id} -> now 200
 	patchBody, _ := json.Marshal(map[string]any{"allowed_servers": []string{"default", srv2ID}})
-	req, _ := http.NewRequest(http.MethodPatch, ts.URL+"/api/users/"+userResp.User.ID+"/servers", bytes.NewReader(patchBody))
+	req, _ := http.NewRequest(http.MethodPatch, ts.URL+"/api/users/"+userResp.User.ID, bytes.NewReader(patchBody))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Requested-With", "sweeparr")
 	rPatch, err := adminClient.Do(req)
@@ -589,6 +602,12 @@ func TestMultiServerRBAC(t *testing.T) {
 		t.Fatalf("patch allowed_servers failed: %v", err)
 	}
 	_ = rPatch.Body.Close()
+
+	renewed := postJSON(t, opClient, ts.URL+"/api/auth/login", map[string]string{"username": "scoped_op", "password": "Oper@tor#Key!88"}, nil)
+	if renewed.StatusCode != http.StatusOK {
+		t.Fatalf("login after access update: %d", renewed.StatusCode)
+	}
+	renewed.Body.Close()
 
 	rNowOK, _ := opClient.Get(ts.URL + "/api/servers/" + srv2ID + "/status")
 	_ = rNowOK.Body.Close()
@@ -655,19 +674,19 @@ func TestMultiServerRBAC(t *testing.T) {
 	}
 	_ = rSyncFull.Body.Close()
 
-	// Native *arr Auto-Scan webhook (Test event + Sonarr season burst coalescing + disallowed server 403)
+	// Native Arr Auto-Scan webhook (Test event + Sonarr season burst coalescing + disallowed server 403)
 	rArrTest := postJSON(t, hookClient, ts.URL+"/api/v1/servers/default/webhooks/arr?api_key="+scopedKeyResp.APIKey, map[string]any{"eventType": "Test"}, nil)
 	var arrTestResp map[string]any
 	_ = json.NewDecoder(rArrTest.Body).Decode(&arrTestResp)
 	_ = rArrTest.Body.Close()
 	if rArrTest.StatusCode != 200 || arrTestResp["test"] != true {
-		t.Fatalf("expected 200 + test=true for *arr Test webhook, got %d %+v", rArrTest.StatusCode, arrTestResp)
+		t.Fatalf("expected 200 + test=true for Arr Test webhook, got %d %+v", rArrTest.StatusCode, arrTestResp)
 	}
 
 	rArrDeny := postJSON(t, hookClient, ts.URL+"/api/v1/servers/"+srv2ID+"/webhooks/arr?api_key="+scopedKeyResp.APIKey, map[string]any{"eventType": "Download"}, nil)
 	_ = rArrDeny.Body.Close()
 	if rArrDeny.StatusCode != 403 {
-		t.Fatalf("expected 403 for *arr webhook on disallowed server, got %d", rArrDeny.StatusCode)
+		t.Fatalf("expected 403 for Arr webhook on disallowed server, got %d", rArrDeny.StatusCode)
 	}
 
 	rSonarr1 := postJSON(t, hookClient, ts.URL+"/api/v1/servers/default/webhooks/arr?api_key="+scopedKeyResp.APIKey, map[string]any{
@@ -730,7 +749,7 @@ func TestMultiServerRBAC(t *testing.T) {
 		"require_mfa":         true,
 		"require_passkey":     true,
 	})
-	polReq, _ := http.NewRequest(http.MethodPatch, ts.URL+"/api/users/"+userResp.User.ID+"/policy", bytes.NewReader(polBody))
+	polReq, _ := http.NewRequest(http.MethodPatch, ts.URL+"/api/users/"+userResp.User.ID, bytes.NewReader(polBody))
 	polReq.Header.Set("Content-Type", "application/json")
 	polReq.Header.Set("X-Requested-With", "sweeparr")
 	rPol, err := adminClient.Do(polReq)
@@ -741,8 +760,8 @@ func TestMultiServerRBAC(t *testing.T) {
 
 	rDenyKey := postJSON(t, opClient, ts.URL+"/api/api-keys", map[string]any{"name": "blocked-key", "scopes": []string{"read"}}, nil)
 	_ = rDenyKey.Body.Close()
-	if rDenyKey.StatusCode != 403 {
-		t.Fatalf("expected 403 when can_create_api_keys=false, got %d", rDenyKey.StatusCode)
+	if rDenyKey.StatusCode != 401 {
+		t.Fatalf("expected revoked session after required factors change, got %d", rDenyKey.StatusCode)
 	}
 
 	rKill := postJSON(t, adminClient, ts.URL+"/api/users/"+userResp.User.ID+"/kill-sessions", map[string]any{}, nil)
@@ -806,10 +825,9 @@ func TestMultiServerRBAC(t *testing.T) {
 		t.Fatalf("expected fabsau/sweeparr release_url, got %+v", verBody)
 	}
 
-	// Consolidated PATCH /api/users/{id} must reject password_login_disabled=true when user has 0 passkeys
+	// Consolidated user updates reject invalid roles before changing access.
 	badPatch, _ := json.Marshal(map[string]any{
-		"role":                    "operator",
-		"password_login_disabled": true,
+		"role": "invalid",
 	})
 	badReq, _ := http.NewRequest(http.MethodPatch, ts.URL+"/api/users/"+userResp.User.ID, bytes.NewReader(badPatch))
 	badReq.Header.Set("Content-Type", "application/json")
@@ -817,7 +835,7 @@ func TestMultiServerRBAC(t *testing.T) {
 	rBadPatch, _ := adminClient.Do(badReq)
 	_ = rBadPatch.Body.Close()
 	if rBadPatch.StatusCode != 400 {
-		t.Fatalf("expected 400 when disabling password login without passkey, got %d", rBadPatch.StatusCode)
+		t.Fatalf("expected 400 for invalid user role, got %d", rBadPatch.StatusCode)
 	}
 
 	// Export endpoints (history, blocklist, events) return 200 CSV & JSON

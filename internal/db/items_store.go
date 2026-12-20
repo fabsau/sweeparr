@@ -13,47 +13,48 @@ import (
 )
 
 type MediaItem struct {
-	ServerID         string   `json:"server_id"`
-	Key              string   `json:"key"`
-	RatingKey        string   `json:"rating_key"`
-	Library          string   `json:"library"`
-	Kind             string   `json:"kind"`
-	Title            string   `json:"title"`
-	GrandparentTitle string   `json:"grandparent_title"`
-	ParentTitle      string   `json:"parent_title"`
-	Collection       string   `json:"collection"`
-	IsDVR            bool     `json:"is_dvr"`
-	ParentIndex      int      `json:"parent_index"`
-	ItemIndex        int      `json:"item_index"`
-	Bytes            int64    `json:"bytes"`
-	Parts            []string `json:"parts"`
-	Missing          []string `json:"missing"`
-	Status           string   `json:"status"`
-	Attempts         int      `json:"attempts"`
-	PriorityPos      int      `json:"priority_pos"`
-	Queued           bool     `json:"queued"`
-	Skipped          bool     `json:"skipped"`
-	NextRetryAt      int64    `json:"next_retry_at"`
-	LastError        string   `json:"last_error"`
-	QueuedBy         string   `json:"queued_by"`
-	QueuedReason     string   `json:"queued_reason"`
-	BlocklistedBy    string   `json:"blocklisted_by"`
-	BlocklistedAt    int64    `json:"blocklisted_at"`
-	AddedAt          int64    `json:"added_at"`
-	UpdatedAt        int64    `json:"updated_at"`
+	Transfer         *MediaTransferState `json:"transfer,omitempty"`
+	ServerID         string              `json:"server_id"`
+	Key              string              `json:"key"`
+	RatingKey        string              `json:"rating_key"`
+	Library          string              `json:"library"`
+	Kind             string              `json:"kind"`
+	Title            string              `json:"title"`
+	GrandparentTitle string              `json:"grandparent_title"`
+	ParentTitle      string              `json:"parent_title"`
+	Collection       string              `json:"collection"`
+	IsDVR            bool                `json:"is_dvr"`
+	ParentIndex      int                 `json:"parent_index"`
+	ItemIndex        int                 `json:"item_index"`
+	Bytes            int64               `json:"bytes"`
+	Parts            []string            `json:"parts"`
+	Missing          []string            `json:"missing"`
+	Status           string              `json:"status"`
+	Attempts         int                 `json:"attempts"`
+	PriorityPos      int                 `json:"priority_pos"`
+	Queued           bool                `json:"queued"`
+	Skipped          bool                `json:"skipped"`
+	NextRetryAt      int64               `json:"next_retry_at"`
+	LastError        string              `json:"last_error"`
+	QueuedBy         string              `json:"queued_by"`
+	QueuedReason     string              `json:"queued_reason"`
+	BlocklistedBy    string              `json:"blocklisted_by"`
+	BlocklistedAt    int64               `json:"blocklisted_at"`
+	AddedAt          int64               `json:"added_at"`
+	UpdatedAt        int64               `json:"updated_at"`
 }
 
 const itemSelectCols = `server_id, item_key, rating_key, library, kind, title, grandparent_title, parent_title, collection, is_dvr,
 	parent_index, item_index, bytes, parts_json, missing_json, status, attempts, priority_pos, skipped, next_retry_at, last_error, queued_by, queued_reason, blocklisted_by, blocklisted_at, added_at, updated_at`
 
-func scanMediaItem(row scannerRow) (MediaItem, error) {
+func scanMediaItem(row scannerRow, extra ...any) (MediaItem, error) {
 	var it MediaItem
 	var partsRaw, missRaw string
 	var skippedInt, isDVRInt int
-	if err := row.Scan(
+	if err := row.Scan(append([]any{
 		&it.ServerID, &it.Key, &it.RatingKey, &it.Library, &it.Kind, &it.Title, &it.GrandparentTitle, &it.ParentTitle, &it.Collection, &isDVRInt,
 		&it.ParentIndex, &it.ItemIndex, &it.Bytes, &partsRaw, &missRaw, &it.Status, &it.Attempts, &it.PriorityPos, &skippedInt, &it.NextRetryAt, &it.LastError, &it.QueuedBy, &it.QueuedReason, &it.BlocklistedBy, &it.BlocklistedAt, &it.AddedAt, &it.UpdatedAt,
-	); err != nil {
+	}, extra...)...); err != nil {
 		return it, err
 	}
 	_ = json.Unmarshal([]byte(partsRaw), &it.Parts)
@@ -163,6 +164,7 @@ func (d *DB) UpsertItems(serverID string, items []MediaItem) error {
 }
 
 type ItemQuery struct {
+	AddedSince int64
 	ColumnText TableTextFilters
 	ServerID   string
 	Search     string
@@ -193,9 +195,21 @@ func (d *DB) QueryItems(q ItemQuery) (ItemPage, error) {
 	}
 	orderBy := buildItemOrder(q.Sort)
 	offset := (q.Page - 1) * q.PageSize
-	query := fmt.Sprintf(`SELECT %s FROM items WHERE %s ORDER BY %s LIMIT ? OFFSET ?`, itemSelectCols, where, orderBy)
-	items, err := d.queryMediaItems(query, append(args, q.PageSize, offset)...)
+	query := fmt.Sprintf(`SELECT %s, %s FROM items WHERE %s ORDER BY %s LIMIT ? OFFSET ?`, itemSelectCols, itemTransferJSON, where, orderBy)
+	rows, err := d.sql.Query(query, append(args, q.PageSize, offset)...)
 	if err != nil {
+		return ItemPage{}, err
+	}
+	defer rows.Close()
+	items := []MediaItem{}
+	for rows.Next() {
+		item, err := scanMediaTransfer(rows)
+		if err != nil {
+			return ItemPage{}, err
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
 		return ItemPage{}, err
 	}
 	return ItemPage{
@@ -221,6 +235,10 @@ func appendTokenSearch(clauses *[]string, args *[]any, rawSearch, concatExpr str
 func buildItemWhere(q ItemQuery) (string, []any) {
 	clauses := []string{"server_id=?"}
 	args := []any{q.ServerID}
+	if q.AddedSince > 0 {
+		clauses = append(clauses, "added_at>=?")
+		args = append(args, q.AddedSince)
+	}
 	if q.Search != "" {
 		appendTokenSearch(&clauses, &args, q.Search, "grandparent_title || ' ' || parent_title || ' ' || title || ' ' || collection || ' ' || library")
 	}
@@ -230,7 +248,31 @@ func buildItemWhere(q ItemQuery) (string, []any) {
 		appendInClause(&clauses, &args, "library", strings.Split(q.Library, ","))
 	}
 	if q.Status != "" {
-		appendInClause(&clauses, &args, "status", strings.Split(q.Status, ","))
+		analysis := []string{}
+		transfer := []string{}
+		for _, value := range strings.Split(q.Status, ",") {
+			if strings.HasPrefix(value, "transfer:") {
+				transfer = append(transfer, strings.TrimPrefix(value, "transfer:"))
+			} else {
+				analysis = append(analysis, value)
+			}
+		}
+		terms := []string{}
+		if len(analysis) > 0 {
+			parts := []string{}
+			appendInClause(&parts, &args, "status", analysis)
+			terms = append(terms, strings.Join(parts, " AND "))
+		}
+		if len(transfer) > 0 {
+			marks := make([]string, len(transfer))
+			for i, value := range transfer {
+				marks[i] = "?"
+				args = append(args, value)
+			}
+			terms = append(terms, "(SELECT "+transferStateSQL+" FROM upload_jobs u WHERE u.server_id=items.server_id AND u.item_key=items.item_key AND "+currentTransferJob+" HAVING COUNT(*)>0) IN ("+strings.Join(marks, ",")+")")
+		}
+
+		clauses = append(clauses, "("+strings.Join(terms, " OR ")+")")
 	}
 	if q.Cap != "" {
 		capCol := map[string]string{
@@ -366,16 +408,20 @@ func (d *DB) EnqueueLibrary(serverID, library string, enabledLibs []string) (int
 	return d.EnqueueKeys(serverID, keys, true)
 }
 
+const catalogGroupTitle = `CASE WHEN grandparent_title != '' THEN grandparent_title WHEN kind='movie' AND collection != '' THEN collection ELSE title END`
+const catalogGroupSubtitle = `CASE WHEN kind='movie' AND collection != '' THEN 'Collection' ELSE parent_title END`
+
 type GroupRow struct {
-	Library    string `json:"library"`
-	Kind       string `json:"kind"`
-	GroupTitle string `json:"group_title"`
-	SubTitle   string `json:"sub_title"`
-	Total      int    `json:"total"`
-	Complete   int    `json:"complete"`
-	Remaining  int    `json:"remaining"`
-	Issues     int    `json:"issues"`
-	Bytes      int64  `json:"bytes"`
+	Transfer   *MediaTransferState `json:"transfer,omitempty"`
+	Library    string              `json:"library"`
+	Kind       string              `json:"kind"`
+	GroupTitle string              `json:"group_title"`
+	SubTitle   string              `json:"sub_title"`
+	Total      int                 `json:"total"`
+	Complete   int                 `json:"complete"`
+	Remaining  int                 `json:"remaining"`
+	Issues     int                 `json:"issues"`
+	Bytes      int64               `json:"bytes"`
 }
 
 type GroupPage struct {
@@ -391,8 +437,8 @@ func (d *DB) QueryGroups(q ItemQuery) (GroupPage, error) {
 	textFilters := q.ColumnText
 	q.ColumnText = TableTextFilters{}
 	where, args := buildItemWhere(q)
-	groupExpr := `CASE WHEN grandparent_title != '' THEN grandparent_title WHEN kind='movie' AND collection != '' THEN collection ELSE title END`
-	subExpr := `CASE WHEN kind='movie' AND collection != '' THEN 'Collection' ELSE parent_title END`
+	groupExpr := catalogGroupTitle
+	subExpr := catalogGroupSubtitle
 	clauses := []string{where}
 	appendColumnText(&clauses, &args, groupExpr, textFilters.Title)
 	appendColumnText(&clauses, &args, subExpr, textFilters.Subtitle)
@@ -456,6 +502,13 @@ func (d *DB) QueryGroups(q ItemQuery) (GroupPage, error) {
 		}
 		groups = append(groups, g)
 	}
+	if err := rows.Err(); err != nil {
+		return GroupPage{}, err
+	}
+	rows.Close()
+	if err := d.groupTransfers(where, append([]any{}, args...), groups); err != nil {
+		return GroupPage{}, err
+	}
 	return GroupPage{
 		Groups:     groups,
 		Total:      total,
@@ -465,13 +518,26 @@ func (d *DB) QueryGroups(q ItemQuery) (GroupPage, error) {
 	}, rows.Err()
 }
 
-func (d *DB) ExportItems(q ItemQuery) ([]MediaItem, error) {
+func (d *DB) WalkItems(q ItemQuery, visit func(MediaItem) error) error {
 	where, args := buildItemWhere(q)
-	orderBy := buildItemOrder(q.Sort)
-	return d.queryMediaItems(fmt.Sprintf(`SELECT %s FROM items WHERE %s ORDER BY %s LIMIT 10000`, itemSelectCols, where, orderBy), args...)
+	rows, err := d.sql.Query("SELECT "+itemSelectCols+","+itemTransferJSON+" FROM items WHERE "+where+" ORDER BY "+buildItemOrder(q.Sort), args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		item, err := scanMediaTransfer(rows)
+		if err != nil {
+			return err
+		}
+		if err = visit(item); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
 }
 
-func (d *DB) ReorderPriority(serverID string, keys []string) (int, error) {
+func (d *DB) ReorderPriority(serverID string, keys []string, libraries []string) (int, error) {
 	if len(keys) == 0 {
 		return 0, nil
 	}
@@ -480,14 +546,54 @@ func (d *DB) ReorderPriority(serverID string, keys []string) (int, error) {
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	updated := 0
-	for i, k := range keys {
-		res, err := tx.Exec(`UPDATE items SET priority_pos=? WHERE server_id=? AND item_key=? AND priority_pos > 0`, i+1, serverID, k)
-		if err != nil {
+	clauses := []string{"server_id=?", "skipped=0", "status IN ('pending','retry')"}
+	args := []any{serverID}
+	if libraries != nil {
+		appendInClause(&clauses, &args, "library", libraries)
+	}
+	rows, err := tx.Query("SELECT item_key,priority_pos FROM items WHERE "+strings.Join(clauses, " AND ")+" ORDER BY CASE WHEN priority_pos>0 THEN 0 ELSE 1 END,priority_pos,item_key", args...)
+	if err != nil {
+		return 0, err
+	}
+	eligible := map[string]bool{}
+	var previous []string
+	for rows.Next() {
+		var key string
+		var priority int
+		if err := rows.Scan(&key, &priority); err != nil {
+			rows.Close()
 			return 0, err
 		}
-		if n, _ := res.RowsAffected(); n > 0 {
-			updated++
+		eligible[key] = true
+		if priority > 0 {
+			previous = append(previous, key)
+		}
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return 0, err
+	}
+	seen := map[string]bool{}
+	var ordered []string
+	for _, key := range keys {
+		if eligible[key] && !seen[key] {
+			ordered = append(ordered, key)
+			seen[key] = true
+		}
+	}
+	updated := len(ordered)
+	if updated == 0 {
+		return 0, nil
+	}
+	for _, key := range previous {
+		if !seen[key] {
+			ordered = append(ordered, key)
+		}
+	}
+	for i, key := range ordered {
+		if _, err := tx.Exec("UPDATE items SET priority_pos=? WHERE server_id=? AND item_key=?", i+1, serverID, key); err != nil {
+			return 0, err
 		}
 	}
 	if err := tx.Commit(); err != nil {
@@ -636,6 +742,7 @@ type HistoryRow struct {
 	QueuedReason string   `json:"queued_reason"`
 	DurationMs   int64    `json:"duration_ms"`
 	FinishedAt   int64    `json:"finished_at"`
+	Blocklisted  bool     `json:"blocklisted"`
 }
 
 func (d *DB) AddScanHistory(h HistoryRow) {
@@ -656,7 +763,7 @@ func (d *DB) AddScanHistory(h HistoryRow) {
 func scanHistoryRow(rows *sql.Rows) (HistoryRow, error) {
 	var h HistoryRow
 	var addRaw, missRaw string
-	if err := rows.Scan(&h.ID, &h.ServerID, &h.ItemKey, &h.Title, &h.Library, &h.Kind, &h.Status, &h.Detail, &addRaw, &missRaw, &h.Bytes, &h.QueuedBy, &h.QueuedReason, &h.DurationMs, &h.FinishedAt); err != nil {
+	if err := rows.Scan(&h.ID, &h.ServerID, &h.ItemKey, &h.Title, &h.Library, &h.Kind, &h.Status, &h.Detail, &addRaw, &missRaw, &h.Bytes, &h.QueuedBy, &h.QueuedReason, &h.DurationMs, &h.FinishedAt, &h.Blocklisted); err != nil {
 		return h, err
 	}
 	_ = json.Unmarshal([]byte(addRaw), &h.AddedCaps)
@@ -750,17 +857,42 @@ func historyFilters(serverID, search, library, status, infoFilter string, since 
 	return strings.Join(clauses, " AND "), args
 }
 
+type ScanFailure struct {
+	Detail     string `json:"detail"`
+	FinishedAt int64  `json:"finished_at"`
+}
+
+func (d *DB) RecentScanFailures(serverID, itemKey string) ([]ScanFailure, error) {
+	rows, err := d.sql.Query(`SELECT detail, finished_at FROM scan_history
+  WHERE server_id=? AND item_key=? AND status IN ('retry','exhausted') AND detail<>''
+  ORDER BY id DESC LIMIT 20`, serverID, itemKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	failures := []ScanFailure{}
+	for rows.Next() {
+		var failure ScanFailure
+		if err := rows.Scan(&failure.Detail, &failure.FinishedAt); err != nil {
+			return nil, err
+		}
+		failures = append(failures, failure)
+	}
+	return failures, rows.Err()
+}
+
 type HistorySelectionRow struct {
-	ID      int64  `json:"id"`
-	ItemKey string `json:"item_key"`
-	Status  string `json:"status"`
+	ID          int64  `json:"id"`
+	ItemKey     string `json:"item_key"`
+	Status      string `json:"status"`
+	Blocklisted bool   `json:"blocklisted"`
 }
 
 const activitySelectionLimit = 25000
 
 func (d *DB) QueryHistorySelection(serverID, search, library, status, infoFilter string, since int64, columns HistoryColumnFilters) ([]HistorySelectionRow, error) {
 	where, args := historyFilters(serverID, search, library, status, infoFilter, since, []HistoryColumnFilters{columns})
-	rows, err := d.sql.Query(`SELECT id, item_key, status FROM scan_history WHERE `+where+` ORDER BY id DESC LIMIT ?`, append(args, activitySelectionLimit)...)
+	rows, err := d.sql.Query(`SELECT id, item_key, status, EXISTS (SELECT 1 FROM items WHERE items.server_id=scan_history.server_id AND items.item_key=scan_history.item_key AND items.skipped=1) FROM scan_history WHERE `+where+` ORDER BY id DESC LIMIT ?`, append(args, activitySelectionLimit)...)
 	if err != nil {
 		return nil, err
 	}
@@ -768,7 +900,7 @@ func (d *DB) QueryHistorySelection(serverID, search, library, status, infoFilter
 	result := []HistorySelectionRow{}
 	for rows.Next() {
 		var row HistorySelectionRow
-		if err := rows.Scan(&row.ID, &row.ItemKey, &row.Status); err != nil {
+		if err := rows.Scan(&row.ID, &row.ItemKey, &row.Status, &row.Blocklisted); err != nil {
 			return nil, err
 		}
 		result = append(result, row)
@@ -823,7 +955,9 @@ func (d *DB) QueryScanHistoryPage(serverID, search, library, status, infoFilter 
 		order = "finished_at DESC, id DESC"
 	}
 	offset := (page - 1) * pageSize
-	rows, err := d.sql.Query(`SELECT id, server_id, item_key, title, library, kind, status, detail, added_caps_json, missing_caps_json, bytes, queued_by, queued_reason, duration_ms, finished_at FROM scan_history WHERE `+where+` ORDER BY `+order+` LIMIT ? OFFSET ?`, append(args, pageSize, offset)...)
+	rows, err := d.sql.Query(`SELECT id, server_id, item_key, title, library, kind, status, detail, added_caps_json, missing_caps_json, bytes, queued_by, queued_reason, duration_ms, finished_at,
+		EXISTS (SELECT 1 FROM items WHERE items.server_id=scan_history.server_id AND items.item_key=scan_history.item_key AND items.skipped=1)
+		FROM scan_history WHERE `+where+` ORDER BY `+order+` LIMIT ? OFFSET ?`, append(args, pageSize, offset)...)
 	if err != nil {
 		return HistoryPage{}, err
 	}
@@ -852,7 +986,9 @@ func (d *DB) QueryScanHistory(serverID string, limit int) ([]HistoryRow, error) 
 	if limit < 1 || limit > 200 {
 		limit = 50
 	}
-	rows, err := d.sql.Query(`SELECT id, server_id, item_key, title, library, kind, status, detail, added_caps_json, missing_caps_json, bytes, queued_by, queued_reason, duration_ms, finished_at FROM scan_history WHERE server_id=? ORDER BY id DESC LIMIT ?`, serverID, limit)
+	rows, err := d.sql.Query(`SELECT id, server_id, item_key, title, library, kind, status, detail, added_caps_json, missing_caps_json, bytes, queued_by, queued_reason, duration_ms, finished_at,
+		EXISTS (SELECT 1 FROM items WHERE items.server_id=scan_history.server_id AND items.item_key=scan_history.item_key AND items.skipped=1)
+		FROM scan_history WHERE server_id=? ORDER BY id DESC LIMIT ?`, serverID, limit)
 	if err != nil {
 		return nil, err
 	}

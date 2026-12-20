@@ -22,25 +22,36 @@ var (
 
 func NewRouter(database *db.DB, authSvc *auth.Service, mgr *engine.Manager, webFS fs.FS) http.Handler {
 	r := chi.NewRouter()
-	if authSvc.Env().DirectHTTP {
-		r.Use(func(next http.Handler) http.Handler {
-			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				for _, header := range []string{"Forwarded", "X-Forwarded-Proto", "X-Forwarded-For", "X-Real-IP"} {
-					r.Header.Del(header)
-				}
-				next.ServeHTTP(w, r)
-			})
-		})
+	env := authSvc.Env()
+	if env.DirectHTTP {
+		env.TrustedProxies = nil
 	}
+	r.Use(auth.TrustedProxyMiddleware(env.TrustedProxies))
+	r.Use(bodyLimitMiddleware(1<<20, 15*time.Second))
 	r.Use(middleware.Recoverer)
 	r.Use(middleware.Compress(5))
-	r.Use(bodyLimitMiddleware(1 << 20)) // 1 MiB max request body
 	r.Use(requestLoggerMiddleware)
-	r.Use(securityHeadersMiddleware)
+	r.Use(configuredSecurityHeaders(env.ProxyAuthOrigins))
+	r.Use(authenticationCSRFMiddleware)
 	if authSvc.Env().DemoMode {
 		r.Use(demoRestrictions)
 	}
 	authLimiter := newRateLimiter(12, time.Minute)
+	if env.DemoMode {
+		resetLimiter := newRateLimiter(3, time.Minute)
+		r.With(resetLimiter.Middleware).Post("/api/demo/reset", func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("X-Requested-With") != "sweeparr" || strings.EqualFold(r.Header.Get("Sec-Fetch-Site"), "cross-site") {
+				writeErr(w, 403, "CSRF check failed")
+				return
+			}
+			if env.DemoReset == nil {
+				writeErr(w, 503, "Demo reset is unavailable")
+				return
+			}
+			writeJSON(w, 200, map[string]any{"reset": true, "reset_at": env.DemoResetAt.Unix()})
+			env.DemoReset()
+		})
+	}
 
 	r.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
@@ -92,9 +103,26 @@ func registerSPAHandler(r chi.Router, webFS fs.FS) {
 				} else {
 					w.Header().Set("Cache-Control", "public, max-age=3600")
 				}
+				switch clean {
+				case "manifest.webmanifest":
+					w.Header().Set("Cache-Control", "no-cache")
+					w.Header().Set("Content-Type", "application/manifest+json")
+				case "sw.js":
+					w.Header().Set("Service-Worker-Allowed", "/")
+					w.Header().Set("Cache-Control", "no-cache")
+				case "index.html", "offline.html", "offline.js":
+					w.Header().Set("Cache-Control", "no-cache")
+				}
 				fileServer.ServeHTTP(w, r)
 				return
 			}
+		}
+		// Missing build assets must not become a 200 HTML response. This also
+		// prevents a proxy/deployment mistake from being mistaken for a worker.
+		if strings.HasPrefix(clean, "assets/") || clean == "sw.js" || clean == "manifest.webmanifest" || clean == "offline.html" || clean == "offline.js" {
+			w.Header().Set("Cache-Control", "no-store")
+			http.NotFound(w, r)
+			return
 		}
 		idx, err := fs.ReadFile(webFS, "index.html")
 		if err != nil {

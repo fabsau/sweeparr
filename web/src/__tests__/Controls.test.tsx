@@ -78,7 +78,7 @@ describe("Controls UI components", () => {
     click("a", true);
     expect(screen.getAllByRole("checkbox", { checked: true })).toHaveLength(5);
     click("c", true);
-    expect(screen.getAllByRole("checkbox", { checked: true }).map((node) => node.getAttribute("aria-label"))).toEqual(["a", "b"]);
+    expect(screen.getAllByRole("checkbox", { checked: true }).map((node) => node.getAttribute("aria-label"))).toEqual(["d", "e"]);
   });
 
   it("NumberStepper increments, decrements, and clamps bounds", () => {

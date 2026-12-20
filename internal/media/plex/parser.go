@@ -15,6 +15,7 @@ func (c *Client) Sessions(ctx context.Context) ([]media.SessionInfo, error) {
 	var raw struct {
 		MediaContainer struct {
 			Metadata []struct {
+				RatingKey        string `json:"ratingKey"`
 				Title            string `json:"title"`
 				GrandparentTitle string `json:"grandparentTitle"`
 				ParentTitle      string `json:"parentTitle"`
@@ -118,6 +119,7 @@ func (c *Client) Sessions(ctx context.Context) ([]media.SessionInfo, error) {
 			state = "playing"
 		}
 		out = append(out, media.SessionInfo{
+			RatingKey:       it.RatingKey,
 			User:            user,
 			Title:           title,
 			RawTitle:        it.Title,

@@ -18,8 +18,8 @@ func ValidatePasswordStrength(pw, username string) error {
 	if len(pw) < 10 {
 		return fmt.Errorf("password must be at least 10 characters long")
 	}
-	if len(pw) > 128 {
-		return fmt.Errorf("password must be at most 128 characters long")
+	if len(pw) > 72 {
+		return fmt.Errorf("password must be at most 72 bytes long")
 	}
 	low := strings.ToLower(strings.TrimSpace(pw))
 	if commonWeakPasswords[low] {

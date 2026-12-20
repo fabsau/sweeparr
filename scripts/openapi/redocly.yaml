@@ -1,0 +1,7 @@
+extends:
+  - minimal
+rules:
+  struct: error
+  no-unresolved-refs: error
+  # Static maintenance routes take precedence over job IDs in chi.
+  no-ambiguous-paths: off

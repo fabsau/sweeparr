@@ -3,34 +3,14 @@ package api
 import (
 	"net/http"
 	"strings"
-
-	"github.com/fabsau/sweeparr/internal/demo"
 )
 
+// Demo forms use real local state. Only external authentication navigation is blocked.
 func demoRestrictions(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
-		if strings.HasPrefix(path, "/api/auth/") {
-			switch path {
-			case "/api/auth/login", "/api/auth/logout", "/api/auth/status", "/api/auth/me":
-			default:
-				writeErr(w, http.StatusForbidden, "This sign-in feature is disabled in demo mode")
-				return
-			}
-		}
-		if strings.HasPrefix(path, "/api/admin/oidc/") ||
-			(path == "/api/admin/oidc" && r.Method != http.MethodGet) ||
-			strings.HasPrefix(path, "/api/users/"+demo.UserID) {
-			writeErr(w, http.StatusForbidden, "This action is disabled in demo mode")
-			return
-		}
-		if (path == "/api/servers" && r.Method == http.MethodPost) ||
-			(strings.HasPrefix(path, "/api/servers/") && strings.Count(path, "/") == 3 && r.Method == http.MethodDelete) {
-			writeErr(w, http.StatusForbidden, "Server management is disabled in demo mode")
-			return
-		}
-		if strings.HasPrefix(path, "/api/servers/") && strings.HasSuffix(path, "/maintenance/check-path") {
-			writeErr(w, http.StatusForbidden, "Host path checks are disabled in demo mode")
+		if strings.HasPrefix(path, "/api/auth/oidc/") && r.Method == http.MethodGet {
+			writeErr(w, http.StatusForbidden, "External OIDC sign-in is simulated in the demo; edit and test its configuration in Access.")
 			return
 		}
 		next.ServeHTTP(w, r)

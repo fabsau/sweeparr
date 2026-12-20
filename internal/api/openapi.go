@@ -1,6 +1,9 @@
 package api
 
-import "github.com/fabsau/sweeparr/internal/version"
+import (
+	"github.com/fabsau/sweeparr/internal/version"
+	"strings"
+)
 
 // OpenAPISpec returns the OpenAPI 3.0.3 JSON specification for Sweeparr's API.
 func OpenAPISpec(baseURL string) map[string]any {
@@ -80,7 +83,7 @@ func OpenAPISpec(baseURL string) map[string]any {
 			},
 			"/api/v1/webhooks/arr": map[string]any{
 				"post": map[string]any{
-					"summary":     "Native *arr Auto-Scan webhook (Sonarr/Radarr/Lidarr, multi-server)",
+					"summary":     "Native Arr Auto-Scan webhook (Sonarr/Radarr/Lidarr, multi-server)",
 					"description": "Receives Sonarr, Radarr, Lidarr, or generic JSON webhooks (e.g. replacing tools like Autoscan or Autopulse), coalesces season/album import bursts per directory with a sliding debounce window, triggers a targeted Plex library directory refresh, waits for Plex pickup, and queues all incomplete items for capability analysis. Supports ?api_key=swp_... and handles Test events cleanly. Requires scope: webhook.",
 					"parameters": []map[string]any{
 						{"name": "api_key", "in": "query", "required": false, "schema": map[string]any{"type": "string"}},
@@ -95,7 +98,7 @@ func OpenAPISpec(baseURL string) map[string]any {
 			},
 			"/api/v1/servers/{serverID}/webhooks/arr": map[string]any{
 				"post": map[string]any{
-					"summary":     "Native *arr Auto-Scan webhook (server-scoped, recommended)",
+					"summary":     "Native Arr Auto-Scan webhook (server-scoped, recommended)",
 					"description": "Explicitly targets a specific configured server by serverID. Receives Sonarr, Radarr, Lidarr, or script webhooks, debounces & coalesces full season/album imports, triggers Plex targeted directory refresh, syncs newly picked-up items, and queues them for capability analysis. Supports ?api_key=swp_... Requires scope: webhook.",
 					"parameters": []map[string]any{
 						{"name": "serverID", "in": "path", "required": true, "schema": map[string]any{"type": "string"}},
@@ -215,6 +218,19 @@ func OpenAPISpec(baseURL string) map[string]any {
 		"parameters":  []map[string]any{serverID, taskName},
 		"responses":   map[string]any{"202": map[string]any{"description": "Maintenance task queued"}},
 	}}
+	addTransferSchemas(spec, paths, serverID)
+	addActivitySchemas(spec, paths, serverID)
+	for path, definition := range paths {
+		for method, raw := range definition.(map[string]any) {
+			operation, ok := raw.(map[string]any)
+			if ok && operation["operationId"] == nil {
+				operation["operationId"] = method + "_" + strings.NewReplacer("/", "_", "{", "", "}", "", "-", "_").Replace(path)
+			}
+		}
+	}
+	if baseURL == "" {
+		baseURL = "/"
+	}
 	if baseURL != "" {
 		spec["servers"] = []map[string]any{{"url": baseURL}}
 	}

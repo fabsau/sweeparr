@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/fabsau/sweeparr/internal/media"
@@ -137,5 +138,18 @@ func TestPlexClientNumericAndStringJSON(t *testing.T) {
 	}
 	if leakedToken {
 		t.Fatalf("X-Plex-Token was leaked across HTTP redirect!")
+	}
+}
+
+func TestRestrictedPlexClientRejectsLoopbackResolution(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("restricted client reached a loopback service")
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	defer server.Close()
+	endpoint := strings.Replace(server.URL, "127.0.0.1", "localhost", 1)
+	client := plex.NewRestrictedClient(endpoint, "example-token", true)
+	if _, err := client.Identity(t.Context()); err == nil || !strings.Contains(err.Error(), "blocked address") {
+		t.Fatalf("expected a blocked address, got %v", err)
 	}
 }

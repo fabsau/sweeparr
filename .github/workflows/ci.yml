@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, "codex/*"]
   pull_request:
     branches: [main]
 
@@ -65,7 +65,6 @@ jobs:
   backend:
     name: Go Vet & Race Tests
     runs-on: ubuntu-latest
-    needs: frontend
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -86,8 +85,33 @@ jobs:
         working-directory: web
         run: npm ci && npm run build
 
+      - name: Validate OpenAPI and verify generated frontend types
+        run: npm --prefix scripts/openapi ci && npm --prefix scripts/openapi run check
+
+      - name: Verify container index validation
+        run: python3 -m unittest discover -s scripts/tests
+
       - name: Go Vet
         run: go vet ./...
+
+      - name: Install pinned rclone for local RC contract tests
+        run: |
+          set -euo pipefail
+          version=1.76.0
+          archive="rclone-v${version}-linux-amd64.zip"
+          directory="${RUNNER_TEMP}/rclone-contract"
+          mkdir -p "$directory"
+          cd "$directory"
+          curl --fail --silent --show-error --location --retry 3 --max-time 120 \
+            "https://downloads.rclone.org/v${version}/${archive}" -o "$archive"
+          curl --fail --silent --show-error --location --retry 3 --max-time 60 \
+            "https://downloads.rclone.org/v${version}/SHA256SUMS" -o SHA256SUMS
+          awk -v file="$archive" '$2 == file || $2 == "*" file { print }' SHA256SUMS > selected.sha256
+          test -s selected.sha256
+          sha256sum --check selected.sha256
+          unzip -q "$archive"
+          chmod 0755 "$directory/rclone-v${version}-linux-amd64/rclone"
+          echo "$directory/rclone-v${version}-linux-amd64" >> "$GITHUB_PATH"
 
       - name: Go Test (race)
         run: go test -race -count=1 ./...
@@ -109,3 +133,24 @@ jobs:
           outputs: type=cacheonly
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Cross-build both release architectures
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: binary-check
+          platforms: linux/amd64,linux/arm64
+          outputs: type=local,dest=architecture-check
+          cache-from: type=gha
+
+      - name: Verify executable architectures
+        run: |
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          import struct
+          for platform, machine in [("linux_amd64", 62), ("linux_arm64", 183)]:
+              header = Path("architecture-check", platform, "sweeparr").read_bytes()[:20]
+              assert header[:4] == b"\x7fELF", platform
+              assert struct.unpack("<H", header[18:20])[0] == machine, platform
+          print("Verified amd64 and arm64 executables")
+          PYTHON

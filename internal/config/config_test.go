@@ -202,3 +202,91 @@ func TestInputSanitizationGuards(t *testing.T) {
 		t.Fatalf("expected allowlisted LibraryCapabilities, got %v", caps)
 	}
 }
+
+func TestOIDCEmailMatchingDeploymentSetting(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("SWEEPARR_STATE_DIR", dir)
+	t.Setenv("SWEEPARR_OIDC_EMAIL_MATCHING", "")
+	env, err := LoadEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if env.OIDCEmailMatching {
+		t.Fatal("email matching must be opt-in")
+	}
+	t.Setenv("SWEEPARR_OIDC_EMAIL_MATCHING", "true")
+	env, err = LoadEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !env.OIDCEmailMatching {
+		t.Fatal("environment option was ignored")
+	}
+	file := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(file, []byte("auth:\n  oidc:\n    email_matching: false\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyYAMLConfig(&env, file); err != nil {
+		t.Fatal(err)
+	}
+	if env.OIDCEmailMatching {
+		t.Fatal("explicit YAML false did not override environment")
+	}
+	if err := os.WriteFile(file, []byte("auth:\n  oidc:\n    email_matching: true\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyYAMLConfig(&env, file); err != nil {
+		t.Fatal(err)
+	}
+	if !env.OIDCEmailMatching {
+		t.Fatal("YAML option was ignored")
+	}
+}
+
+func TestServerNameID(t *testing.T) {
+	for name, want := range map[string]string{"Main Plex": "main-plex", "MAIN_Plex": "main-plex", "Movies (4K)": "movies-4k", "Plex 02": "plex-02"} {
+		got, err := ServerNameID(name)
+		if err != nil || got != want {
+			t.Fatalf("%q: %q %v", name, got, err)
+		}
+	}
+	for _, name := range []string{"", "..", "///", "☃", "connection", "Plex\nServer", strings.Repeat("a", 65)} {
+		if _, err := ServerNameID(name); err == nil {
+			t.Fatalf("accepted %q", name)
+		}
+	}
+}
+
+func TestNamedYAMLServersAndExplicitEmptySelection(t *testing.T) {
+	for _, test := range []struct {
+		name, servers string
+		fail, pending bool
+	}{
+		{name: "derived", servers: "  - name: Main Plex\n    url: https://plex:32400\n    token: token\n", pending: true},
+		{name: "explicit-empty", servers: "  - name: Main Plex\n    enabled_libraries: []\n    url: https://plex:32400\n    token: token\n"},
+		{name: "collision", servers: "  - name: Main Plex\n    url: https://plex:32400\n    token: token\n  - name: MAIN_Plex\n    url: https://other:32400\n    token: token\n", fail: true},
+		{name: "case-insensitive-id", servers: "  - id: MAIN\n    name: One\n    url: https://plex:32400\n    token: token\n  - id: main\n    name: Two\n    url: https://other:32400\n    token: token\n", fail: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "config.yaml")
+			if err := os.WriteFile(path, []byte("servers:\n"+test.servers), 0600); err != nil {
+				t.Fatal(err)
+			}
+			env := EnvConfig{StateDir: dir, Port: "8080"}
+			err := ApplyYAMLConfig(&env, path)
+			if test.fail {
+				if err == nil {
+					t.Fatal("accepted duplicate API name")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if env.Servers[0].ID != "main-plex" || env.Servers[0].Config.LibraryDiscoveryPending != test.pending {
+				t.Fatalf("unexpected named server: %+v", env.Servers[0])
+			}
+		})
+	}
+}

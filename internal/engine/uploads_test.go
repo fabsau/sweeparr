@@ -52,13 +52,13 @@ func TestVerifiedImportUploadsExactFile(t *testing.T) {
 			io.WriteString(w, `{"runningIds":[],"executeId":"test"}`)
 		case "/operations/copyfile":
 			var payload struct {
-				Local  string `json:"srcFs"`
-				Stage  string `json:"srcRemote"`
-				Remote string `json:"dstFs"`
-				Path   string `json:"dstRemote"`
+				Local  map[string]string `json:"srcFs"`
+				Stage  string            `json:"srcRemote"`
+				Remote string            `json:"dstFs"`
+				Path   string            `json:"dstRemote"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil ||
-				payload.Local != stage || !filepath.IsLocal(payload.Stage) || payload.Remote != "media:" || payload.Path != part {
+				payload.Local["_root"] != stage || payload.Local["no_check_updated"] != "false" || !filepath.IsLocal(payload.Stage) || payload.Remote != "media:" || payload.Path != part {
 				t.Errorf("unexpected copy request: %+v (%v)", payload, err)
 				w.WriteHeader(http.StatusBadRequest)
 				return
@@ -101,7 +101,7 @@ func TestVerifiedImportUploadsExactFile(t *testing.T) {
 	defer database.Close()
 	item := db.MediaItem{Key: "1", Title: "Title", Library: "Movies", Parts: []string{filename}, Status: "pending"}
 	locks, busy := lockArrFiles(cfg, map[string]struct{}{filename: {}, filepath.Join(remote, part): {}})
-	if matched, added := worker.registerUploads(item, locks, cfg.Uploads); busy || len(locks) != 1 || !matched || added != 1 {
+	if matched, added, registerErr := worker.registerUploads(item, locks, cfg.Uploads); busy || len(locks) != 1 || !matched || added != 1 || registerErr != nil {
 		t.Fatalf("local import wasn't locked and registered")
 	}
 	if _, _, err := lockUploadFile(source, part); err == nil {
@@ -116,6 +116,10 @@ func TestVerifiedImportUploadsExactFile(t *testing.T) {
 	if err != nil || len(pending) != 1 || len(openFiles) != 1 {
 		t.Fatalf("analysis failed to lock the exact pending upload: %v", err)
 	}
+	item.Status = "complete"
+	if err := database.UpsertItems(worker.rec.ID, []db.MediaItem{item}); err != nil {
+		t.Fatal(err)
+	}
 	worker.uploadsAfterAnalysis(&item, cfg, pending, openFiles)
 	openFiles[0].Close()
 	job, err := database.AcquireUpload(worker.rec.ID)
@@ -124,7 +128,7 @@ func TestVerifiedImportUploadsExactFile(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	worker.runUpload(ctx, cfg.Uploads, job, map[string]time.Time{})
+	worker.runUpload(ctx, cfg.Uploads, job)
 
 	if copies.Load() != 1 || database.UploadSummary(worker.rec.ID).Completed != 1 {
 		t.Fatalf("upload did not complete: %+v", database.UploadSummary(worker.rec.ID))
