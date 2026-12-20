@@ -4,9 +4,9 @@ Account manages your identity and credentials. Settings → Access manages sign-
 
 ## Development breaking change
 
-This 0.9.4 development redesign requires a **fresh development database**. There is no migration or compatibility layer for the previous authentication schema or account-level sign-in settings. Existing development databases are not automatically deleted or converted.
+Sweeparr `0.9.5` drops `config.yaml` and environment-managed overrides (`env_managed` / `config_managed`) completely in favor of GUI-first encrypted configuration stored under `SWEEPARR_DATA_DIR` (default `/data`). A **fresh development database** is recommended for `0.9.5` development testing; no legacy YAML or pre-0.9.5 secret migration is provided.
 
-The account-level password-disable and passkey-policy endpoints have been removed. User access updates use `PATCH /api/users/{id}`; separate role, server-access and policy endpoints have been removed. Changing a password uses fresh verification followed by `POST /api/auth/password` with `new_password`.
+Secrets across all 5 storage domains (Plex tokens, Sonarr/Radarr API keys, Transfer/Download Client passwords, OIDC client secrets, and TOTP seeds) use HKDF-SHA256 domain separation and AES-256-GCM AAD binding, and enforce a URL-change secret guard requiring re-entry whenever an integration URL's `scheme://host:port` changes. Use `sweeparr -rotate-master-key` to re-encrypt all stored secrets under a new master key.
 
 ## Account
 
@@ -28,7 +28,7 @@ Use the SSO button on the sign-in page afterward. The linked Sweeparr account ke
 
 ## Email matching
 
-**Match Existing Accounts by Email** is an OIDC setting, off by default. It is also available as `auth.oidc.email_matching` in YAML or `SWEEPARR_OIDC_EMAIL_MATCHING=true` in the environment. With matching enabled, a new SSO identity must supply a valid email address with the signed boolean claim `email_verified: true`. Matching is case-insensitive. If an account has that email, sign-in returns to Account with instructions to sign into the existing account and explicitly link SSO there. The match does not create a session, bind an identity or change a role. This also handles ambiguous duplicate emails without selecting a target account.
+**Match Existing Accounts by Email** is configured in **Settings → Access** under OIDC / Single Sign-On (off by default). With matching enabled, a new SSO identity must supply a valid email address with the signed boolean claim `email_verified: true`. Matching is case-insensitive. If an account has that email, sign-in returns to Account with instructions to sign into the existing account and explicitly link SSO there. The match does not create a session, bind an identity or change a role. This also handles ambiguous duplicate emails without selecting a target account.
 
 Without a match, the automatic-user-creation setting decides whether a separate account may be created. With matching disabled, email is never used to find an existing account; automatic creation may create a separate account with the same profile email. A username collision always fails rather than attaching the provider identity to that user. Once linked, all later SSO sign-ins use the provider issuer and subject, regardless of changes to username or email.
 
@@ -80,11 +80,11 @@ API keys keep their explicit role, permission, server and library scopes for int
 
 ### Forward-auth proxy and PWA resources
 
-Only configured `server.trusted_proxies` / `SWEEPARR_TRUSTED_PROXIES` may provide forwarding headers. Use exact proxy addresses or CIDRs; IPv4 and IPv6 are supported. Sessions record the first untrusted hop in the validated chain. Direct HTTP mode ignores proxy headers.
+Only configured `SWEEPARR_TRUSTED_PROXIES` may provide forwarding headers (`DirectHTTP` mode and WebAuthn `rp_id` / `rp_origins` are derived automatically from `SWEEPARR_PUBLIC_URL` + `SWEEPARR_PORT`). Use exact proxy addresses or CIDRs; IPv4 and IPv6 are supported. Sessions record the first untrusted hop in the validated chain. Direct HTTP mode ignores proxy headers.
 
-For an authentication outpost, keep public static assets outside forwarding login redirects: `/manifest.webmanifest`, `/sw.js`, `/assets/*`, and icons. This does not exempt API routes from authentication. If an identity-provider origin must be allowed for manifest or connection redirects, set `server.proxy_auth_origins` / `SWEEPARR_PROXY_AUTH_ORIGINS` to exact HTTP(S) origins. Wildcards, paths and arbitrary CSP directives are rejected; scripts remain local. Settings → System displays these deployment-owned settings; restart after changing them.
+For an authentication outpost, keep public static assets outside forwarding login redirects: `/manifest.webmanifest`, `/sw.js`, `/offline.html`, `/offline.js`, `/assets/*`, and icons. This does not exempt API routes from authentication. If an external identity-provider origin must be allowed for manifest or connection redirects, configure **External Proxy Auth Origins (CSP)** under **Settings → Access** with exact HTTP(S) origins; `Content-Security-Policy` updates immediately without restarting, and configured OIDC issuers are allowed automatically. Wildcards, paths and arbitrary CSP directives are rejected; scripts remain local. **Settings → General** displays read-only deployment facts (`/data`, master key source, `Public URL`, `WebAuthn RP ID`, `Direct HTTP`, and `Trusted proxies`).
 
-The PWA includes an iOS touch icon, standard favicon sizes and an Android maskable icon. Service workers and installation require a browser-supported secure context. Its offline response does not cache account or media data.
+The manifest is linked before sign-in with credentials enabled. Only the generic offline screen is precached; account, media and authentication responses remain network-only. External sign-in may temporarily show the browser’s out-of-scope UI. See [PWA installation and platform behavior](pwa.md).
 
 ## Recovery codes and onboarding
 

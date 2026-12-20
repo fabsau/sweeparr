@@ -61,8 +61,8 @@ export function AddPlexServer({ enabled, demo = false, server, user, onAdded }: 
           <input required type="url" placeholder="https://plex.example.com:32400" value={url} onChange={(event) => setURL(event.target.value)} maxLength={2048} />
         </label>
         <div className="field"><div className="field-label-row"><label htmlFor={`plex-token-${server?.id || "new"}`}>{t("settings.plex_token")}</label>
-          {server && <InfoPopover text={t("settings.plex_keep_token")} />}</div>
-          <input id={`plex-token-${server?.id || "new"}`} required={!server} type="password" autoComplete="new-password" value={token} onChange={(event) => setToken(event.target.value)} maxLength={512} />
+          {server && <InfoPopover text={t("settings.url_change_secret_hint")} />}</div>
+          <input id={`plex-token-${server?.id || "new"}`} required={!server} type="password" autoComplete="new-password" placeholder={server ? t("settings.plex_keep_token") : ""} value={token} onChange={(event) => setToken(event.target.value)} maxLength={512} />
         </div>
         <div className="field-label-row"><Checkbox checked={tls} onChange={setTLS} label={t("settings.plex_verify_tls")} />
           <InfoPopover text={t("settings.plex_verify_tls.tip")} /></div>

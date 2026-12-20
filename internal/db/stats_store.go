@@ -12,20 +12,19 @@ import (
 // --- Servers ---
 
 type ServerRecord struct {
-	ID         string               `json:"id"`
-	Name       string               `json:"name"`
-	Kind       string               `json:"kind"`
-	URL        string               `json:"url"`
-	TokenEnc   string               `json:"-"`
-	SSLVerify  bool                 `json:"ssl_verify"`
-	EnvManaged bool                 `json:"env_managed"`
-	Enabled    bool                 `json:"enabled"`
-	Config     config.ScannerConfig `json:"config"`
-	CreatedAt  int64                `json:"created_at"`
+	ID        string               `json:"id"`
+	Name      string               `json:"name"`
+	Kind      string               `json:"kind"`
+	URL       string               `json:"url"`
+	TokenEnc  string               `json:"-"`
+	SSLVerify bool                 `json:"ssl_verify"`
+	Enabled   bool                 `json:"enabled"`
+	Config    config.ScannerConfig `json:"config"`
+	CreatedAt int64                `json:"created_at"`
 }
 
 func (d *DB) ListServers() ([]ServerRecord, error) {
-	rows, err := d.sql.Query(`SELECT id, name, kind, url, token_enc, ssl_verify, env_managed, enabled, config_json, created_at FROM servers ORDER BY created_at ASC`)
+	rows, err := d.sql.Query(`SELECT id, name, kind, url, token_enc, ssl_verify, enabled, config_json, created_at FROM servers ORDER BY created_at ASC`)
 	if err != nil {
 		return nil, err
 	}
@@ -33,13 +32,12 @@ func (d *DB) ListServers() ([]ServerRecord, error) {
 	var out []ServerRecord
 	for rows.Next() {
 		var s ServerRecord
-		var sslInt, envInt, enInt int
+		var sslInt, enInt int
 		var cfgRaw string
-		if err := rows.Scan(&s.ID, &s.Name, &s.Kind, &s.URL, &s.TokenEnc, &sslInt, &envInt, &enInt, &cfgRaw, &s.CreatedAt); err != nil {
+		if err := rows.Scan(&s.ID, &s.Name, &s.Kind, &s.URL, &s.TokenEnc, &sslInt, &enInt, &cfgRaw, &s.CreatedAt); err != nil {
 			return nil, err
 		}
 		s.SSLVerify = sslInt != 0
-		s.EnvManaged = envInt != 0
 		s.Enabled = enInt != 0
 		s.Config = config.DefaultScannerConfig()
 		_ = json.Unmarshal([]byte(cfgRaw), &s.Config)
@@ -52,12 +50,12 @@ func (d *DB) ListServers() ([]ServerRecord, error) {
 func (d *DB) UpsertServer(s ServerRecord) error {
 	cfgBytes, _ := json.Marshal(config.SanitizeScannerConfig(s.Config))
 	_, err := d.sql.Exec(
-		`INSERT INTO servers(id, name, kind, url, token_enc, ssl_verify, env_managed, enabled, config_json, created_at)
-		 VALUES(?,?,?,?,?,?,?,?,?,?)
+		`INSERT INTO servers(id, name, kind, url, token_enc, ssl_verify, enabled, config_json, created_at)
+		 VALUES(?,?,?,?,?,?,?,?,?)
 		 ON CONFLICT(id) DO UPDATE SET
 		   name=excluded.name, url=excluded.url, token_enc=CASE WHEN excluded.token_enc!='' THEN excluded.token_enc ELSE servers.token_enc END,
 		   ssl_verify=excluded.ssl_verify, enabled=excluded.enabled, config_json=excluded.config_json`,
-		s.ID, s.Name, s.Kind, s.URL, s.TokenEnc, boolInt(s.SSLVerify), boolInt(s.EnvManaged), boolInt(s.Enabled), string(cfgBytes), s.CreatedAt,
+		s.ID, s.Name, s.Kind, s.URL, s.TokenEnc, boolInt(s.SSLVerify), boolInt(s.Enabled), string(cfgBytes), s.CreatedAt,
 	)
 	return err
 }
@@ -69,7 +67,7 @@ func (d *DB) UpdateServerConfig(serverID string, cfg config.ScannerConfig) error
 }
 
 func (d *DB) DeleteServer(serverID string) error {
-	_, err := d.sql.Exec(`DELETE FROM servers WHERE id=? AND env_managed=0`, serverID)
+	_, err := d.sql.Exec(`DELETE FROM servers WHERE id=?`, serverID)
 	return err
 }
 
@@ -385,6 +383,19 @@ func (d *DB) AddEvent(serverID, level, category, message string) {
 }
 
 func (d *DB) AddEventUser(serverID, level, category, username, message string) {
+	now := time.Now().Unix()
+	// Coalesce identical bursts only within the same actor and server. Bound
+	// the candidate scan even if a service is producing many unique failures.
+	if level == "warning" || level == "warn" || level == "error" {
+		res, err := d.sql.Exec(`UPDATE events SET occurrences=occurrences+1,ts=? WHERE id=(
+  SELECT id FROM (SELECT * FROM events WHERE server_id=? ORDER BY id DESC LIMIT 100)
+  WHERE ts>=? AND level=? AND category=? AND username=? AND message=? ORDER BY id DESC LIMIT 1)`, now, serverID, now-60, level, category, username, message)
+		if err == nil {
+			if n, _ := res.RowsAffected(); n == 1 {
+				return
+			}
+		}
+	}
 	args := []any{"server_id", serverID, "category", category}
 	if username != "" {
 		args = append(args, "user", username)
@@ -421,7 +432,7 @@ func (d *DB) ActivityCounts(serverID string) (ActivityCounts, error) {
 	var totals ActivityCounts
 	err := d.sql.QueryRow(`SELECT
 		(SELECT COUNT(*) FROM items WHERE server_id=? AND skipped=0 AND (status IN ('pending','retry','scanning','active') OR priority_pos>0)) + (SELECT COUNT(*) FROM upload_jobs WHERE server_id=? AND status IN ('waiting_scan','queued','uploading','retry')),
- (SELECT COUNT(*) FROM scan_history WHERE server_id=?) + (SELECT COUNT(*) FROM upload_jobs WHERE server_id=? AND status IN ('uploaded','failed')),
+ (SELECT COUNT(*) FROM scan_history WHERE server_id=?) + (SELECT COUNT(*) FROM upload_jobs WHERE server_id=? AND status IN ('uploaded','failed','no_transfer')),
 		(SELECT COUNT(*) FROM items WHERE server_id=? AND skipped=1),
 		(SELECT COUNT(*) FROM events WHERE server_id=? OR server_id='')`,
 		serverID, serverID, serverID, serverID, serverID, serverID).Scan(&totals.Queue, &totals.History, &totals.Blocklist, &totals.Logs)
@@ -449,6 +460,7 @@ func (d *DB) GetScanSummary(serverID string) ScanSummary {
 // PruneRetention enforces configured log/history retention days and max log rows.
 func (d *DB) PruneRetention(serverID string, logDays, historyDays, maxLogRows int) (eventsDeleted, historyDeleted int64) {
 	now := time.Now().Unix()
+	_, _ = d.sql.Exec("DELETE FROM import_observations WHERE server_id=? AND observed_at<?", serverID, now-30*86400)
 	if logDays > 0 {
 		cutoff := now - int64(logDays)*86400
 		if res, err := d.sql.Exec(`DELETE FROM events WHERE server_id=? AND ts < ?`, serverID, cutoff); err == nil && res != nil {
@@ -457,7 +469,7 @@ func (d *DB) PruneRetention(serverID string, logDays, historyDays, maxLogRows in
 		}
 	}
 	if maxLogRows > 0 {
-		if res, err := d.sql.Exec(`DELETE FROM events WHERE server_id=? AND id NOT IN (SELECT id FROM events WHERE server_id=? ORDER BY id DESC LIMIT ?)`, serverID, serverID, maxLogRows); err == nil && res != nil {
+		if res, err := d.sql.Exec(`DELETE FROM events WHERE server_id=? AND id NOT IN (SELECT id FROM events WHERE server_id=? ORDER BY ts DESC,id DESC LIMIT ?)`, serverID, serverID, maxLogRows); err == nil && res != nil {
 			n, _ := res.RowsAffected()
 			eventsDeleted += n
 		}
@@ -542,7 +554,7 @@ func (d *DB) QueryEvents(serverID, level, category, search string, since int64, 
 		order = "LOWER(message) DESC, id DESC"
 	}
 	offset := (page - 1) * pageSize
-	rows, err := d.sql.Query(`SELECT id, server_id, ts, level, category, username, message FROM events WHERE `+where+` ORDER BY `+order+` LIMIT ? OFFSET ?`, append(args, pageSize, offset)...)
+	rows, err := d.sql.Query(`SELECT id, server_id, ts, level, category, username, CASE WHEN occurrences>1 THEN message||' (×'||occurrences||')' ELSE message END FROM events WHERE `+where+` ORDER BY `+order+` LIMIT ? OFFSET ?`, append(args, pageSize, offset)...)
 	if err != nil {
 		return EventPage{}, err
 	}

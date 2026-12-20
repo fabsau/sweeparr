@@ -11,15 +11,18 @@ import (
 )
 
 func (w *ServerWorker) reconcileDownloadLimits() {
-	clients := w.getCfgSnapshot().Uploads.DownloadClients
 	ticker := time.NewTicker(20 * time.Second)
 	defer ticker.Stop()
 	wasFailing := map[string]bool{}
+	var lastClients []config.DownloadClient
+	if uploads := w.getCfgSnapshot().Uploads; uploads != nil {
+		lastClients = append([]config.DownloadClient(nil), uploads.DownloadClients...)
+	}
 	for {
 		select {
 		case <-w.stopCh:
 			ctx, cancel := context.WithTimeout(context.WithoutCancel(w.ctx), 8*time.Second)
-			for _, client := range clients {
+			for _, client := range lastClients {
 				_ = w.reconcileClientLimit(ctx, client, "download", 0)
 				if supportsTorrentUploadLimit(client.Kind) {
 					_ = w.reconcileClientLimit(ctx, client, "upload", 0)
@@ -30,6 +33,14 @@ func (w *ServerWorker) reconcileDownloadLimits() {
 		case <-ticker.C:
 		}
 		settings := w.getCfgSnapshot()
+		var clients []config.DownloadClient
+		if settings.Uploads != nil {
+			clients = append([]config.DownloadClient(nil), settings.Uploads.DownloadClients...)
+		}
+		lastClients = clients
+		if len(clients) == 0 {
+			continue
+		}
 		tier := w.activeStreamLimits(settings.Uploads)
 		if settings.DryRun || settings.Uploads == nil || !settings.Uploads.Enabled {
 			tier = config.UploadRate{}

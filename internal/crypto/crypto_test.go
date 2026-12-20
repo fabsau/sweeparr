@@ -28,3 +28,30 @@ func TestEncryptDecryptAndTokens(t *testing.T) {
 		t.Fatalf("random token / hash mismatch")
 	}
 }
+
+func TestHKDFDomainAndAADSeparation(t *testing.T) {
+	var master [32]byte
+	for i := range master {
+		master[i] = byte(0xA0 + i)
+	}
+	ct, err := crypto.EncryptSecret(master, crypto.DomainPlex, "server:main:token", "plex-tok-xyz")
+	if err != nil {
+		t.Fatalf("EncryptSecret failed: %v", err)
+	}
+	pt, err := crypto.DecryptSecret(master, crypto.DomainPlex, "server:main:token", ct)
+	if err != nil || pt != "plex-tok-xyz" {
+		t.Fatalf("DecryptSecret failed: err=%v pt=%q", err, pt)
+	}
+	// Wrong domain must fail
+	if _, err := crypto.DecryptSecret(master, crypto.DomainArr, "server:main:token", ct); err == nil {
+		t.Fatal("expected decryption with wrong HKDF domain to fail")
+	}
+	// Wrong AAD (e.g., ciphertext transplanted to another server/record) must fail
+	if _, err := crypto.DecryptSecret(master, crypto.DomainPlex, "server:other:token", ct); err == nil {
+		t.Fatal("expected decryption with wrong AAD to fail")
+	}
+	// Legacy unkeyed Decrypt must also fail
+	if _, err := crypto.Decrypt(master, ct); err == nil {
+		t.Fatal("expected raw Decrypt with master key to fail for HKDF ciphertext")
+	}
+}

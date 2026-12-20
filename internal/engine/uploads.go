@@ -21,12 +21,24 @@ import (
 )
 
 type activeUpload struct {
+	Phase      string `json:"phase,omitempty"`
 	Account    string `json:"account,omitempty"`
 	ID         int64  `json:"id"`
 	Title      string `json:"title"`
 	Kind       string `json:"kind"`
 	TotalBytes int64  `json:"total_bytes"`
 	upload.Progress
+}
+
+func (w *ServerWorker) uploadPhase(id int64, phase string) {
+	w.mu.Lock()
+	if w.uploadActive != nil && w.uploadActive.ID == id {
+		next := *w.uploadActive
+		next.Phase = phase
+		w.uploadActive = &next
+	}
+	w.mu.Unlock()
+	w.bumpVersion(false)
 }
 
 func (w *ServerWorker) UploadEnabled() bool {
@@ -165,7 +177,7 @@ func lockArrFiles(cfg config.ScannerConfig, files map[string]struct{}) (map[stri
 		file, info, err := lockUploadFile(mapping.Source, relative)
 		if err == nil {
 			locked[mediaPath] = arrFileLock{local: localPath, file: file, info: info}
-		} else {
+		} else if !errors.Is(err, os.ErrNotExist) {
 			busy = true
 		}
 	}
@@ -181,8 +193,8 @@ func (w *ServerWorker) registerUploads(item db.MediaItem, locks map[string]arrFi
 	}
 
 	matched, addedCount := false, 0
-	for _, part := range item.Parts {
-		locked, ok := locks[filepath.ToSlash(filepath.Clean(part))]
+	for _, part := range item.FileParts {
+		locked, ok := locks[filepath.ToSlash(filepath.Clean(part.Path))]
 		if !ok {
 			continue
 		}
@@ -191,9 +203,12 @@ func (w *ServerWorker) registerUploads(item db.MediaItem, locks map[string]arrFi
 		if err != nil || uploadIdentity(now) != uploadIdentity(locked.info) {
 			return matched, addedCount, errSourceChanged
 		}
+		if now.Size() <= 0 || part.Size != now.Size() {
+			return matched, addedCount, fmt.Errorf("waiting for matching Plex and local sizes (%d and %d bytes)", part.Size, now.Size())
+		}
 		status := "waiting_scan"
 		mapping, _ := uploadMapping(cfg, locked.local)
-		if mapping != nil && (mapping.AnalysisMode == "none" || (item.Status == "complete" && len(item.Missing) == 0)) {
+		if mapping != nil && mapping.AnalysisMode == "none" {
 			status = "queued"
 		}
 		j := db.UploadJob{
@@ -206,6 +221,11 @@ func (w *ServerWorker) registerUploads(item db.MediaItem, locks map[string]arrFi
 			w.db.AddEvent(w.rec.ID, "error", "upload", "Could not register upload for "+item.Title)
 			return matched, addedCount, err
 		} else if added {
+			if status == "waiting_scan" {
+				if err := w.db.ReconcileVersion(w.rec.ID, j); err != nil {
+					return matched, addedCount, err
+				}
+			}
 			addedCount++
 			w.db.AddEvent(w.rec.ID, "info", "upload", "Registered upload for "+item.Title)
 		}
@@ -231,7 +251,11 @@ func (w *ServerWorker) lockUploadsForAnalysis(item *db.MediaItem, cfg config.Sca
 		}
 		file, info, err := lockUploadFile(mapping.Source, relative)
 		if errors.Is(err, os.ErrNotExist) {
-			_ = w.db.UpdateUpload(w.rec.ID, j.ID, "failed", "Imported file is no longer on the local mount", 0)
+			if w.supersededVersion(w.ctx, cfg, item, j) {
+				_ = w.db.UpdateUpload(w.rec.ID, j.ID, "no_transfer", "Local version removed. Arr manages a different Plex file", 0)
+			} else {
+				_ = w.db.UpdateUpload(w.rec.ID, j.ID, "failed", "Imported file is no longer on the local mount", 0)
+			}
 			continue
 		}
 		if err != nil {
@@ -259,16 +283,16 @@ func (w *ServerWorker) uploadsAfterAnalysis(item *db.MediaItem, cfg config.Scann
 		if item != nil && item.Status == "complete" {
 			waiting, _ := w.db.UploadsForScan(w.rec.ID, item.Key)
 			for _, job := range waiting {
-				_ = w.db.SetUploadScanReady(w.rec.ID, job.ID)
+				_ = w.db.SetUploadScanReady(w.rec.ID, job.ID, "")
 			}
 			w.NotifyUploads()
 		}
 		return
 	}
 
-	parts := make(map[string]bool, len(item.Parts))
-	for _, part := range item.Parts {
-		parts[normalizeArrPath(part, cfg.PathMappings)] = true
+	parts := make(map[string]bool, len(item.FileParts))
+	for _, part := range item.FileParts {
+		parts[normalizeArrPath(part.Path, cfg.PathMappings)] = true
 	}
 	for i, job := range jobs {
 		if i >= len(files) {
@@ -276,14 +300,29 @@ func (w *ServerWorker) uploadsAfterAnalysis(item *db.MediaItem, cfg config.Scann
 			continue
 		}
 		info, err := files[i].Stat()
-		if err == nil && parts[job.Path] && uploadIdentity(info) == job.Identity {
-			if err := w.db.SetUploadScanReady(w.rec.ID, job.ID); err != nil {
+		if err == nil && parts[job.Path] && uploadIdentity(info) == job.Identity &&
+			verifiedCurrentPart(item, cfg, job.Path, info) {
+			if err := w.db.SetUploadScanReady(w.rec.ID, job.ID, item.FileParts[0].Key); err != nil {
 				w.db.AddEvent(w.rec.ID, "error", "upload", "Could not mark verified analysis ready for transfer")
 			}
 		} else {
 			_ = w.db.UpdateUpload(w.rec.ID, job.ID, "failed", "Scanned media no longer matches the imported file", 0)
 		}
 	}
+}
+
+func verifiedCurrentPart(item *db.MediaItem, cfg config.ScannerConfig, filename string, info os.FileInfo) bool {
+	// Plex exposes several capabilities at the metadata-item level. A result cannot
+	// prove which file supplied them when there are multiple editions or parts.
+	if len(item.FileParts) != 1 {
+		return false
+	}
+	part := item.FileParts[0]
+	if part.Key == "" || normalizeArrPath(part.Path, cfg.PathMappings) != filename || part.Size != info.Size() {
+		return false
+	}
+	current, err := os.Lstat(filename)
+	return err == nil && os.SameFile(info, current) && uploadIdentity(current) == uploadIdentity(info)
 }
 
 func (w *ServerWorker) uploadLoop() {
@@ -299,6 +338,7 @@ func (w *ServerWorker) uploadLoop() {
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	nextScheduleCheck := time.Time{}
+	nextReconcile := time.Time{}
 	sourceChecks := map[string]time.Time{}
 	draining := map[string]bool{}
 	for {
@@ -320,6 +360,10 @@ func (w *ServerWorker) uploadLoop() {
 			continue
 		}
 		now := time.Now()
+		if !cfg.WebhookOnly && !now.Before(nextReconcile) {
+			w.startReconciliation()
+			nextReconcile = now.Add(10 * time.Minute)
+		}
 		if len(cfg.Maintenance) > 0 && !now.Before(nextScheduleCheck) {
 			w.scheduleUploadMaintenance(cfg, now)
 			nextScheduleCheck = now.Add(time.Minute)
@@ -408,6 +452,8 @@ func (w *ServerWorker) runUpload(ctx context.Context, cfg *config.UploadConfig, 
 			status, next = "failed", 0
 		} else if errors.Is(err, errDestinationConflict) {
 			status, next = "failed", 0
+		} else if errors.Is(err, errAnalysisPaused) {
+			status, next = "retry", time.Now().Add(time.Minute).Unix()
 		} else if errors.Is(err, errAnalysisRequired) {
 			status, next = "waiting_scan", 0
 		} else if errors.As(err, &quota) {
@@ -419,6 +465,16 @@ func (w *ServerWorker) runUpload(ctx context.Context, cfg *config.UploadConfig, 
 			status, next = "retry", time.Now().Add(wait).Unix()
 		}
 		w.db.AddEvent(w.rec.ID, "warning", "upload", fmt.Sprintf("%s: %s (%s)", j.Title, message, status))
+	} else if j.Kind == "move" {
+		status = "no_transfer"
+		message = "No eligible files were moved"
+		if execution, loadErr := w.db.GetUploadExecution(w.rec.ID, j.ID); loadErr == nil && execution != nil && execution.Next > 0 && !j.Task.DryRun {
+			status = "uploaded"
+			message = fmt.Sprintf("Moved %d file(s)", execution.Next)
+		}
+		if status != "no_transfer" {
+			w.db.AddEvent(w.rec.ID, "info", "upload", j.Title+": "+message)
+		}
 	} else {
 		message := "Uploaded "
 		if j.Kind != "upload" {
@@ -446,6 +502,8 @@ var errSourceChanged = errors.New("local file changed or is no longer on the con
 
 var errDestinationConflict = errors.New("destination contains different media; resolve the rclone immutable-file conflict before retrying")
 
+var errAnalysisPaused = errors.New("scanner paused; verified transfer deferred")
+
 var errAnalysisRequired = errors.New("waiting for enabled media analysis before upload")
 
 func (w *ServerWorker) sendUpload(ctx context.Context, cfg *config.UploadConfig, j db.UploadJob) error {
@@ -466,10 +524,30 @@ func (w *ServerWorker) sendUpload(ctx context.Context, cfg *config.UploadConfig,
 	if mapping == nil {
 		return errSourceChanged
 	}
+	if mapping.AnalysisMode != "none" && !execution.Started && w.getCfgSnapshot().Paused {
+		return errAnalysisPaused
+	}
 	pool := mappingAccountPool(*mapping)
 	if !execution.Started {
 		if _, err := w.selectTransferAccount(cfg, pool, time.Now()); err != nil {
 			return err
+		}
+	}
+	var verifiedItem *db.MediaItem
+	if mapping.AnalysisMode == "none" && !execution.Started && j.ItemKey != "" {
+		current := w.getCfgSnapshot()
+		if current.Arr != nil && current.Arr.Enabled {
+			item, err := w.db.GetItem(w.rec.ID, j.ItemKey)
+			if err != nil || item == nil {
+				return errSourceChanged
+			}
+			part, ok := matchPart(item, current, j)
+			if !ok {
+				return errSourceChanged
+			}
+			if err := w.checkOwner(ctx, current, item, part); err != nil {
+				return err
+			}
 		}
 	}
 	if mapping.AnalysisMode != "none" {
@@ -480,7 +558,9 @@ func (w *ServerWorker) sendUpload(ctx context.Context, cfg *config.UploadConfig,
 		if item == nil {
 			return fmt.Errorf("%w: media is no longer in the Plex catalog", errSourceChanged)
 		}
-		if item.Skipped || item.Status != "complete" || len(item.Missing) != 0 {
+		verifiedItem = item
+		part, matched := matchPart(item, w.getCfgSnapshot(), j)
+		if item.Skipped || (len(item.FileParts) == 1 && (item.Status != "complete" || len(item.Missing) != 0)) || !j.AnalysisVerified || !matched || part.Key != j.VerifiedPartKey {
 			if !item.Skipped {
 				_, _ = w.db.EnqueueKeysBy(w.rec.ID, []string{j.ItemKey}, false, "system", "upload requires media analysis")
 				w.wake()
@@ -496,8 +576,35 @@ func (w *ServerWorker) sendUpload(ctx context.Context, cfg *config.UploadConfig,
 		return errors.New("local file is locked or unavailable")
 	}
 	defer file.Close()
-	if uploadIdentity(info) != j.Identity {
+	if uploadIdentity(info) != j.Identity || (verifiedItem != nil && len(verifiedItem.FileParts) == 1 && !verifiedCurrentPart(verifiedItem, w.getCfgSnapshot(), j.Path, info)) {
 		return errSourceChanged
+	}
+	// An upload may wait hours for its age or schedule. Re-check the actual
+	// Plex version and the current policy immediately before starting a copy.
+	if verifiedItem != nil && verifiedItem.RatingKey != "" && !execution.Started {
+		currentCfg := w.getCfgSnapshot()
+		verifyCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		fresh, inspectErr := w.adapter.InspectItem(verifyCtx, verifiedItem.RatingKey, verifiedItem.Library)
+		cancel()
+		if inspectErr != nil || fresh == nil || fresh.Key != j.ItemKey || fresh.RatingKey != verifiedItem.RatingKey {
+			return errAnalysisRequired
+		}
+		part, matched := matchPart(fresh, currentCfg, j)
+		if !matched || part.Key != j.VerifiedPartKey {
+			return errAnalysisRequired
+		}
+		if err := w.checkOwner(ctx, currentCfg, fresh, part); err != nil {
+			return fmt.Errorf("%w: %v", errAnalysisRequired, err)
+		}
+		fresh, matched = versionView(fresh, part)
+		if !matched || !verifiedCurrentPart(fresh, currentCfg, j.Path, info) {
+			return errAnalysisRequired
+		}
+		_, fresh.Missing = evaluateItemStatus(*fresh, currentCfg, w.db.GetDisabledCapsMap(w.rec.ID)[fresh.Library], w.db.GetCapModesMap(w.rec.ID)[fresh.Library])
+		excludeAbsentChapters(ctx, fresh, file)
+		if len(w.optionalResults(fresh, currentCfg, []db.UploadJob{j})) != len(fresh.Missing) {
+			return errAnalysisRequired
+		}
 	}
 	client, err := upload.NewClient(cfg)
 	if err != nil {
@@ -607,10 +714,19 @@ func (w *ServerWorker) sendUpload(ctx context.Context, cfg *config.UploadConfig,
 			if err != nil || uploadIdentity(final) != j.Identity {
 				return errSourceChanged
 			}
+			if mapping.AnalysisMode == "required" || mapping.VerifiedRemoteMount != "" {
+				w.uploadPhase(j.ID, "verifying")
+			}
+			if mapping.AnalysisMode == "required" && mapping.VerifiedRemoteMount == "" {
+				if err := client.VerifyCopy(ctx, remote, path.Join(mapping.Destination, relative), final.Size()); err != nil {
+					return err
+				}
+			}
 			if mapping.VerifiedRemoteMount != "" {
 				if err := removeVerifiedUpload(ctx, file, info, mapping, relative, cfg.StagingDir, group); err != nil {
 					return err
 				}
+				w.uploadPhase(j.ID, "cleanup")
 				cleanEmptyUploadDirectories(mapping.Source, relative, mapping.RemoveEmptyDirDepth)
 				return nil
 			}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -18,6 +19,7 @@ import (
 	"github.com/fabsau/sweeparr/internal/api"
 	"github.com/fabsau/sweeparr/internal/auth"
 	"github.com/fabsau/sweeparr/internal/config"
+	"github.com/fabsau/sweeparr/internal/crypto"
 	"github.com/fabsau/sweeparr/internal/db"
 	"github.com/fabsau/sweeparr/internal/demo"
 	"github.com/fabsau/sweeparr/internal/engine"
@@ -27,7 +29,7 @@ import (
 
 func main() {
 	healthcheck := flag.Bool("healthcheck", false, "run HTTP healthcheck against local server and exit")
-	validateConfig := flag.Bool("validate-config", false, "validate YAML/environment configuration and exit")
+	rotateMasterKey := flag.Bool("rotate-master-key", false, "re-encrypt stored secrets from SWEEPARR_OLD_MASTER_KEY[_FILE] to active SWEEPARR_MASTER_KEY[_FILE]")
 	showVersion := flag.Bool("version", false, "print Sweeparr version and exit")
 	demoMode := flag.Bool("demo", false, "start an isolated demo with sample data")
 	flag.Parse()
@@ -59,20 +61,19 @@ func main() {
 		slog.Error("failed to load configuration", "error", err)
 		os.Exit(1)
 	}
-	if *validateConfig {
-		slog.Info("configuration valid",
-			"config_managed", env.ConfigManaged,
-			"config_file", env.ConfigFile,
-			"servers", len(env.Servers),
-			"oidc_enabled", env.OIDCEnabled(),
-		)
-		os.Exit(0)
-	}
 	config.ConfigureLogger(env.LogLevel, env.LogFormat)
 
-	if err := dropPrivilegesIfConfigured(env.StateDir); err != nil {
+	if err := dropPrivilegesIfConfigured(env.DataDir); err != nil {
 		slog.Error("failed to switch process user/group", "error", err)
 		os.Exit(1)
+	}
+
+	if *rotateMasterKey {
+		if err := runRotateMasterKey(env); err != nil {
+			slog.Error("master key rotation failed", "error", err)
+			os.Exit(1)
+		}
+		os.Exit(0)
 	}
 
 	slog.Info("sweeparr starting",
@@ -81,13 +82,10 @@ func main() {
 		"uid", os.Getuid(),
 		"gid", os.Getgid(),
 		"port", env.Port,
-		"state_dir", env.StateDir,
-		"log_level", env.LogLevel,
-		"log_format", env.LogFormat,
-		"plex_url", env.PlexURL,
-		"plex_token_source", env.PlexTokenSource,
-		"plex_ssl_verify", env.PlexSSLVerify,
-		"oidc_enabled", env.OIDCEnabled(),
+		"data_dir", env.DataDir,
+		"master_key_source", env.MasterKeySource,
+		"public_url", env.PublicURL,
+		"direct_http", env.DirectHTTP,
 		"rp_id", env.RPID,
 	)
 
@@ -99,6 +97,133 @@ func main() {
 		}
 		runServer(ctx, env)
 	}
+}
+
+func runRotateMasterKey(env config.EnvConfig) error {
+	if env.DemoMode {
+		return fmt.Errorf("cannot rotate master key in demo mode")
+	}
+	oldKey, oldSrc, err := config.ParseMasterKeyEnv("SWEEPARR_OLD_MASTER_KEY")
+	if err != nil {
+		return err
+	}
+	if oldSrc == "none" {
+		return fmt.Errorf("SWEEPARR_OLD_MASTER_KEY or SWEEPARR_OLD_MASTER_KEY_FILE is required")
+	}
+	dbPath := filepath.Join(env.DataDir, "sweeparr.db")
+	database, err := db.Open(dbPath)
+	if err != nil {
+		return fmt.Errorf("open database: %w", err)
+	}
+	defer database.Close()
+
+	reencrypted := 0
+	servers, err := database.ListServers()
+	if err != nil {
+		return err
+	}
+	for _, s := range servers {
+		if s.TokenEnc != "" {
+			aad := "server:" + s.ID + ":token"
+			plain, err := crypto.DecryptSecret(oldKey, crypto.DomainPlex, aad, s.TokenEnc)
+			if err != nil {
+				return fmt.Errorf("decrypt Plex token for %s: %w", s.ID, err)
+			}
+			enc, err := crypto.EncryptSecret(env.MasterKey, crypto.DomainPlex, aad, plain)
+			if err != nil {
+				return err
+			}
+			s.TokenEnc = enc
+			if err := database.UpsertServer(s); err != nil {
+				return err
+			}
+			reencrypted++
+		}
+		for _, spec := range []struct {
+			key    string
+			domain string
+			aad    string
+		}{
+			{"arr_settings:" + s.ID, crypto.DomainArr, "server:" + s.ID + ":arr_settings"},
+			{"transfer_tuning:" + s.ID, crypto.DomainTransfers, "server:" + s.ID + ":transfer_tuning"},
+		} {
+			raw := database.GetAppSetting(spec.key)
+			if raw == "" {
+				continue
+			}
+			plain, err := crypto.DecryptSecret(oldKey, spec.domain, spec.aad, raw)
+			if err != nil {
+				return fmt.Errorf("decrypt %s: %w", spec.key, err)
+			}
+			enc, err := crypto.EncryptSecret(env.MasterKey, spec.domain, spec.aad, plain)
+			if err != nil {
+				return err
+			}
+			if err := database.SetAppSetting(spec.key, enc); err != nil {
+				return err
+			}
+			reencrypted++
+		}
+	}
+
+	if rawOIDC := database.GetAppSetting("oidc_config"); rawOIDC != "" {
+		var stored struct {
+			ClientSecretEnc string `json:"client_secret_enc"`
+		}
+		if json.Unmarshal([]byte(rawOIDC), &stored) == nil && stored.ClientSecretEnc != "" {
+			aad := "app:oidc:client_secret"
+			plain, err := crypto.DecryptSecret(oldKey, crypto.DomainOIDC, aad, stored.ClientSecretEnc)
+			if err != nil {
+				return fmt.Errorf("decrypt OIDC secret: %w", err)
+			}
+			enc, err := crypto.EncryptSecret(env.MasterKey, crypto.DomainOIDC, aad, plain)
+			if err != nil {
+				return err
+			}
+			var full map[string]any
+			if json.Unmarshal([]byte(rawOIDC), &full) == nil {
+				full["client_secret_enc"] = enc
+				if b, err := json.Marshal(full); err == nil {
+					if err := database.SetAppSetting("oidc_config", string(b)); err != nil {
+						return err
+					}
+					reencrypted++
+				}
+			}
+		}
+	}
+
+	users, err := database.ListUsers()
+	if err != nil {
+		return err
+	}
+	for _, u := range users {
+		mfas, err := database.ListUserMFA(u.ID)
+		if err != nil {
+			return err
+		}
+		aad := "user:" + u.ID + ":totp"
+		for _, m := range mfas {
+			if m.SecretEnc == "" {
+				continue
+			}
+			plain, err := crypto.DecryptSecret(oldKey, crypto.DomainTOTP, aad, m.SecretEnc)
+			if err != nil {
+				return fmt.Errorf("decrypt TOTP secret for %s: %w", u.ID, err)
+			}
+			enc, err := crypto.EncryptSecret(env.MasterKey, crypto.DomainTOTP, aad, plain)
+			if err != nil {
+				return err
+			}
+			if err := database.UpdateUserMFASecret(m.ID, u.ID, enc); err != nil {
+				return err
+			}
+			reencrypted++
+		}
+	}
+
+	slog.Info("master key rotation completed", "reencrypted_records", reencrypted, "new_key_source", env.MasterKeySource)
+	return nil
 }
 
 func runServer(ctx context.Context, env config.EnvConfig) {
@@ -114,7 +239,7 @@ func runServer(ctx context.Context, env config.EnvConfig) {
 		}
 	}
 
-	databasePath := filepath.Join(env.StateDir, "sweeparr.db")
+	databasePath := filepath.Join(env.DataDir, "sweeparr.db")
 	if env.DemoMode {
 		databasePath = ":memory:"
 	}
@@ -130,15 +255,6 @@ func runServer(ctx context.Context, env config.EnvConfig) {
 	if err != nil {
 		slog.Error("failed to initialize auth service", "error", err)
 		os.Exit(1)
-	}
-	if env.AdminUser != "" && env.AdminPassword != "" {
-		if needs, _ := authSvc.NeedsSetup(); needs {
-			if _, _, err := authSvc.SetupAdmin(env.AdminUser, env.AdminPassword, env.AdminUser); err != nil {
-				slog.Warn("bootstrap admin setup skipped", "error", err)
-			} else {
-				slog.Info("bootstrapped initial admin user from environment", "username", env.AdminUser)
-			}
-		}
 	}
 
 	var adapterFactory engine.AdapterFactory

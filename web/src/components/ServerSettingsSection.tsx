@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { ArrowLeftRight, ClipboardCheck, FolderSearch, GripVertical, Wifi, X } from "lucide-react";
 import { serverApi } from "../api";
 import { useLocaleFormat } from "../utils/format";
-import { Checkbox, InfoPopover } from "./Controls";
+import { Checkbox, InfoPopover, SelectMenu } from "./Controls";
 import { moveEntry } from "./DataTable";
 import { CAP_DEFS } from "./MediaExplorer";
 import type { LibrarySummary, ScannerConfig, ServerSummary } from "../types";
@@ -31,9 +31,9 @@ export function MediaServersCard({
   serverId,
   servers,
   canScan,
-  iacLocked,
   addButton,
   connectionEditor,
+  deleteButton,
   onSelectServer,
   onChangeCfg,
   onLibrariesDiscovered,
@@ -41,9 +41,9 @@ export function MediaServersCard({
   serverId: string;
   servers: ServerSummary[];
   canScan: boolean;
-  iacLocked?: boolean;
   addButton?: ReactNode;
   connectionEditor?: (server: ServerSummary) => ReactNode;
+  deleteButton?: (server: ServerSummary) => ReactNode;
   onSelectServer: (id: string) => void;
   onChangeCfg: (updater: (prev: ScannerConfig) => ScannerConfig) => void;
   onLibrariesDiscovered: (libs: LibrarySummary[]) => void;
@@ -62,9 +62,13 @@ export function MediaServersCard({
             text={t("settings.media_servers.tip")}
           />
         </div>
+        {addButton}
       </div>
 
       <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        {servers.length === 0 && (
+          <p className="muted small">{t("error.no_servers")}</p>
+        )}
         {servers.map((s) => {
           const isCurrent = s.id === serverId;
           const displayName = s.server_name || s.name || t("settings.primary_server");
@@ -84,6 +88,7 @@ export function MediaServersCard({
               </div>
               <div className="action-group">
                 {connectionEditor?.(s)}
+                {deleteButton?.(s)}
                 {!isCurrent && (
                   <button type="button" className="btn btn-xs btn-primary" onClick={() => onSelectServer(s.id)}>
                     <ArrowLeftRight size={12} aria-hidden="true" />
@@ -144,7 +149,6 @@ export function MediaServersCard({
                       <ClipboardCheck size={12} aria-hidden="true" />
                       <span>{t("settings.check_server")}</span>
                     </button>
-                    {!iacLocked && (
                     <button
                       type="button"
                       className="btn btn-xs btn-primary"
@@ -230,7 +234,6 @@ export function MediaServersCard({
                       <FolderSearch size={12} aria-hidden="true" />
                       <span>{t("settings.find_new_libs")}</span>
                     </button>
-                    )}
                   </>
                 )}
               </div>
@@ -367,13 +370,15 @@ export function LibrariesAndCapsCard({
     return defaultCapsForKind(kind);
   }
 
-  function toggleLibCap(lib: LibrarySummary, capId: string) {
-    const current = getLibCaps(lib);
-    const has = current.includes(capId);
-    const next = has ? current.filter((x) => x !== capId) : [...current, capId];
+  function setPolicy(lib: LibrarySummary, cap: string, policy: string) {
+    const required = getLibCaps(lib).filter((value) => value !== cap);
+    const optional = (cfg.best_effort?.[lib.title] || []).filter((value) => value !== cap);
+    if (policy !== "off") required.push(cap);
+    if (policy === "optional") optional.push(cap);
     onChangeCfg((prev) => ({
       ...prev,
-      library_capabilities: { ...(prev.library_capabilities || {}), [lib.title]: next },
+      library_capabilities: { ...prev.library_capabilities, [lib.title]: required },
+      best_effort: { ...prev.best_effort, [lib.title]: optional },
     }));
   }
 
@@ -382,7 +387,7 @@ export function LibrariesAndCapsCard({
       <div className="section-head-row">
         <div className="field-label-row">
           <h3>{t("settings.libs_caps")}</h3>
-          <InfoPopover title={t("settings.libs_caps")} text={t("settings.libs_caps.tip")} />
+          <InfoPopover title={t("settings.libs_caps")} text={t("settings.libs_caps.tip") + " " + t("settings.analysis_help")} />
         </div>
       </div>
 
@@ -421,12 +426,17 @@ export function LibrariesAndCapsCard({
                   return (
                     <span key={c.id} className="field-label-row">
                       <span style={disabledOnServer ? { opacity: 0.48 } : undefined}>
-                        <Checkbox
-                          checked={!disabledOnServer && activeCaps.includes(c.id)}
-                          disabled={!canScan || !enabled || disabledOnServer}
-                          onChange={() => toggleLibCap(lib, c.id)}
-                          label={t(c.labelKey)}
-                        />
+                        <span className="field-label-row">
+                          {t(c.labelKey)}
+                          <SelectMenu
+                            compact
+                            ariaLabel={lib.title + " · " + t(c.labelKey)}
+                            value={disabledOnServer || !activeCaps.includes(c.id) ? "off" : cfg.best_effort?.[lib.title]?.includes(c.id) ? "optional" : "required"}
+                            disabled={!canScan || !enabled || disabledOnServer}
+                            options={["required", "optional", "off"].map((value) => ({ value, label: t("settings.analysis_" + value) }))}
+                            onChange={(value) => setPolicy(lib, c.id, value)}
+                          />
+                        </span>
                       </span>
                       {(disabledOnServer || !enabled) && (
                         <InfoPopover

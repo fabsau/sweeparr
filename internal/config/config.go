@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -23,49 +22,26 @@ var AllTriggers = []string{
 	"analyze", "loudness", "chapters", "intros", "ads",
 }
 
-// EnvConfig holds process-level environment and security settings.
+// EnvConfig holds minimal process bootstrap and network perimeter settings.
+// All integration connections, secrets, authentication policies, and automation
+// rules are stored encrypted in SQLite and managed through the web GUI.
 type EnvConfig struct {
-	DemoMode           bool
-	DemoResetAt        time.Time
-	DemoReset          func()
-	ConfigFile         string
-	ConfigManaged      bool
-	Servers            []ServerSpec
-	StateDir           string
-	Port               string
-	LogLevel           string
-	LogFormat          string
-	PlexName           string
-	PlexURL            string
-	PlexToken          string
-	PlexTokenSource    string
-	PlexSSLVerify      bool
-	AllowedHosts       []string
-	AdminUser          string
-	AdminPassword      string
-	OIDCIssuer         string
-	OIDCClientID       string
-	OIDCClientSecret   string
-	OIDCRedirectURL    string
-	OIDCAutoCreate     bool
-	OIDCEmailMatching  bool
-	OIDCGroupsClaim    string
-	OIDCAdminGroups    []string
-	OIDCOperatorGroups []string
-	OIDCViewerGroups   []string
-	RPID               string
-	RPDisplayName      string
-	RPOrigins          []string
-	PublicURL          string
-	DirectHTTP         bool
-	TrustedProxies     []netip.Prefix
-	ProxyAuthOrigins   []string
-	SessionTTL         time.Duration
-	MasterKey          [32]byte
-}
-
-func (e EnvConfig) OIDCEnabled() bool {
-	return e.OIDCIssuer != "" && e.OIDCClientID != "" && e.OIDCClientSecret != "" && e.OIDCRedirectURL != ""
+	DemoMode        bool
+	DemoResetAt     time.Time
+	DemoReset       func()
+	DataDir         string
+	Port            string
+	LogLevel        string
+	LogFormat       string
+	PublicURL       string
+	DirectHTTP      bool
+	TrustedProxies  []netip.Prefix
+	RPID            string
+	RPDisplayName   string
+	RPOrigins       []string
+	SessionTTL      time.Duration
+	MasterKey       [32]byte
+	MasterKeySource string // "secret_file" | "env" | "data_dir_file" | "ephemeral"
 }
 
 var runtimeLogLevel slog.LevelVar
@@ -107,219 +83,165 @@ func DebugLoggingEnabled() bool {
 	return runtimeLogLevel.Level() == slog.LevelDebug
 }
 
-// EvaluateOIDCRole maps a user's OIDC groups to a Sweeparr role ("admin", "operator", or "viewer") based on configured group lists.
-func (e EnvConfig) EvaluateOIDCRole(userGroups []string) (role string, allowed bool) {
-	for _, ug := range userGroups {
-		ug = strings.TrimSpace(ug)
-		if ug == "" {
-			continue
-		}
-		for _, ag := range e.OIDCAdminGroups {
-			if strings.EqualFold(ug, strings.TrimSpace(ag)) {
-				return "admin", true
-			}
-		}
+func deriveRPFromPublicURL(raw string) (string, string) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return "", ""
 	}
-	for _, ug := range userGroups {
-		ug = strings.TrimSpace(ug)
-		if ug == "" {
-			continue
-		}
-		for _, og := range e.OIDCOperatorGroups {
-			if strings.EqualFold(ug, strings.TrimSpace(og)) {
-				return "operator", true
-			}
-		}
+	rpID, err := SanitizeHost(u.Hostname())
+	if err != nil {
+		return "", ""
 	}
-	if len(e.OIDCViewerGroups) == 0 {
-		return "viewer", true
+	origin, err := ValidateOrigin(u.Scheme + "://" + u.Host)
+	if err != nil {
+		return rpID, ""
 	}
-	for _, ug := range userGroups {
-		ug = strings.TrimSpace(ug)
-		if ug == "" {
-			continue
-		}
-		for _, vg := range e.OIDCViewerGroups {
-			if strings.EqualFold(ug, strings.TrimSpace(vg)) {
-				return "viewer", true
-			}
-		}
-	}
-	return "", false
+	return rpID, origin
 }
 
-// LoadEnv loads process configuration from environment variables and Docker secrets (*_FILE).
+// SameEndpointOrigin reports whether two HTTP(S) URLs share the same scheme,
+// lowercase hostname, and effective port (treating default ports 80/443 explicitly).
+func SameEndpointOrigin(a, b string) bool {
+	ua, errA := url.Parse(strings.TrimSpace(a))
+	ub, errB := url.Parse(strings.TrimSpace(b))
+	if errA != nil || errB != nil {
+		return false
+	}
+	schemeA, schemeB := strings.ToLower(ua.Scheme), strings.ToLower(ub.Scheme)
+	if (schemeA != "http" && schemeA != "https") || schemeA != schemeB {
+		return false
+	}
+	hostA, hostB := strings.ToLower(ua.Hostname()), strings.ToLower(ub.Hostname())
+	if hostA == "" || hostA != hostB {
+		return false
+	}
+	portOf := func(u *url.URL, scheme string) string {
+		if p := u.Port(); p != "" {
+			return p
+		}
+		if scheme == "https" {
+			return "443"
+		}
+		return "80"
+	}
+	return portOf(ua, schemeA) == portOf(ub, schemeB)
+}
+
+// LoadEnv loads the minimal container bootstrap configuration:
+//   - SWEEPARR_DATA_DIR (default "/data")
+//   - SWEEPARR_MASTER_KEY_FILE / SWEEPARR_MASTER_KEY (fallback "<DataDir>/.master.key")
+//   - SWEEPARR_PORT (default "8080")
+//   - SWEEPARR_PUBLIC_URL (optional; auto-derives WebAuthn RP ID, origins, and HTTPS mode)
+//   - SWEEPARR_TRUSTED_PROXIES (optional comma-separated IPs/CIDRs)
 func LoadEnv() (EnvConfig, error) {
-	stateDir, err := ValidateSafePath(firstEnv("SWEEPARR_STATE_DIR", "", "/state"))
+	dataDirRaw := strings.TrimSpace(os.Getenv("SWEEPARR_DATA_DIR"))
+	if dataDirRaw == "" {
+		dataDirRaw = "/data"
+	}
+	dataDir, err := ValidateSafePath(dataDirRaw)
 	if err != nil {
-		return EnvConfig{}, fmt.Errorf("invalid SWEEPARR_STATE_DIR: %w", err)
+		return EnvConfig{}, fmt.Errorf("invalid SWEEPARR_DATA_DIR: %w", err)
 	}
-	if err := os.MkdirAll(stateDir, 0o700); err != nil {
-		return EnvConfig{}, fmt.Errorf("create state dir %s: %w", stateDir, err)
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		return EnvConfig{}, fmt.Errorf("create data dir %s: %w", dataDir, err)
 	}
-	port, err := ValidatePort(firstEnv("SWEEPARR_PORT", "", "8080"))
+	port, err := ValidatePort(strings.TrimSpace(os.Getenv("SWEEPARR_PORT")))
 	if err != nil {
 		return EnvConfig{}, fmt.Errorf("invalid SWEEPARR_PORT: %w", err)
-	}
-	logLevel := SanitizeText(firstEnv("SWEEPARR_LOG_LEVEL", "", "INFO"), 16)
-	logFormat := SanitizeText(firstEnv("SWEEPARR_LOG_FORMAT", "", "json"), 16)
-
-	plexURL := strings.TrimRight(SanitizeText(firstEnv("PLEX_URL", "", "https://plex:32400"), 2048), "/")
-	plexToken, tokenSource := ReadSecretEnvWithSource("PLEX_TOKEN")
-	sslVerify := !isFalsy(os.Getenv("PLEX_SSL_VERIFY"))
-	var allowedHosts []string
-	for _, h := range splitCSV(os.Getenv("SWEEPARR_ALLOWED_HOSTS")) {
-		if cleanH, hErr := SanitizeHost(h); hErr == nil {
-			allowedHosts = append(allowedHosts, cleanH)
-		}
 	}
 
 	publicURL := ""
 	if rawPub := strings.TrimSpace(os.Getenv("SWEEPARR_PUBLIC_URL")); rawPub != "" {
-		if cleanPub, pErr := ValidateHTTPURL(rawPub, false); pErr == nil {
-			publicURL = cleanPub
+		cleanPub, pErr := ValidateHTTPURL(rawPub, false)
+		if pErr != nil {
+			return EnvConfig{}, fmt.Errorf("invalid SWEEPARR_PUBLIC_URL: %w", pErr)
 		}
-	}
-	derivedRPID, derivedOrigin := deriveRPFromPublicURL(publicURL)
-
-	rpID := "localhost"
-	if rawRPID := strings.TrimSpace(os.Getenv("SWEEPARR_RP_ID")); rawRPID != "" {
-		if cleanRPID, rErr := SanitizeHost(rawRPID); rErr == nil {
-			rpID = cleanRPID
-		}
-	} else if derivedRPID != "" {
-		rpID = derivedRPID
+		publicURL = cleanPub
 	}
 
-	var rpOrigins []string
-	if rawOrigins := strings.TrimSpace(os.Getenv("SWEEPARR_RP_ORIGINS")); rawOrigins != "" {
-		for _, o := range splitCSV(rawOrigins) {
-			if cleanO, oErr := ValidateOrigin(o); oErr == nil {
-				rpOrigins = append(rpOrigins, cleanO)
-			}
-		}
-	} else if derivedOrigin != "" {
-		rpOrigins = []string{derivedOrigin}
-	}
-	if len(rpOrigins) == 0 {
-		rpOrigins = []string{"http://localhost:8080", "http://localhost:5173"}
-	}
-
-	ttlHours := 168
-	if rawTTL := strings.TrimSpace(os.Getenv("SWEEPARR_SESSION_TTL_HOURS")); rawTTL != "" {
-		if parsed, err := strconv.Atoi(rawTTL); err == nil && parsed >= 1 && parsed <= 8760 {
-			ttlHours = parsed
-		}
-	}
-
-	masterKey, err := loadOrCreateMasterKey(stateDir)
-	if err != nil {
-		return EnvConfig{}, err
-	}
-
-	oidcSecret, _ := ReadSecretEnvWithSource("SWEEPARR_OIDC_CLIENT_SECRET")
-	adminPass, _ := ReadSecretEnvWithSource("SWEEPARR_ADMIN_PASSWORD")
-	oidcIssuer := ""
-	if rawIss := strings.TrimSpace(os.Getenv("SWEEPARR_OIDC_ISSUER")); rawIss != "" {
-		if cleanIss, iErr := ValidateHTTPURL(rawIss, false); iErr == nil {
-			oidcIssuer = cleanIss
-		}
-	}
-	oidcRedirect := ""
-	if rawRedir := strings.TrimSpace(os.Getenv("SWEEPARR_OIDC_REDIRECT_URL")); rawRedir != "" {
-		if cleanRedir, rErr := ValidateHTTPURL(rawRedir, false); rErr == nil {
-			oidcRedirect = cleanRedir
-		}
-	}
-
-	env := EnvConfig{
-		StateDir:           stateDir,
-		Port:               port,
-		LogLevel:           logLevel,
-		LogFormat:          logFormat,
-		PlexName:           firstEnv("PLEX_NAME", "", "Plex"),
-		PlexURL:            plexURL,
-		PlexToken:          plexToken,
-		PlexTokenSource:    tokenSource,
-		PlexSSLVerify:      sslVerify,
-		AllowedHosts:       allowedHosts,
-		AdminUser:          SanitizeText(os.Getenv("SWEEPARR_ADMIN_USER"), 64),
-		AdminPassword:      adminPass,
-		OIDCIssuer:         oidcIssuer,
-		OIDCClientID:       SanitizeText(os.Getenv("SWEEPARR_OIDC_CLIENT_ID"), 256),
-		OIDCClientSecret:   oidcSecret,
-		OIDCRedirectURL:    oidcRedirect,
-		OIDCAutoCreate:     !isFalsy(os.Getenv("SWEEPARR_OIDC_AUTO_CREATE")),
-		OIDCEmailMatching:  strings.EqualFold(os.Getenv("SWEEPARR_OIDC_EMAIL_MATCHING"), "true") || os.Getenv("SWEEPARR_OIDC_EMAIL_MATCHING") == "1",
-		OIDCGroupsClaim:    SanitizeText(firstEnv("SWEEPARR_OIDC_GROUPS_CLAIM", "", "groups"), 64),
-		OIDCAdminGroups:    SanitizeStringSlice(splitCSV(firstEnv("SWEEPARR_OIDC_ADMIN_GROUPS", "", "IT_Admin")), 64, 128),
-		OIDCOperatorGroups: SanitizeStringSlice(splitCSV(os.Getenv("SWEEPARR_OIDC_OPERATOR_GROUPS")), 64, 128),
-		OIDCViewerGroups:   SanitizeStringSlice(splitCSV(os.Getenv("SWEEPARR_OIDC_VIEWER_GROUPS")), 64, 128),
-		RPID:               rpID,
-		RPDisplayName:      SanitizeText(firstEnv("SWEEPARR_RP_NAME", "", "Sweeparr"), 64),
-		RPOrigins:          rpOrigins,
-		PublicURL:          publicURL,
-		DirectHTTP:         strings.EqualFold(os.Getenv("SWEEPARR_DIRECT_HTTP"), "true") || os.Getenv("SWEEPARR_DIRECT_HTTP") == "1",
-		SessionTTL:         time.Duration(ttlHours) * time.Hour,
-		MasterKey:          masterKey,
-	}
-
-	var proxyErr error
-	for _, raw := range splitCSV(os.Getenv("SWEEPARR_PROXY_AUTH_ORIGINS")) {
-		origin, err := ValidateOrigin(raw)
-		if err != nil {
-			return EnvConfig{}, fmt.Errorf("SWEEPARR_PROXY_AUTH_ORIGINS: %w", err)
-		}
-		env.ProxyAuthOrigins = append(env.ProxyAuthOrigins, origin)
-	}
-	env.TrustedProxies, proxyErr = ParseTrustedProxies(splitCSV(os.Getenv("SWEEPARR_TRUSTED_PROXIES")))
+	trustedProxies, proxyErr := ParseTrustedProxies(splitCSV(os.Getenv("SWEEPARR_TRUSTED_PROXIES")))
 	if proxyErr != nil {
 		return EnvConfig{}, fmt.Errorf("SWEEPARR_TRUSTED_PROXIES: %w", proxyErr)
 	}
 
-	cfgPath := strings.TrimSpace(os.Getenv("SWEEPARR_CONFIG_FILE"))
-	if cfgPath == "" {
-		if _, err := os.Stat("/config/config.yaml"); err == nil {
-			cfgPath = "/config/config.yaml"
-		}
+	masterKey, keySource, err := loadOrCreateMasterKey(dataDir)
+	if err != nil {
+		return EnvConfig{}, err
 	}
-	if cfgPath != "" {
-		cleanCfg, pErr := ValidateSafePath(cfgPath)
-		if pErr != nil {
-			return EnvConfig{}, fmt.Errorf("invalid SWEEPARR_CONFIG_FILE: %w", pErr)
-		}
-		if err := ApplyYAMLConfig(&env, cleanCfg); err != nil {
-			return EnvConfig{}, err
-		}
+
+	isHTTPS := strings.HasPrefix(strings.ToLower(publicURL), "https://")
+	directHTTP := len(trustedProxies) == 0 && !isHTTPS
+	if isHTTPS && len(trustedProxies) == 0 {
+		slog.Warn("SWEEPARR_PUBLIC_URL uses https:// without SWEEPARR_TRUSTED_PROXIES; forwarded client IPs and X-Forwarded-Proto headers will be ignored")
 	}
-	return env, nil
+
+	derivedRPID, derivedOrigin := deriveRPFromPublicURL(publicURL)
+	rpID := "localhost"
+	if derivedRPID != "" {
+		rpID = derivedRPID
+	}
+	var rpOrigins []string
+	if derivedOrigin != "" {
+		rpOrigins = []string{derivedOrigin}
+	} else {
+		rpOrigins = []string{"http://localhost:" + port, "http://localhost:5173"}
+	}
+
+	return EnvConfig{
+		DataDir:         dataDir,
+		Port:            port,
+		LogLevel:        "INFO",
+		LogFormat:       "json",
+		PublicURL:       publicURL,
+		DirectHTTP:      directHTTP,
+		TrustedProxies:  trustedProxies,
+		RPID:            rpID,
+		RPDisplayName:   "Sweeparr",
+		RPOrigins:       rpOrigins,
+		SessionTTL:      168 * time.Hour,
+		MasterKey:       masterKey,
+		MasterKeySource: keySource,
+	}, nil
 }
 
-func loadOrCreateMasterKey(stateDir string) ([32]byte, error) {
+// ParseMasterKeyEnv parses a 64-char hex master key from <envName>_FILE or <envName>.
+func ParseMasterKeyEnv(envName string) ([32]byte, string, error) {
 	var key [32]byte
-	if raw, _ := ReadSecretEnvWithSource("SWEEPARR_MASTER_KEY"); raw != "" {
-		b, err := hex.DecodeString(raw)
-		if err != nil || len(b) != 32 {
-			return key, fmt.Errorf("SWEEPARR_MASTER_KEY must be 64 hex chars (32 bytes)")
-		}
-		copy(key[:], b)
-		return key, nil
+	raw, source := ReadSecretEnvWithSource(envName)
+	if raw == "" {
+		return key, "none", nil
 	}
-	keyPath := filepath.Join(stateDir, ".master.key")
+	b, err := hex.DecodeString(strings.TrimSpace(raw))
+	if err != nil || len(b) != 32 {
+		return key, source, fmt.Errorf("%s must be 64 hex chars (32 bytes)", envName)
+	}
+	copy(key[:], b)
+	return key, source, nil
+}
+
+func loadOrCreateMasterKey(dataDir string) ([32]byte, string, error) {
+	key, source, err := ParseMasterKeyEnv("SWEEPARR_MASTER_KEY")
+	if err != nil {
+		return key, source, err
+	}
+	if source != "none" {
+		return key, source, nil
+	}
+	keyPath := filepath.Join(dataDir, ".master.key")
 	if data, err := os.ReadFile(keyPath); err == nil {
 		b, decErr := hex.DecodeString(strings.TrimSpace(string(data)))
 		if decErr == nil && len(b) == 32 {
 			copy(key[:], b)
-			return key, nil
+			return key, "data_dir_file", nil
 		}
 	}
 	if _, err := rand.Read(key[:]); err != nil {
-		return key, fmt.Errorf("generate master key: %w", err)
+		return key, "data_dir_file", fmt.Errorf("generate master key: %w", err)
 	}
 	if err := os.WriteFile(keyPath, []byte(hex.EncodeToString(key[:])+"\n"), 0o600); err != nil {
-		return key, fmt.Errorf("persist master key: %w", err)
+		return key, "data_dir_file", fmt.Errorf("persist master key: %w", err)
 	}
-	return key, nil
+	return key, "data_dir_file", nil
 }
 
 func splitCSV(raw string) []string {
@@ -331,18 +253,6 @@ func splitCSV(raw string) []string {
 		}
 	}
 	return out
-}
-
-func firstEnv(primary, fallback, def string) string {
-	if v := strings.TrimSpace(os.Getenv(primary)); v != "" {
-		return v
-	}
-	if fallback != "" {
-		if v := strings.TrimSpace(os.Getenv(fallback)); v != "" {
-			return v
-		}
-	}
-	return def
 }
 
 // ReadSecretEnvWithSource reads a secret from <NAME>_FILE (Docker secret) first, then falls back to <NAME>.
@@ -362,23 +272,34 @@ func ReadSecretEnvWithSource(name string) (value string, source string) {
 	return "", "none"
 }
 
-func isFalsy(v string) bool {
-	switch strings.ToLower(strings.TrimSpace(v)) {
-	case "0", "false", "no", "off":
-		return true
-	default:
-		return false
-	}
-}
-
 // IsBlockedPlexIP rejects local process, service discovery, and metadata endpoints.
 func IsBlockedPlexIP(ip net.IP) bool {
 	return !ip.IsGlobalUnicast() || ip.IsLoopback() ||
 		ip.Equal(net.ParseIP("100.100.100.200")) || ip.Equal(net.ParseIP("fd00:ec2::254"))
 }
 
-// ValidatePlexURL validates a media server URL, blocks SSRF metadata targets, and enforces SWEEPARR_ALLOWED_HOSTS if set.
-func ValidatePlexURL(raw string, allowedHosts ...string) (string, error) {
+// ValidateIntegrationURL validates an HTTP(S) integration URL (Sonarr/Radarr/rclone/download client),
+// blocking credentials and cloud link-local/metadata endpoints while allowing local container/loopback hosts.
+func ValidateIntegrationURL(raw string) (string, error) {
+	clean, err := ValidateHTTPURL(raw, false)
+	if err != nil {
+		return "", err
+	}
+	u, _ := url.Parse(clean)
+	host := u.Hostname()
+	if ip := net.ParseIP(host); ip != nil {
+		if ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() ||
+			ip.Equal(net.ParseIP("100.100.100.200")) || ip.Equal(net.ParseIP("fd00:ec2::254")) {
+			return "", fmt.Errorf("metadata and link-local addresses are blocked")
+		}
+	} else if strings.EqualFold(host, "metadata.google.internal") || strings.EqualFold(host, "metadata") {
+		return "", fmt.Errorf("metadata hosts are blocked")
+	}
+	return clean, nil
+}
+
+// ValidatePlexURL validates a media server URL and blocks SSRF metadata/loopback targets.
+func ValidatePlexURL(raw string) (string, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
 		return "", fmt.Errorf("invalid URL: %w", err)
@@ -400,18 +321,6 @@ func ValidatePlexURL(raw string, allowedHosts ...string) (string, error) {
 	} else if strings.EqualFold(host, "localhost") || strings.HasSuffix(strings.ToLower(host), ".internal") {
 		return "", fmt.Errorf("localhost and internal metadata hosts are blocked")
 	}
-	if len(allowedHosts) > 0 {
-		matched := false
-		for _, ah := range allowedHosts {
-			if strings.EqualFold(host, strings.TrimSpace(ah)) {
-				matched = true
-				break
-			}
-		}
-		if !matched {
-			return "", fmt.Errorf("host %q is not in SWEEPARR_ALLOWED_HOSTS", host)
-		}
-	}
 	u.Path = strings.TrimRight(u.Path, "/")
 	u.RawQuery = ""
 	u.Fragment = ""
@@ -430,60 +339,97 @@ func RedactSecret(text string, secrets ...string) string {
 }
 
 type PathMapping struct {
-	Remote string `json:"remote" yaml:"remote"`
-	Local  string `json:"local" yaml:"local"`
+	Remote string `json:"remote"`
+	Local  string `json:"local"`
+}
+
+// DisplayPreferences stores global UI formatting preferences in SQLite app_settings.
+type DisplayPreferences struct {
+	NumberLocale    string `json:"number_locale"`
+	DateTimeLocale  string `json:"datetime_locale"`
+	TimeFormat      string `json:"time_format"`
+	DefaultPageSize int    `json:"default_page_size"`
+}
+
+// DefaultDisplayPreferences returns default UI formatting preferences.
+func DefaultDisplayPreferences() DisplayPreferences {
+	return DisplayPreferences{
+		NumberLocale:    "de-DE",
+		DateTimeLocale:  "de-DE",
+		TimeFormat:      "24h",
+		DefaultPageSize: 50,
+	}
+}
+
+// SanitizeDisplayPreferences normalizes DisplayPreferences to allowlisted values.
+func SanitizeDisplayPreferences(p DisplayPreferences) DisplayPreferences {
+	switch p.NumberLocale {
+	case "de-DE", "en-US", "de-CH", "en-GB", "fr-FR", "es-ES", "it-IT", "en-IN", "ar-EG", "sv-SE", "ja-JP", "zh-CN", "ko-KR", "pt-BR", "nl-NL", "pl-PL":
+	default:
+		p.NumberLocale = "de-DE"
+	}
+	switch p.DateTimeLocale {
+	case "sv-SE", "de-DE", "en-US", "en-GB", "en-CA", "de-CH", "fr-FR", "es-ES", "it-IT", "nl-NL", "ja-JP", "zh-CN", "ko-KR", "pt-BR", "ar-SA":
+	default:
+		p.DateTimeLocale = "de-DE"
+	}
+	switch p.TimeFormat {
+	case "12h", "24h":
+	default:
+		p.TimeFormat = "24h"
+	}
+	if p.DefaultPageSize != 50 && p.DefaultPageSize != 100 && p.DefaultPageSize != 250 {
+		p.DefaultPageSize = 50
+	}
+	return p
 }
 
 // ScannerConfig stores per-server continuous scanner settings.
 type ScannerConfig struct {
-	LibraryDiscoveryPending    bool                `json:"library_discovery_pending"`
-	Uploads                    *UploadConfig       `json:"uploads,omitempty"`
-	EnabledLibraries           []string            `json:"enabled_libraries"`
-	LibraryPriority            []string            `json:"library_priority"`
-	LibraryTriggers            map[string][]string `json:"library_triggers"`
-	LibraryCapabilities        map[string][]string `json:"library_capabilities"`
-	Triggers                   []string            `json:"triggers"`
-	OrderStrategy              string              `json:"order_strategy"`
-	NumberLocale               string              `json:"number_locale"`
-	DateTimeLocale             string              `json:"datetime_locale"`
-	TimeFormat                 string              `json:"time_format"`
-	Theme                      string              `json:"theme"`
-	AccentColor                string              `json:"accent_color"`
-	DefaultPageSize            int                 `json:"default_page_size"`
-	DriveBudgetGiB             float64             `json:"drive_budget_gib"`
-	DriveWindowHours           float64             `json:"drive_window_hours"`
-	MaxAttempts                int                 `json:"max_attempts"`
-	InterItemDelaySeconds      int                 `json:"inter_item_delay_seconds"`
-	MaxItemScanMinutes         int                 `json:"max_item_scan_minutes"`
-	CircuitBreakerThreshold    int                 `json:"circuit_breaker_threshold"`
-	CatalogRefreshMinutes      int                 `json:"catalog_refresh_minutes"`
-	FullSyncIntervalHours      int                 `json:"full_sync_interval_hours"`
-	IndexWorkers               int                 `json:"index_workers"`
-	BulkPageSize               int                 `json:"bulk_page_size"`
-	MaxActiveStreams           int                 `json:"max_active_streams"`
-	RetryInitialSeconds        int                 `json:"retry_initial_seconds"`
-	RetryMaxSeconds            int                 `json:"retry_max_seconds"`
-	PauseOnActiveStreams       bool                `json:"pause_on_active_streams"`
-	PauseOnTranscodesOnly      bool                `json:"pause_on_transcodes_only"`
-	RespectPlexLibrarySettings bool                `json:"respect_plex_library_settings"`
-	DryRun                     bool                `json:"dry_run"`
-	QuietHoursEnabled          bool                `json:"quiet_hours_enabled"`
-	QuietHoursStart            int                 `json:"quiet_hours_start"`
-	QuietHoursEnd              int                 `json:"quiet_hours_end"`
-	WebhookPrioritizeTop       bool                `json:"webhook_prioritize_top"`
-	WebhookHoldSeconds         int                 `json:"webhook_hold_seconds"`
-	ArrAutoscanEnabled         bool                `json:"arr_autoscan_enabled"`
-	WebhookDebounceSeconds     int                 `json:"webhook_debounce_seconds"`
-	WebhookMaxWaitSeconds      int                 `json:"webhook_max_wait_seconds"`
-	WebhookPickupWaitSeconds   int                 `json:"webhook_pickup_wait_seconds"`
-	ArrPathMappings            []PathMapping       `json:"arr_path_mappings"`
-	HoldPlayingItems           bool                `json:"hold_playing_items"`
-	PathMappings               []PathMapping       `json:"path_mappings"`
-	LogRetentionDays           int                 `json:"log_retention_days"`
-	HistoryRetentionDays       int                 `json:"history_retention_days"`
-	MaxLogRows                 int                 `json:"max_log_rows"`
-	Paused                     bool                `json:"paused"`
-	PausedUntil                float64             `json:"paused_until"`
+	LibraryDiscoveryPending    bool                   `json:"library_discovery_pending"`
+	Uploads                    *UploadConfig          `json:"uploads,omitempty"`
+	Arr                        *ArrConfig             `json:"arr,omitempty"`
+	PreviewProvider            *PreviewProviderConfig `json:"preview_provider,omitempty"`
+	EnabledLibraries           []string               `json:"enabled_libraries"`
+	LibraryPriority            []string               `json:"library_priority"`
+	LibraryTriggers            map[string][]string    `json:"library_triggers"`
+	BestEffort                 map[string][]string    `json:"best_effort,omitempty"`
+	LibraryCapabilities        map[string][]string    `json:"library_capabilities"`
+	Triggers                   []string               `json:"triggers"`
+	OrderStrategy              string                 `json:"order_strategy"`
+	DriveBudgetGiB             float64                `json:"drive_budget_gib"`
+	DriveWindowHours           float64                `json:"drive_window_hours"`
+	MaxAttempts                int                    `json:"max_attempts"`
+	InterItemDelaySeconds      int                    `json:"inter_item_delay_seconds"`
+	MaxItemScanMinutes         int                    `json:"max_item_scan_minutes"`
+	CircuitBreakerThreshold    int                    `json:"circuit_breaker_threshold"`
+	CatalogRefreshMinutes      int                    `json:"catalog_refresh_minutes"`
+	FullSyncIntervalHours      int                    `json:"full_sync_interval_hours"`
+	IndexWorkers               int                    `json:"index_workers"`
+	BulkPageSize               int                    `json:"bulk_page_size"`
+	MaxActiveStreams           int                    `json:"max_active_streams"`
+	RetryInitialSeconds        int                    `json:"retry_initial_seconds"`
+	RetryMaxSeconds            int                    `json:"retry_max_seconds"`
+	PauseOnActiveStreams       bool                   `json:"pause_on_active_streams"`
+	PauseOnTranscodesOnly      bool                   `json:"pause_on_transcodes_only"`
+	RespectPlexLibrarySettings bool                   `json:"respect_plex_library_settings"`
+	DryRun                     bool                   `json:"dry_run"`
+	QuietHoursEnabled          bool                   `json:"quiet_hours_enabled"`
+	QuietHoursStart            int                    `json:"quiet_hours_start"`
+	QuietHoursEnd              int                    `json:"quiet_hours_end"`
+	WebhookPrioritizeTop       bool                   `json:"webhook_prioritize_top"`
+	WebhookHoldSeconds         int                    `json:"webhook_hold_seconds"`
+	ArrAutoscanEnabled         bool                   `json:"arr_autoscan_enabled"`
+	WebhookDebounceSeconds     int                    `json:"webhook_debounce_seconds"`
+	WebhookMaxWaitSeconds      int                    `json:"webhook_max_wait_seconds"`
+	WebhookPickupWaitSeconds   int                    `json:"webhook_pickup_wait_seconds"`
+	HoldPlayingItems           bool                   `json:"hold_playing_items"`
+	PathMappings               []PathMapping          `json:"path_mappings"`
+	LogRetentionDays           int                    `json:"log_retention_days"`
+	HistoryRetentionDays       int                    `json:"history_retention_days"`
+	MaxLogRows                 int                    `json:"max_log_rows"`
+	Paused                     bool                   `json:"paused"`
+	PausedUntil                float64                `json:"paused_until"`
 }
 
 func DefaultScannerConfig() ScannerConfig {
@@ -494,12 +440,6 @@ func DefaultScannerConfig() ScannerConfig {
 		LibraryCapabilities:        map[string][]string{},
 		Triggers:                   []string{"analyze", "loudness", "chapters", "intros"},
 		OrderStrategy:              "season_first",
-		NumberLocale:               "de-DE",
-		DateTimeLocale:             "de-DE",
-		TimeFormat:                 "24h",
-		Theme:                      "system",
-		AccentColor:                "amber",
-		DefaultPageSize:            50,
 		DriveBudgetGiB:             450,
 		DriveWindowHours:           24,
 		MaxAttempts:                3,
@@ -526,7 +466,6 @@ func DefaultScannerConfig() ScannerConfig {
 		WebhookDebounceSeconds:     30,
 		WebhookMaxWaitSeconds:      180,
 		WebhookPickupWaitSeconds:   15,
-		ArrPathMappings:            []PathMapping{},
 		HoldPlayingItems:           true,
 		PathMappings:               []PathMapping{},
 		LogRetentionDays:           14,
@@ -538,7 +477,6 @@ func DefaultScannerConfig() ScannerConfig {
 }
 
 func SanitizeScannerConfig(c ScannerConfig) ScannerConfig {
-	// Always honor disabled library capabilities, including for legacy YAML.
 	c.RespectPlexLibrarySettings = true
 	c.EnabledLibraries = SanitizeStringSlice(c.EnabledLibraries, 256, 256)
 	c.LibraryPriority = SanitizeStringSlice(c.LibraryPriority, 256, 256)
@@ -581,6 +519,18 @@ func SanitizeScannerConfig(c ScannerConfig) ScannerConfig {
 		cleanLibCaps[ck] = kept
 	}
 	c.LibraryCapabilities = cleanLibCaps
+	best := map[string][]string{}
+	for lib, caps := range cleanLibCaps {
+		for _, cap := range caps {
+			for _, optional := range c.BestEffort[lib] {
+				if optional == cap {
+					best[lib] = append(best[lib], cap)
+					break
+				}
+			}
+		}
+	}
+	c.BestEffort = best
 
 	var cleanTrigs []string
 	for _, t := range c.Triggers {
@@ -596,34 +546,6 @@ func SanitizeScannerConfig(c ScannerConfig) ScannerConfig {
 	case "season_first", "newest_first", "oldest_first", "smallest_first", "largest_first", "alphabetical", "alphabetical_desc", "fewest_attempts_first":
 	default:
 		c.OrderStrategy = "season_first"
-	}
-	switch c.NumberLocale {
-	case "de-DE", "en-US", "de-CH", "en-GB", "fr-FR", "es-ES", "it-IT", "en-IN", "ar-EG", "sv-SE", "ja-JP", "zh-CN", "ko-KR", "pt-BR", "nl-NL", "pl-PL":
-	default:
-		c.NumberLocale = "de-DE"
-	}
-	switch c.DateTimeLocale {
-	case "sv-SE", "de-DE", "en-US", "en-GB", "en-CA", "de-CH", "fr-FR", "es-ES", "it-IT", "nl-NL", "ja-JP", "zh-CN", "ko-KR", "pt-BR", "ar-SA":
-	default:
-		c.DateTimeLocale = "de-DE"
-	}
-	switch c.TimeFormat {
-	case "12h", "24h":
-	default:
-		c.TimeFormat = "24h"
-	}
-	switch c.Theme {
-	case "system", "light", "dark":
-	default:
-		c.Theme = "system"
-	}
-	switch c.AccentColor {
-	case "amber", "blue", "emerald", "rose", "violet", "orange":
-	default:
-		c.AccentColor = "amber"
-	}
-	if c.DefaultPageSize != 50 && c.DefaultPageSize != 100 && c.DefaultPageSize != 250 {
-		c.DefaultPageSize = 50
 	}
 	c.DriveBudgetGiB = clampFloat(c.DriveBudgetGiB, 1, 100000, 450)
 	c.DriveWindowHours = clampFloat(c.DriveWindowHours, 0.5, 720, 24)
@@ -656,15 +578,6 @@ func SanitizeScannerConfig(c ScannerConfig) ScannerConfig {
 		}
 	}
 	c.PathMappings = cleanMaps
-	cleanArrMaps := make([]PathMapping, 0, len(c.ArrPathMappings))
-	for _, pm := range c.ArrPathMappings {
-		rem := strings.TrimRight(SanitizeText(pm.Remote, 512), "/")
-		loc := strings.TrimRight(SanitizeText(pm.Local, 512), "/")
-		if rem != "" && loc != "" {
-			cleanArrMaps = append(cleanArrMaps, PathMapping{Remote: rem, Local: loc})
-		}
-	}
-	c.ArrPathMappings = cleanArrMaps
 	if !isFinite(c.PausedUntil) || c.PausedUntil < 0 {
 		c.PausedUntil = 0
 	}

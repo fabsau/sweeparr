@@ -79,7 +79,7 @@ func rotationWorker(t *testing.T, rc *accountRC) (*ServerWorker, *db.DB, config.
 	}))
 	t.Cleanup(server.Close)
 	cfg := config.DefaultScannerConfig()
-	cfg.Uploads = &config.UploadConfig{Enabled: true, RcloneURL: server.URL, RcloneSecretFile: secret, StagingDir: filepath.Join(source, ".staging"), MaxAttempts: 2, QuotaCooldownMinutes: 120, AccountErrorCooldownMinutes: 30, RequestCooldownSeconds: 60, Mappings: []config.UploadMapping{{Source: source, Remote: "primary", Accounts: []string{"a", "b"}, AnalysisMode: "none"}}}
+	cfg.Uploads = &config.UploadConfig{Enabled: true, RcloneURL: server.URL, Password: "local-contract", StagingDir: filepath.Join(source, ".staging"), MaxAttempts: 2, QuotaCooldownMinutes: 120, AccountErrorCooldownMinutes: 30, RequestCooldownSeconds: 60, Mappings: []config.UploadMapping{{Source: source, Remote: "primary", Accounts: []string{"a", "b"}, AnalysisMode: "none"}}}
 	worker, database := newTestWorker(t, &mockMediaAdapter{}, cfg)
 	return worker, database, cfg
 }
@@ -113,7 +113,7 @@ func TestAccountQuotaSwitchAndStickySelectionSurviveWorkerRestart(t *testing.T) 
 	if err != nil || states["a"].Reason != "upload_quota" || states["a"].BlockedUntil < time.Now().Add(119*time.Minute).Unix() || states["b"].BlockedUntil != 0 {
 		t.Fatal(states, err)
 	}
-	worker = newServerWorker(database, worker.rec, &mockMediaAdapter{}, false)
+	worker = newServerWorker(database, worker.rec, &mockMediaAdapter{})
 	job = rotationJob(t, worker, database, cfg, "two.mkv")
 	worker.runUpload(t.Context(), cfg.Uploads, job)
 	rc.mu.Lock()
@@ -143,7 +143,7 @@ func TestAllBlockedWaitIsDurableDoesNotConsumeRetryBudgetAndCanBeReset(t *testin
 	if err != nil || len(jobs) != 1 || jobs[0].NextAt != until || jobs[0].Attempts != 0 || jobs[0].Status != "retry" {
 		t.Fatal(jobs, err)
 	}
-	worker = newServerWorker(database, worker.rec, &mockMediaAdapter{}, false)
+	worker = newServerWorker(database, worker.rec, &mockMediaAdapter{})
 	if _, err := database.AcquireUpload(worker.rec.ID); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatal("restart ignored cooldown", err)
 	}
@@ -247,7 +247,7 @@ func TestReplicationTargetAccountRotationAndSourceLimits(t *testing.T) {
 				t.Fatal(err)
 			}
 			cfg := config.DefaultScannerConfig()
-			cfg.Uploads = &config.UploadConfig{Enabled: true, RcloneURL: server.URL, RcloneSecretFile: secret, MaxAttempts: 3, QuotaCooldownMinutes: 60, Maintenance: []config.UploadMaintenance{{Name: "copy", Kind: "replication", Source: config.UploadRemote{Remote: "source", Prefix: "Movies"}, Targets: []config.UploadRemote{{Remote: "b", Prefix: "Movies", Accounts: []string{"a"}}}}}}
+			cfg.Uploads = &config.UploadConfig{Enabled: true, RcloneURL: server.URL, Password: "local-contract", MaxAttempts: 3, QuotaCooldownMinutes: 60, Maintenance: []config.UploadMaintenance{{Name: "copy", Kind: "replication", Source: config.UploadRemote{Remote: "source", Prefix: "Movies"}, Targets: []config.UploadRemote{{Remote: "b", Prefix: "Movies", Accounts: []string{"a"}}}}}}
 			worker, database := newTestWorker(t, &mockMediaAdapter{}, cfg)
 			if _, err := worker.QueueUploadMaintenance("copy"); err != nil {
 				t.Fatal(err)

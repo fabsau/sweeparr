@@ -87,7 +87,7 @@ func TestVerifiedImportUploadsExactFile(t *testing.T) {
 
 	cfg := config.DefaultScannerConfig()
 	cfg.Uploads = &config.UploadConfig{
-		Enabled: true, RcloneURL: rc.URL, RcloneUser: "integration-test", RcloneSecretFile: secret,
+		Enabled: true, RcloneURL: rc.URL, RcloneUser: "integration-test", Password: "integration-test-password",
 		StagingDir: stage,
 		Mappings:   []config.UploadMapping{{Source: source, Remote: "media", VerifiedRemoteMount: remote}},
 	}
@@ -99,7 +99,7 @@ func TestVerifiedImportUploadsExactFile(t *testing.T) {
 	}
 	worker, database := newTestWorker(t, &mockMediaAdapter{}, cfg)
 	defer database.Close()
-	item := db.MediaItem{Key: "1", Title: "Title", Library: "Movies", Parts: []string{filename}, Status: "pending"}
+	item := db.MediaItem{Key: "1", Title: "Title", Library: "Movies", FileParts: []db.MediaFilePart{{Path: filename, Key: "/library/parts/1/file.mkv", Size: int64(len(body))}}, Status: "pending"}
 	locks, busy := lockArrFiles(cfg, map[string]struct{}{filename: {}, filepath.Join(remote, part): {}})
 	if matched, added, registerErr := worker.registerUploads(item, locks, cfg.Uploads); busy || len(locks) != 1 || !matched || added != 1 || registerErr != nil {
 		t.Fatalf("local import wasn't locked and registered")
@@ -168,13 +168,9 @@ func TestUploadRateLeaseRestoresPreviousLimit(t *testing.T) {
 	}))
 	defer control.Close()
 
-	secret := filepath.Join(t.TempDir(), "key")
-	if err := os.WriteFile(secret, []byte("sample-integration-key"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	worker, database := newTestWorker(t, &mockMediaAdapter{}, config.DefaultScannerConfig())
 	defer database.Close()
-	client := config.DownloadClient{Kind: "qbittorrent", URL: control.URL, SecretFile: secret}
+	client := config.DownloadClient{Kind: "qbittorrent", URL: control.URL, Password: "sample-integration-key"}
 	if err := worker.reconcileClientLimit(t.Context(), client, "download", 4096); err != nil || rate.Load() != 4096 {
 		t.Fatalf("stream rate not applied: limit=%d, error=%v", rate.Load(), err)
 	}

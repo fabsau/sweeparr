@@ -41,12 +41,32 @@ func TestGUITransfersEnableEncryptRestoreAndDisable(t *testing.T) {
 	if strings.Contains(raw, "a-secret-password") || strings.Contains(raw, "rclone_url") {
 		t.Fatal("stored plaintext settings")
 	}
-	if worker.TransferSettings().Password != "" || worker.TransferSettings().RcloneSecretFile != "" {
-		t.Fatal("secret exposed in response")
+	if worker.TransferSettings().Password != "" || !worker.TransferSettings().HasPassword {
+		t.Fatal("secret exposure or missing has_rclone_password indicator")
 	}
 	policy.Password = ""
 	if err := manager.SetTransferTuning(record.ID, policy); err != nil {
 		t.Fatal(err)
+	}
+	// URL-change secret guard on rclone URL without password
+	badURL := "http://evil-rclone:5572"
+	badPolicy := policy
+	badPolicy.RcloneURL = &badURL
+	if err := manager.SetTransferTuning(record.ID, badPolicy); err == nil {
+		t.Fatal("expected URL-change secret guard to reject rclone URL change without password")
+	}
+
+	// Download clients CRUD works even when transfers are disabled, and protects saved passwords
+	dlClient := config.DownloadClient{Name: "qbittorrent-main", Kind: "qbittorrent", URL: "http://qbit:8080", Username: "admin", Password: "dl-secret-password", SSLVerify: true}
+	if err := manager.SetDownloadClients(record.ID, []config.DownloadClient{dlClient}); err != nil {
+		t.Fatalf("SetDownloadClients failed: %v", err)
+	}
+	listed := worker.DownloadClients()
+	if len(listed) != 1 || listed[0].Password != "" || !listed[0].HasPassword {
+		t.Fatalf("unexpected redacted download clients: %+v", listed)
+	}
+	if err := manager.SetDownloadClients(record.ID, []config.DownloadClient{{Name: "qbittorrent-main", Kind: "qbittorrent", URL: "http://other-qbit:8080", Username: "admin"}}); err == nil {
+		t.Fatal("expected download client URL change with empty password to fail")
 	}
 	manager.StopAll()
 	restored, err := NewManager(database, env, factory)
@@ -57,6 +77,9 @@ func TestGUITransfersEnableEncryptRestoreAndDisable(t *testing.T) {
 	worker = restored.GetWorker(record.ID)
 	if worker.getCfgSnapshot().Uploads.Password != "a-secret-password" || !worker.UploadEnabled() {
 		t.Fatal("encrypted settings did not survive restart")
+	}
+	if len(worker.getCfgSnapshot().Uploads.DownloadClients) != 1 || worker.getCfgSnapshot().Uploads.DownloadClients[0].Password != "dl-secret-password" {
+		t.Fatalf("download clients did not survive restart: %+v", worker.getCfgSnapshot().Uploads.DownloadClients)
 	}
 	enabled = false
 	if err := restored.SetTransferTuning(record.ID, policy); err != nil {
@@ -69,7 +92,7 @@ func TestGUITransfersEnableEncryptRestoreAndDisable(t *testing.T) {
 	if err := restored.SetTransferTuning(record.ID, policy); err != nil {
 		t.Fatal(err)
 	}
-	stored := restored.newWorker(record, "", false)
+	stored := restored.newWorker(record, "")
 	defer stored.Stop()
 	if len(stored.getCfgSnapshot().Uploads.Mappings) != 0 {
 		t.Fatal("empty mappings were lost on restart")

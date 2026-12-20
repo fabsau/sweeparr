@@ -13,6 +13,7 @@ const states = {
   queued: { tone: "queued", icon: Clock3 },
   waiting: { tone: "pending", icon: Clock3 },
   active: { tone: "active", icon: Loader2 },
+  no_transfer: { tone: "pending", icon: CircleDashed },
   complete: { tone: "complete", icon: CheckCircle2 },
   retry: { tone: "retry", icon: RotateCcw },
   failed: { tone: "exhausted", icon: TriangleAlert },

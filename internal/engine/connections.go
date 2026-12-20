@@ -14,10 +14,11 @@ import (
 
 // Connection probes use the same restricted adapter as GUI-configured workers.
 func (m *Manager) connectionRecord(id, name, rawURL, token string, verify bool) (db.ServerRecord, string, error) {
-	if m.env.ConfigManaged {
-		return db.ServerRecord{}, "", errors.New("connection is managed by deployment settings")
-	}
 	rec := db.ServerRecord{Kind: "plex", Enabled: true}
+	cleanURL, err := config.ValidatePlexURL(rawURL)
+	if err != nil {
+		return rec, "", err
+	}
 	if id != "" {
 		worker := m.GetWorker(id)
 		if worker == nil {
@@ -26,22 +27,17 @@ func (m *Manager) connectionRecord(id, name, rawURL, token string, verify bool) 
 		worker.mu.RLock()
 		rec = worker.rec
 		worker.mu.RUnlock()
-		if rec.EnvManaged || m.env.ConfigManaged {
-			return rec, "", errors.New("connection is managed by deployment settings")
-		}
 		if strings.TrimSpace(token) == "" {
-			var err error
-			token, err = crypto.Decrypt(m.env.MasterKey, rec.TokenEnc)
+			if !config.SameEndpointOrigin(rec.URL, cleanURL) {
+				return rec, "", errors.New("Plex token must be re-entered when changing server URL")
+			}
+			token, err = crypto.DecryptSecret(m.env.MasterKey, crypto.DomainPlex, "server:"+rec.ID+":token", rec.TokenEnc)
 			if err != nil {
 				return rec, "", errors.New("saved token could not be read")
 			}
 		}
 	}
-	var err error
-	rec.URL, err = config.ValidatePlexURL(rawURL, m.env.AllowedHosts...)
-	if err != nil {
-		return rec, "", err
-	}
+	rec.URL = cleanURL
 	token, err = config.ValidateSecretValue(token, "Plex token")
 	if err != nil {
 		return rec, "", err
@@ -88,10 +84,7 @@ func (m *Manager) UpdateConnection(id, name, rawURL, token string, verify bool) 
 	if err != nil {
 		return ServerSummary{}, err
 	}
-	if m.env.ConfigManaged {
-		return ServerSummary{}, errors.New("connection is managed by deployment settings")
-	}
-	rec.TokenEnc, err = crypto.Encrypt(m.env.MasterKey, token)
+	rec.TokenEnc, err = crypto.EncryptSecret(m.env.MasterKey, crypto.DomainPlex, "server:"+rec.ID+":token", token)
 	if err != nil {
 		return ServerSummary{}, err
 	}
@@ -105,15 +98,15 @@ func (m *Manager) UpdateConnection(id, name, rawURL, token string, verify bool) 
 	if err := m.db.UpsertServer(rec); err != nil {
 		previous := old.rec
 		previous.Config = rec.Config
-		oldToken, _ := crypto.Decrypt(m.env.MasterKey, previous.TokenEnc)
-		replacement := m.newWorker(previous, oldToken, false)
+		oldToken, _ := crypto.DecryptSecret(m.env.MasterKey, crypto.DomainPlex, "server:"+previous.ID+":token", previous.TokenEnc)
+		replacement := m.newWorker(previous, oldToken)
 		m.mu.Lock()
 		m.workers[id] = replacement
 		m.mu.Unlock()
 		replacement.Start()
 		return ServerSummary{}, errors.New("connection could not be saved")
 	}
-	next := m.newWorker(rec, token, false)
+	next := m.newWorker(rec, token)
 	m.mu.Lock()
 	m.workers[id] = next
 	m.mu.Unlock()

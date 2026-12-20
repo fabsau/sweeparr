@@ -320,7 +320,7 @@ export function ActivityOperations({
       filter: filter(
         (view === "queue"
           ? ["waiting", "queued", "active", "retry"]
-          : ["complete", "retry", "failed", "skipped"]
+          : ["complete", "no_transfer", "waiting", "retry", "failed", "skipped"]
         ).map((value) => ({ value, label: t(`operation.status.${value}`) })),
         status,
         setStatus,
@@ -662,7 +662,7 @@ export function ActivityOperations({
                             </span>
                           </div>
                         )}
-                        {row.status === "retry" && row.next_at > 0 && (
+                        {(row.status === "retry" || row.status === "queued") && row.next_at > Date.now() / 1000 && (
                           <span className="activity-row-stage">
                             {fmtDateTime(row.next_at)}
                           </span>
@@ -672,7 +672,7 @@ export function ActivityOperations({
                     capability: (
                       <td key="capability">
                         <div className="cap-chip-list">
-                          {row.operation !== "analysis" ? (
+                          {row.operation !== "analysis" && row.status !== "waiting" ? (
                             <span className="muted">—</span>
                           ) : (
                             <>

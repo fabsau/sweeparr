@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -37,6 +38,7 @@ func TestPlexClientNumericAndStringJSON(t *testing.T) {
 						"Part": [{
 							"id": 55,
 							"key": "/library/parts/55/file.mkv",
+							"file": "/films/episode.mkv",
 							"size": 1073741824,
 							"indexes": "sd"
 						}]
@@ -61,6 +63,7 @@ func TestPlexClientNumericAndStringJSON(t *testing.T) {
 						"Part": [{
 							"id": 55,
 							"key": "/library/parts/55/file.mkv",
+							"file": "/films/episode.mkv",
 							"size": 1073741824,
 							"indexes": "sd",
 							"deepAnalysisVersion": "6",
@@ -109,6 +112,10 @@ func TestPlexClientNumericAndStringJSON(t *testing.T) {
 	if err != nil || tot != 1 || len(items) != 1 {
 		t.Fatalf("list section items failed: err=%v tot=%d len=%d", err, tot, len(items))
 	}
+	if item := items[0]; len(item.FileParts) != 1 || item.FileParts[0].Path != "/films/episode.mkv" ||
+		len(item.Parts) != 1 || item.Parts[0] != "/library/parts/55/file.mkv" {
+		t.Fatalf("Plex file identity and playback key must remain separate: %+v", item)
+	}
 	if items[0].Status != "complete" || len(items[0].Missing) != 0 {
 		t.Fatalf("expected hydrated item with Media.hasVoiceActivity=true and batch markers/streams to be complete, got status=%s missing=%v", items[0].Status, items[0].Missing)
 	}
@@ -151,5 +158,65 @@ func TestRestrictedPlexClientRejectsLoopbackResolution(t *testing.T) {
 	client := plex.NewRestrictedClient(endpoint, "example-token", true)
 	if _, err := client.Identity(t.Context()); err == nil || !strings.Contains(err.Error(), "blocked address") {
 		t.Fatalf("expected a blocked address, got %v", err)
+	}
+}
+
+func TestPartialHydrationCannotReplaceVerifiedCatalog(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/all") {
+			w.Write([]byte(`{"MediaContainer":{"totalSize":2,"Metadata":[{"ratingKey":1},{"ratingKey":2}]}}`))
+			return
+		}
+		w.Write([]byte(`{"MediaContainer":{"Metadata":[{"ratingKey":2}]}}`))
+	}))
+	defer srv.Close()
+	c := plex.NewClient(srv.URL, "", false)
+	if rows, _, err := c.ListSectionItems(t.Context(), media.Section{Key: "1", Type: "movie"}, 0, 500); err == nil || len(rows) != 0 {
+		t.Fatal("partial page accepted", rows, err)
+	}
+	if _, err := c.InspectItem(t.Context(), "1", "Movies"); err == nil {
+		t.Fatal("wrong rating key accepted")
+	}
+}
+
+func TestVersionEvidenceIsScopedToOneMediaEntry(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[{"ratingKey":"1","type":"episode","Marker":[{"type":"credits"}],"Media":[{"Part":[{"key":"a","file":"one","size":5,"indexes":"sd"}]},{"Part":[{"key":"b","file":"two","size":8}]},{"Part":[{"key":"c","file":"three","size":6,"indexes":"sd"},{"key":"d","file":"four","size":7}]}]}]}}`))
+	}))
+	defer server.Close()
+	item, err := plex.NewClient(server.URL, "test", true).InspectItem(t.Context(), "1", "Video")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(item.VersionMissing) != 4 ||
+		slices.Contains(item.VersionMissing["a"], "previews") ||
+		!slices.Contains(item.VersionMissing["b"], "previews") ||
+		slices.Contains(item.VersionMissing["c"], "previews") ||
+		!slices.Contains(item.VersionMissing["d"], "previews") ||
+		!slices.Contains(item.VersionMissing["a"], "credits") {
+		t.Fatalf("expected per-part preview evidence and stripped top-level markers, got %+v", item.VersionMissing)
+	}
+	if !slices.Contains(item.Missing, "previews") {
+		t.Fatalf("item-wide previews must remain missing when any part lacks indexes=sd, got %v", item.Missing)
+	}
+}
+
+func TestMultiPartDeepAnalysisRequiresAllVideoParts(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[{"ratingKey":"2","type":"movie","Media":[{"Part":[{"key":"p1","file":"cd1.mkv","size":10,"indexes":"sd","deepAnalysisVersion":"6","Stream":[{"streamType":1,"requiredBandwidths":"5000"}]},{"key":"p2","file":"cd2.mkv","size":10,"indexes":"sd","Stream":[{"streamType":1}]}]}]}]}}`))
+	}))
+	defer server.Close()
+	item, err := plex.NewClient(server.URL, "test", true).InspectItem(t.Context(), "2", "Movies")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(item.Missing, "previews") {
+		t.Fatalf("both parts have indexes=sd; previews should be satisfied, got %v", item.Missing)
+	}
+	if !slices.Contains(item.Missing, "deep_analysis") {
+		t.Fatalf("part 2 lacks deep_analysis; item-wide deep_analysis must remain missing, got %v", item.Missing)
+	}
+	if slices.Contains(item.VersionMissing["p1"], "deep_analysis") || !slices.Contains(item.VersionMissing["p2"], "deep_analysis") {
+		t.Fatalf("expected scoped deep_analysis evidence, got %+v", item.VersionMissing)
 	}
 }

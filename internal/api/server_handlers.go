@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
@@ -35,6 +36,8 @@ func setExportFilename(w http.ResponseWriter, name, extension string) {
 
 func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mgr *engine.Manager) {
 	registerActivityRoutes(r, database, authSvc, mgr)
+	registerArrRoutes(r, database, authSvc, mgr)
+	registerPreviewProviderRoutes(r, authSvc, mgr)
 	// --- Multi-Server Scanner Read Routes ---
 	r.Group(func(r chi.Router) {
 		r.Use(authSvc.RequireSessionOrAPIKey("read"))
@@ -145,7 +148,7 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 			setExportFilename(w, "sweeparr-export", "csv")
 			_, _ = io.WriteString(w, "\ufeff")
 			cw := csv.NewWriter(w)
-			_ = cw.Write([]string{"key", "library", "kind", "title", "show_or_artist", "season_or_album", "status", "bytes", "missing", "attempts", "last_error", "added_at", "updated_at", "transfer_status", "transfer_details"})
+			_ = cw.Write([]string{"key", "library", "kind", "title", "show_or_artist", "season_or_album", "status", "bytes", "missing", "attempts", "last_error", "added_at", "updated_at", "transfer_status", "transfer_details", "arr_has_file", "arr_cf_score", "arr_cf_cutoff", "arr_cutoff_met"})
 			err := database.WalkItems(query, func(it db.MediaItem) error {
 				status, detail := "", ""
 				if it.Transfer != nil {
@@ -153,7 +156,14 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 					data, _ := json.Marshal(it.Transfer)
 					detail = string(data)
 				}
-				return cw.Write([]string{csvSafe(it.Key), csvSafe(it.Library), csvSafe(it.Kind), csvSafe(it.Title), csvSafe(it.GrandparentTitle), csvSafe(it.ParentTitle), csvSafe(it.Status), strconv.FormatInt(it.Bytes, 10), csvSafe(strings.Join(it.Missing, "; ")), strconv.Itoa(it.Attempts), csvSafe(it.LastError), strconv.FormatInt(it.AddedAt, 10), strconv.FormatInt(it.UpdatedAt, 10), csvSafe(status), csvSafe(detail)})
+				arrHasFile, arrScore, arrCutoff, arrCutoffMet := "", "", "", ""
+				if it.Arr != nil {
+					arrHasFile = strconv.FormatBool(it.Arr.HasFile)
+					arrScore = strconv.Itoa(it.Arr.CustomFormatScore)
+					arrCutoff = strconv.Itoa(it.Arr.CutoffFormatScore)
+					arrCutoffMet = strconv.FormatBool(it.Arr.CutoffMet)
+				}
+				return cw.Write([]string{csvSafe(it.Key), csvSafe(it.Library), csvSafe(it.Kind), csvSafe(it.Title), csvSafe(it.GrandparentTitle), csvSafe(it.ParentTitle), csvSafe(it.Status), strconv.FormatInt(it.Bytes, 10), csvSafe(strings.Join(it.Missing, "; ")), strconv.Itoa(it.Attempts), csvSafe(it.LastError), strconv.FormatInt(it.AddedAt, 10), strconv.FormatInt(it.UpdatedAt, 10), csvSafe(status), csvSafe(detail), arrHasFile, arrScore, arrCutoff, arrCutoffMet})
 			})
 			cw.Flush()
 			if err != nil || cw.Error() != nil {
@@ -251,7 +261,14 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 				return
 			}
 			out := wk.TransferSettings()
-			writeJSON(w, http.StatusOK, map[string]any{"settings": out, "editable": true})
+			writeJSON(w, http.StatusOK, map[string]any{"settings": out})
+		})
+		r.Get("/api/servers/{serverID}/download-clients", func(w http.ResponseWriter, r *http.Request) {
+			wk, ok := requireWorker(w, r, mgr)
+			if !ok {
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"clients": wk.DownloadClients()})
 		})
 		r.Get("/api/servers/{serverID}/uploads/accounts", func(w http.ResponseWriter, r *http.Request) {
 			wk, ok := requireWorker(w, r, mgr)
@@ -713,7 +730,73 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 				return
 			}
 			database.AddEventUser(wk.Summary().ID, "info", "config", auth.UserFromContext(r.Context()).Username, "Updated transfer settings")
-			writeJSON(w, http.StatusOK, map[string]any{"settings": wk.TransferSettings(), "editable": true})
+			writeJSON(w, http.StatusOK, map[string]any{"settings": wk.TransferSettings()})
+		})
+		r.Post("/api/servers/{serverID}/uploads/test", func(w http.ResponseWriter, r *http.Request) {
+			wk, ok := requireWorker(w, r, mgr)
+			if !ok {
+				return
+			}
+			if !auth.HasScope(r.Context(), "admin") {
+				writeErr(w, http.StatusForbidden, "testing transfer connections requires administrator access")
+				return
+			}
+			var req struct {
+				RcloneURL  string `json:"rclone_url"`
+				RcloneUser string `json:"rclone_user"`
+				Password   string `json:"rclone_password"`
+			}
+			if !decodeJSON(w, r, &req) {
+				return
+			}
+			ver, err := wk.TestRclone(r.Context(), req.RcloneURL, req.RcloneUser, req.Password)
+			if err != nil {
+				writeErr(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "version": ver})
+		})
+		r.With(authSvc.RequireSecurityVerification).Put("/api/servers/{serverID}/download-clients", func(w http.ResponseWriter, r *http.Request) {
+			wk, ok := requireWorker(w, r, mgr)
+			if !ok {
+				return
+			}
+			if !auth.HasScope(r.Context(), "admin") {
+				writeErr(w, http.StatusForbidden, "changing download clients requires administrator access")
+				return
+			}
+			var req struct {
+				Clients []config.DownloadClient `json:"clients"`
+			}
+			if !decodeJSON(w, r, &req) {
+				return
+			}
+			if err := mgr.SetDownloadClients(wk.Summary().ID, req.Clients); err != nil {
+				writeErr(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			database.AddEventUser(wk.Summary().ID, "info", "config", auth.UserFromContext(r.Context()).Username, "Updated download clients")
+			writeJSON(w, http.StatusOK, map[string]any{"clients": wk.DownloadClients()})
+		})
+		r.Post("/api/servers/{serverID}/download-clients/test", func(w http.ResponseWriter, r *http.Request) {
+			wk, ok := requireWorker(w, r, mgr)
+			if !ok {
+				return
+			}
+			if !auth.HasScope(r.Context(), "admin") {
+				writeErr(w, http.StatusForbidden, "testing download clients requires administrator access")
+				return
+			}
+			var req config.DownloadClient
+			if !decodeJSON(w, r, &req) {
+				return
+			}
+			limit, err := wk.TestDownloadClient(r.Context(), req)
+			if err != nil {
+				writeErr(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "download_limit_bps": limit})
 		})
 		r.Post("/api/servers/{serverID}/uploads/accounts/reset", func(w http.ResponseWriter, r *http.Request) {
 			wk, ok := requireWorker(w, r, mgr)
@@ -770,6 +853,21 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 			}
 			if !auth.HasScope(r.Context(), "admin") || auth.LibraryRestricted(r.Context()) {
 				writeErr(w, http.StatusForbidden, "queuing the local backlog requires administrator access")
+				return
+			}
+			if r.URL.Query().Has("preview") {
+				if r.URL.Query().Get("preview") != "true" {
+					writeErr(w, 400, "expected preview=true")
+					return
+				}
+				ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+				defer cancel()
+				result, err := wk.PreviewBacklog(ctx)
+				if err != nil {
+					writeErr(w, 409, "Could not preview local files. Check transfer settings and retry.")
+					return
+				}
+				writeJSON(w, 200, result)
 				return
 			}
 			if !wk.QueueUploadBacklog() {
@@ -1432,6 +1530,14 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 				return
 			}
 
+			// Sonarr and Radarr's Download webhook is sent after import. A grab
+			// or a failed download/import must never request a Plex refresh.
+			switch strings.ToLower(evType) {
+			case "grab", "failed", "downloadfailed", "downloadfailure", "importfailed", "importfailure", "episodefiledelete", "moviefiledelete":
+				writeJSON(w, http.StatusOK, map[string]any{"accepted": true, "ignored": true, "source": source, "event": evType})
+				return
+			}
+
 			var paths []string
 			var titles []string
 			addPath := func(p string) {
@@ -1521,7 +1627,7 @@ func registerServerRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, 
 			var allTriggers []engine.PendingArrTrigger
 			coalesced := false
 			for _, wk := range targets {
-				res, err := wk.SubmitArrEvent(r.Context(), source, actor, libHint, paths, titles, func(library string) bool {
+				res, err := wk.SubmitArrInstanceEvent(r.Context(), source, config.SanitizeText(payload.Instance, 64), actor, libHint, paths, titles, func(library string) bool {
 					return auth.CanAccessLibraryForRequest(r.Context(), library, wk.Summary().ID)
 				})
 				if err != nil || !res.Accepted {

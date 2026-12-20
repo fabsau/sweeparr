@@ -202,8 +202,8 @@ func OpenAPISpec(baseURL string) map[string]any {
 	paths["/api/servers/{serverID}/uploads/backlog"] = map[string]any{"post": map[string]any{
 		"summary":     "Check the local catalog backlog",
 		"description": "Looks for exact media parts in configured local sources and queues eligible uploads or scans. Requires scope: admin.",
-		"parameters":  []map[string]any{serverID},
-		"responses":   map[string]any{"202": map[string]any{"description": "Backlog check started"}},
+		"parameters":  []map[string]any{serverID, {"in": "query", "name": "preview", "schema": apiSchema{"type": "boolean", "enum": []bool{true}}}},
+		"responses":   map[string]any{"200": jsonResponse("Read-only backlog estimate", schemaObject(map[string]apiSchema{"files": schemaType("integer"), "bytes": schemaType("integer"), "ambiguous": schemaType("integer"), "busy": schemaType("integer")})), "202": map[string]any{"description": "Backlog check started"}},
 	}}
 	paths["/api/servers/{serverID}/uploads/maintenance"] = map[string]any{"get": map[string]any{
 		"summary":     "List configured upload maintenance tasks",
@@ -218,8 +218,21 @@ func OpenAPISpec(baseURL string) map[string]any {
 		"parameters":  []map[string]any{serverID, taskName},
 		"responses":   map[string]any{"202": map[string]any{"description": "Maintenance task queued"}},
 	}}
+	paths["/api/preferences"] = map[string]any{
+		"get": map[string]any{
+			"summary":     "Get global UI display preferences",
+			"description": "Returns number locale, date/time locale, time format, and default page size.",
+			"responses":   map[string]any{"200": map[string]any{"description": "Display preferences"}},
+		},
+		"put": map[string]any{
+			"summary":     "Update global UI display preferences",
+			"description": "Updates global display preferences. Requires admin access.",
+			"responses":   map[string]any{"200": map[string]any{"description": "Saved display preferences"}},
+		},
+	}
 	addTransferSchemas(spec, paths, serverID)
 	addActivitySchemas(spec, paths, serverID)
+	addArrSchemas(spec, paths, serverID)
 	for path, definition := range paths {
 		for method, raw := range definition.(map[string]any) {
 			operation, ok := raw.(map[string]any)

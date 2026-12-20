@@ -391,6 +391,11 @@ func (d *DB) RenameUserMFA(userID, id, name string) error {
 	return err
 }
 
+func (d *DB) UpdateUserMFASecret(id, userID, secretEnc string) error {
+	_, err := d.sql.Exec(`UPDATE user_mfa SET secret_enc=? WHERE id=? AND user_id=?`, secretEnc, id, userID)
+	return err
+}
+
 func (d *DB) DeleteUserMFA(userID, id string) error {
 	tx, err := d.sql.Begin()
 	if err != nil {

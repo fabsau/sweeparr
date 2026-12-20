@@ -16,7 +16,7 @@ func TestAcceptedArrImportsSurviveRestartAndActiveBatchReplacement(t *testing.T)
 	}
 	old := worker.arrTriggers[first.Triggers[0].ID]
 	worker.retryArrTrigger(old, "Temporary Plex failure")
-	restored := newServerWorker(database, worker.rec, adapter, false)
+	restored := newServerWorker(database, worker.rec, adapter)
 	pending := restored.arrTriggers[old.ID]
 	if pending == nil || pending.attempts != 1 || pending.State != "debouncing" || len(pending.files) != 1 {
 		t.Fatalf("accepted import did not survive restart: %+v", pending)
@@ -29,13 +29,13 @@ func TestAcceptedArrImportsSurviveRestartAndActiveBatchReplacement(t *testing.T)
 		t.Fatalf("active import replacement lost a file: %+v %v", second, err)
 	}
 	restored.removeArrTrigger(pending)
-	restarted := newServerWorker(database, worker.rec, adapter, false)
+	restarted := newServerWorker(database, worker.rec, adapter)
 	next := restarted.arrTriggers[old.ID]
 	if next == nil || len(next.files) != 2 {
 		t.Fatal("finishing the old batch removed the next durable import")
 	}
 	restarted.removeArrTrigger(next)
-	if len(newServerWorker(database, worker.rec, adapter, false).ListPendingArrTriggers()) != 0 {
+	if len(newServerWorker(database, worker.rec, adapter).ListPendingArrTriggers()) != 0 {
 		t.Fatal("completed import was replayed after restart")
 	}
 }

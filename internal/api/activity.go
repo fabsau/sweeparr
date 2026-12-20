@@ -30,6 +30,7 @@ func registerActivityRoutes(r chi.Router, database *db.DB, authSvc *auth.Service
 			size, _ := strconv.Atoi(params.Get("page_size"))
 			q := db.ActivityQuery{ActiveItem: wk.CurrentItemKey(), History: params.Get("view") == "history", Page: page, PageSize: size, Since: parseTimeRange(params.Get("since")), Libraries: auth.KeyAllowedLibrariesForServer(r.Context(), sid)}
 			text := parseTableText(params)
+			q.ItemKey = config.SanitizeText(params.Get("item_key"), 512)
 			q.Title = text.Title
 			q.Actor = text.Actor
 			q.Search = config.SanitizeText(params.Get("search"), 256)
@@ -150,6 +151,7 @@ func registerActivityRoutes(r chi.Router, database *db.DB, authSvc *auth.Service
 				writeErr(w, 500, "Could not change transfer pause state")
 				return
 			}
+			_ = wk.PauseArr(*req.Paused)
 			if *req.Paused {
 				wk.Pause(0)
 			} else {

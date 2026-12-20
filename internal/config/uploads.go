@@ -9,27 +9,29 @@ import (
 	"strings"
 )
 
-// UploadConfig can be managed by YAML or by an administrator. The rclone service must share the source
-// paths and the private staging directory with Sweeparr.
+// UploadConfig is managed by an administrator via the web GUI. The rclone service
+// must share the source paths and the private staging directory with Sweeparr.
 type UploadConfig struct {
-	Password                    string              `yaml:"-" json:"-"`
-	AccountErrorCooldownMinutes int                 `yaml:"account_error_cooldown_minutes" json:"account_error_cooldown_minutes"`
-	RequestCooldownSeconds      int                 `yaml:"request_cooldown_seconds" json:"request_cooldown_seconds"`
-	IgnoreLocalStreams          bool                `yaml:"ignore_local_streams" json:"ignore_local_streams"`
-	StallTimeoutSeconds         int                 `yaml:"stall_timeout_seconds" json:"stall_timeout_seconds"`
-	QuotaCooldownMinutes        int                 `yaml:"quota_cooldown_minutes" json:"quota_cooldown_minutes"`
-	Enabled                     bool                `yaml:"enabled" json:"enabled"`
-	RcloneURL                   string              `yaml:"rclone_url" json:"rclone_url"`
-	RcloneUser                  string              `yaml:"rclone_user" json:"rclone_user"`
-	RcloneSecretFile            string              `yaml:"rclone_password_file" json:"rclone_password_file"`
-	StagingDir                  string              `yaml:"staging_dir" json:"staging_dir"`
-	Mappings                    []UploadMapping     `yaml:"mappings" json:"mappings"`
-	StreamLimits                []UploadRate        `yaml:"stream_limits" json:"stream_limits"`
-	MinAgeSeconds               int                 `yaml:"minimum_age_seconds" json:"minimum_age_seconds"`
-	MaxAttempts                 int                 `yaml:"max_attempts" json:"max_attempts"`
-	DownloadClients             []DownloadClient    `yaml:"download_clients" json:"download_clients"`
-	Hours                       *UploadHours        `yaml:"active_hours" json:"active_hours"`
-	Maintenance                 []UploadMaintenance `yaml:"maintenance" json:"maintenance"`
+	Password                    string              `json:"-"`
+	HasPassword                 bool                `json:"has_rclone_password,omitempty"`
+	AccountErrorCooldownMinutes int                 `json:"account_error_cooldown_minutes"`
+	RequestCooldownSeconds      int                 `json:"request_cooldown_seconds"`
+	IgnoreLocalStreams          bool                `json:"ignore_local_streams"`
+	StallTimeoutSeconds         int                 `json:"stall_timeout_seconds"`
+	QuotaCooldownMinutes        int                 `json:"quota_cooldown_minutes"`
+	Enabled                     bool                `json:"enabled"`
+	RcloneURL                   string              `json:"rclone_url"`
+	RcloneUser                  string              `json:"rclone_user"`
+	StagingDir                  string              `json:"staging_dir"`
+	Mappings                    []UploadMapping     `json:"mappings"`
+	StreamLimits                []UploadRate        `json:"stream_limits"`
+	StabilitySeconds            int                 `json:"stability_seconds"`
+	WebhookOnly                 bool                `json:"webhook_only"`
+	MinAgeSeconds               int                 `json:"minimum_age_seconds"`
+	MaxAttempts                 int                 `json:"max_attempts"`
+	DownloadClients             []DownloadClient    `json:"download_clients"`
+	Hours                       *UploadHours        `json:"active_hours"`
+	Maintenance                 []UploadMaintenance `json:"maintenance"`
 }
 
 type UploadMapping struct {
@@ -57,11 +59,13 @@ type UploadRate struct {
 }
 
 type DownloadClient struct {
-	Name       string `yaml:"name" json:"name"`
-	Kind       string `yaml:"kind" json:"kind"`
-	URL        string `yaml:"url" json:"url"`
-	SecretFile string `yaml:"secret_file" json:"secret_file"`
-	Username   string `yaml:"username" json:"username"`
+	Name        string `json:"name"`
+	Kind        string `json:"kind"`
+	URL         string `json:"url"`
+	Username    string `json:"username"`
+	Password    string `json:"password,omitempty"`
+	HasPassword bool   `json:"has_password,omitempty"`
+	SSLVerify   bool   `json:"ssl_verify"`
 }
 
 var uploadRemoteName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
@@ -74,12 +78,24 @@ func lockedUploadDirectory(raw string) (string, error) {
 	return clean, nil
 }
 
+func (c *UploadConfig) StabilityWindow() int {
+	if c == nil || c.StabilitySeconds == 0 {
+		return 30
+	}
+	return c.StabilitySeconds
+}
 func (c *UploadConfig) Validate() error {
+	if c != nil && (c.StabilityWindow() < 5 || c.StabilityWindow() > 3600) {
+		return fmt.Errorf("stability window must be between 5 and 3600 seconds")
+	}
+	if c != nil {
+		c.StabilitySeconds = c.StabilityWindow()
+	}
 	if c == nil || !c.Enabled {
 		return nil
 	}
 	var err error
-	c.RcloneURL, err = ValidateHTTPURL(c.RcloneURL, false)
+	c.RcloneURL, err = ValidateIntegrationURL(c.RcloneURL)
 	if err != nil {
 		return fmt.Errorf("uploads.rclone_url: %w", err)
 	}
@@ -87,10 +103,7 @@ func (c *UploadConfig) Validate() error {
 		return fmt.Errorf("uploads.rclone_user is required")
 	}
 	if c.Password == "" {
-		c.RcloneSecretFile, err = lockedUploadDirectory(c.RcloneSecretFile)
-		if err != nil {
-			return fmt.Errorf("uploads.rclone_password_file: %w", err)
-		}
+		return fmt.Errorf("uploads.rclone_password is required")
 	} else if len(c.Password) > 512 || HasControlChars(c.Password) {
 		return fmt.Errorf("invalid rclone password")
 	}
@@ -156,30 +169,8 @@ func (c *UploadConfig) Validate() error {
 	if len(c.DownloadClients) > 8 {
 		return fmt.Errorf("uploads.download_clients supports up to 8 clients")
 	}
-	clientNames := map[string]bool{}
-	clientURLs := map[string]bool{}
-	for i := range c.DownloadClients {
-		client := &c.DownloadClients[i]
-		if !uploadRemoteName.MatchString(client.Name) || clientNames[client.Name] {
-			return fmt.Errorf("uploads.download_clients: client names must be unique")
-		}
-		switch client.Kind {
-		case "qbittorrent", "sabnzbd", "transmission", "deluge":
-		default:
-			return fmt.Errorf("uploads.download_clients[%d]: unsupported client kind", i)
-		}
-		if HasControlChars(client.Username) || ((client.Kind == "transmission") && strings.TrimSpace(client.Username) == "") {
-			return fmt.Errorf("uploads.download_clients[%d]: invalid or missing client username", i)
-		}
-		client.URL, err = ValidateHTTPURL(client.URL, false)
-		if err != nil || clientURLs[client.URL] || client.URL == c.RcloneURL {
-			return fmt.Errorf("uploads.download_clients[%d]: invalid or duplicate URL", i)
-		}
-		client.SecretFile, err = lockedUploadDirectory(client.SecretFile)
-		if err != nil {
-			return fmt.Errorf("uploads.download_clients[%d]: %w", i, err)
-		}
-		clientNames[client.Name], clientURLs[client.URL] = true, true
+	if err := ValidateDownloadClients(c.DownloadClients, c.RcloneURL); err != nil {
+		return err
 	}
 	if c.StallTimeoutSeconds < 0 || c.StallTimeoutSeconds > 86400 || c.QuotaCooldownMinutes < 0 || c.QuotaCooldownMinutes > 43200 {
 		return fmt.Errorf("uploads timeout or cooldown is out of range")
@@ -203,6 +194,44 @@ func (c *UploadConfig) Validate() error {
 		return err
 	}
 	return c.validateMaintenance()
+}
+
+// ValidateDownloadClients validates optional download clients configured in the GUI.
+func ValidateDownloadClients(clients []DownloadClient, rcloneURL string) error {
+	if len(clients) > 8 {
+		return fmt.Errorf("download_clients supports up to 8 clients")
+	}
+	clientNames := map[string]bool{}
+	clientURLs := map[string]bool{}
+	for i := range clients {
+		client := &clients[i]
+		client.Name = SanitizeText(client.Name, 64)
+		if !uploadRemoteName.MatchString(client.Name) || clientNames[strings.ToLower(client.Name)] {
+			return fmt.Errorf("download_clients[%d]: unique client name is required (letters, digits, _, -)", i)
+		}
+		client.Kind = strings.ToLower(strings.TrimSpace(client.Kind))
+		switch client.Kind {
+		case "qbittorrent", "sabnzbd", "transmission", "deluge":
+		default:
+			return fmt.Errorf("download_clients[%d]: unsupported client kind", i)
+		}
+		client.Username = SanitizeText(client.Username, 128)
+		if HasControlChars(client.Username) || (client.Kind == "transmission" && client.Username == "") {
+			return fmt.Errorf("download_clients[%d]: invalid or missing client username", i)
+		}
+		var err error
+		client.URL, err = ValidateIntegrationURL(client.URL)
+		if err != nil || clientURLs[strings.ToLower(client.URL)] || (rcloneURL != "" && strings.EqualFold(client.URL, rcloneURL)) {
+			return fmt.Errorf("download_clients[%d]: invalid or duplicate URL", i)
+		}
+		client.Password, err = ValidateSecretValue(client.Password, fmt.Sprintf("download_clients[%d].password", i))
+		if err != nil {
+			return err
+		}
+		clientNames[strings.ToLower(client.Name)] = true
+		clientURLs[strings.ToLower(client.URL)] = true
+	}
+	return nil
 }
 
 func ValidateTransferLimits(minAge, attempts int, hours *UploadHours, limits []UploadRate) error {

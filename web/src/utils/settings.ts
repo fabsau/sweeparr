@@ -19,8 +19,8 @@ export function comparableSettings(config: ScannerConfig, libraries: string[]) {
     ...rest,
     library_priority: libraryOrder(rest.library_priority, libraries),
     enabled_libraries: [...rest.enabled_libraries].sort(),
+    best_effort: Object.fromEntries(Object.entries(rest.best_effort || {}).filter(([, caps]) => caps.length).map(([library, caps]) => [library, [...caps].sort()])),
     library_capabilities: Object.fromEntries(Object.entries(rest.library_capabilities || {}).map(([library, caps]) => [library, [...caps].sort()])),
     path_mappings: (rest.path_mappings || []).map(({remote, local}) => ({remote, local})),
-    arr_path_mappings: (rest.arr_path_mappings || []).map(({remote, local}) => ({remote, local})),
   }));
 }

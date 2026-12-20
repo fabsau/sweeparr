@@ -1,0 +1,14 @@
+[Unit]
+Description=Read-only Sweeparr health snapshot
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -B /usr/local/sbin/flix-sweeparr-audit
+TimeoutStartSec=90
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+RestrictAddressFamilies=AF_UNIX
+Nice=10

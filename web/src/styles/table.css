@@ -109,7 +109,7 @@
 .btn-sm { min-height: 32px; padding: 0 12px; font-size: 12px; }
 .btn-xs { min-height: 28px; padding: 0 8px; font-size: 12px; border-radius: var(--radius-xs); }
 
-input, select {
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea {
   min-height: 36px;
   background: var(--surface-2);
   color: var(--text);
@@ -118,12 +118,15 @@ input, select {
   padding: 6px 10px;
   font-size: 13px;
   font-family: inherit;
+  min-width: 0;
   max-width: 100%;
   transition: border-color 150ms var(--ease), background-color 150ms var(--ease);
 }
-input:focus, select:focus { outline: none; border-color: var(--accent); }
+input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); }
 .field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--text-secondary); min-width: 0; }
-.field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.field > input, .field > select, .field > textarea { width: 100%; }
+.field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; min-width: 0; }
+@media (max-width: 640px) { .field-grid { grid-template-columns: minmax(0, 1fr); } }
 .switch-row { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; flex-wrap: wrap; }
 
 /* Capability Breakdown */
@@ -387,14 +390,15 @@ input:focus, select:focus { outline: none; border-color: var(--accent); }
 .form-section {
   display: flex; flex-direction: column; gap: 16px; padding: 20px;
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+  min-width: 0; max-width: 100%;
 }
 .form-section h3 { margin: 0; font-size: 15px; font-weight: 500; color: var(--text); }
-.section-head-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
-.ro-info-card { display: flex; flex-direction: column; gap: 8px; padding: 12px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); }
-.ro-info-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; flex-wrap: wrap; }
+.section-head-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.ro-info-card { display: flex; flex-direction: column; gap: 8px; padding: 12px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); min-width: 0; max-width: 100%; }
+.ro-info-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; flex-wrap: wrap; min-width: 0; }
 
 .priority-row, .queue-row {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; min-width: 0; max-width: 100%;
   padding: 10px 12px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm);
 }
 .log-row {
@@ -409,12 +413,13 @@ input:focus, select:focus { outline: none; border-color: var(--accent); }
 .modal-backdrop { position: fixed; inset: 0; background: var(--backdrop); z-index: 90; animation: backdropEnter 160ms var(--ease); }
 .modal {
   position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 100;
-  width: min(460px, 94vw); background: var(--surface); border: 1px solid var(--border-strong);
+  width: min(460px, calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+  max-height: calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); overflow-y: auto; background: var(--surface); border: 1px solid var(--border-strong);
   border-radius: var(--radius); padding: 20px; display: flex; flex-direction: column; gap: 16px;
   box-shadow: var(--shadow-float);
   animation: modalEnter 180ms var(--ease);
 }
-.modal-wide { width: min(760px, 94vw); max-height: 85vh; }
+.modal-wide { width: min(760px, calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right))); max-height: min(85dvh, calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom))); }
 .modal-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
 .modal-head h3 { margin: 0 0 2px; font-weight: 500; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }

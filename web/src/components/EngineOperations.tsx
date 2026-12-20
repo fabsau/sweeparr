@@ -10,10 +10,13 @@ import {
   Inbox,
   Pause,
   Play,
+  Radar,
   RefreshCw,
   RotateCcw,
+  Search,
   ShieldBan,
   SkipForward,
+  Sparkles,
   Square,
   TriangleAlert,
 } from "lucide-react";
@@ -22,7 +25,7 @@ import type { ServerStatus } from "../types";
 import { formatItemTitle, serverApi } from "../api";
 import { useLocaleFormat } from "../utils/format";
 import { ActionMenu } from "./ActionMenu";
-import { InfoPopover } from "./Controls";
+import { ConfirmModal, InfoPopover } from "./Controls";
 import { OperationStatus } from "./OperationStatus";
 
 export type ActivityDestination = (
@@ -30,6 +33,8 @@ export type ActivityDestination = (
   operation?: string,
   status?: string,
 ) => void;
+
+export type ArrDestination = (tab: "missing" | "upgrades" | "cleaner" | "history") => void;
 
 function EngineMetric({
   count,
@@ -108,6 +113,7 @@ export function EngineOperations({
   onInterrupt,
   onSync,
   onNavigate,
+  onNavigateArr,
   onRefresh,
   toast,
 }: {
@@ -122,29 +128,46 @@ export function EngineOperations({
   onInterrupt: () => void;
   onSync: () => void;
   onNavigate: ActivityDestination;
+  onNavigateArr?: ArrDestination;
   onRefresh: () => void;
   toast: (message: string) => void;
 }) {
   const { t } = useTranslation();
-  const { fmtNum, fmtBytes, fmtFixed, fmtPct } = useLocaleFormat();
+  const { fmtNum, fmtBytes, fmtFixed, fmtPct,fmtDateTime } = useLocaleFormat();
   const [busy, setBusy] = useState(false);
+  const [preview, setPreview] = useState<{server: string; message: string} | null>(null);
+  async function previewBacklog() {
+    setBusy(true);
+    try {
+      const result = await serverApi<{files:number;bytes:number;ambiguous:number;busy:number}>(serverId, "/uploads/backlog?preview=true", "POST");
+      setPreview({server:serverId, message:t("upload.preview", {files:fmtNum(result.files), size:fmtBytes(result.bytes), ambiguous:fmtNum(result.ambiguous), busy:fmtNum(result.busy)})});
+    } catch (reason) { toast((reason as Error).message); }
+    finally { setBusy(false); }
+  }
   const [tasks, setTasks] = useState<string[]>([]);
-  const { daemon, plex, uploads, totals, drive_budget: budget } = status;
+  const { daemon, plex, uploads, arr, totals, drive_budget: budget } = status;
   const summary = uploads?.summary;
   const current = daemon.current_item;
+  const slot = daemon.analysis_slot;
   const transfersEnabled = Boolean(uploads?.enabled || uploads?.demo);
-  const allPaused = daemon.paused && (!transfersEnabled || uploads?.paused);
+  const arrEnabled = Boolean(arr?.enabled || arr?.demo);
+  const allPaused = daemon.paused && (!transfersEnabled || uploads?.paused) && (!arrEnabled || arr?.paused);
+  const slotRunning = slot?.lifecycle === "running";
+  const slotWaiting = Boolean(slot && ["reserved", "submitted", "verifying", "retrying"].includes(slot.lifecycle));
+  const slotPaused = slot?.lifecycle === "paused";
   const analysisState = !plex.connected
     ? "disconnected"
-    : daemon.paused
+    : daemon.paused || slotPaused
       ? "paused"
-      : current || daemon.state === "scanning" || plex.activities > 0
+      : slotRunning || (!slot && (current || plex.activities > 0))
         ? "active"
-        : ["budget_wait", "quiet_hours", "paused_streams", "starting"].includes(
-              daemon.state,
-            )
-          ? daemon.state
-          : "idle";
+        : slotWaiting
+          ? "waiting"
+          : ["budget_wait", "quiet_hours", "paused_streams", "starting"].includes(
+                daemon.state,
+              )
+            ? daemon.state
+            : "idle";
   const active = uploads?.active;
   const progress = active?.total_bytes
     ? Math.min(100, Math.round((active.bytes * 100) / active.total_bytes))
@@ -388,6 +411,27 @@ export function EngineOperations({
             </strong>
             <div className="engine-current-meta">
               {current && <span>{current.library}</span>}
+              {slot && (
+                <>
+                  <span className="badge st-paused">
+                    {t("analysis_slot.provider", { provider: slot.provider === "mpg" ? t("preview_provider.mpg") : "Plex" })}
+                  </span>
+                  <span>{slot.capability}</span>
+                  <span>{slot.subject_key}</span>
+                  {slot.queue_reason && <span>{slot.queue_reason}</span>}
+                  {slot.attempt > 0 && (
+                    <span>{t("analysis_slot.attempt", { count: slot.attempt })}</span>
+                  )}
+                  {slot.external_job_id && <span className="mono">{slot.external_job_id}</span>}
+                </>
+              )}
+              {plex.activities_known === false && plex.activities_error && (
+                <span className="badge st-retry">{t("analysis_slot.activity_unavailable")}</span>
+              )}
+              {!!plex.metadata_checked && <InfoPopover title={t("evidence.metadata")} rows={[
+                {label:t("evidence.checked"),value:fmtDateTime(plex.metadata_checked)},
+                {label:t(plex.metadata_ok ? "evidence.verified" : "evidence.failed"),value:fmtNum(plex.metadata_latency_ms || 0)+" ms"},
+              ]} />}
               {elapsed && (
                 <span className="field-label-row tabular-nums">
                   <Clock3 size={12} />
@@ -577,7 +621,7 @@ export function EngineOperations({
                             disabled={busy || uploads?.backfill}
                             onClick={() => {
                               close();
-                              void act("/uploads/backlog");
+                              void previewBacklog();
                             }}
                           >
                             <Inbox size={13} />
@@ -646,6 +690,7 @@ export function EngineOperations({
                 <>
                   <div className="engine-current-meta">
                     <span>{t(`upload.kind.${active.kind || "upload"}`)}</span>
+                    {active.phase && <span>{t(`evidence.${active.phase}`)}</span>}
                     {active.account&&<span>{t("transfers.account")}: {active.account}</span>}
                     <span className="tabular-nums">
                       {progress != null ? `${progress}% · ` : ""}
@@ -670,13 +715,179 @@ export function EngineOperations({
             </div>
             {summary && (
               <div className="engine-detail section-head-row">
-                <span className="field-label-row">{t("operation.status.waiting")}<InfoPopover text={t("operation.waiting_analysis")} /></span>
+                <span className="field-label-row">{t("operation.status.waiting")}<InfoPopover text={t("operation.waiting_analysis")} rows={[
+                  ...(["stability","plex"] as const).map((field)=>({label:t(`evidence.${field}`),value:fmtNum((daemon.pending_triggers||[]).filter(tr=>tr.waiting_for===field).reduce((n,tr)=>n+tr.file_count,0))})),
+                  ...(["aging","ready","intervention"] as const).map((field)=>({label:t(`evidence.${field}`),value:fmtNum(summary[field]||0)})),
+                ]} /></span>
                 <span className="tabular-nums">{fmtNum(summary.waiting)}</span>
               </div>
             )}
           </EnginePanel>
         )}
+        {arrEnabled && arr && (
+          <EnginePanel
+            title={t("arr.panel.title")}
+            icon={<Radar size={18} />}
+            state={
+              arr.paused
+                ? "paused"
+                : arr.syncing || arr.hunting || arr.cleaning
+                  ? "active"
+                  : "idle"
+            }
+            detail={arr.last_error || t("arr.panel.tip")}
+            metrics={
+              <>
+                <EngineMetric
+                  count={arr.counts.strikes}
+                  label={t("arr.metric.strikes")}
+                  tone="failed"
+                  icon={<TriangleAlert size={15} />}
+                  onClick={() => onNavigateArr?.("cleaner")}
+                />
+                <EngineMetric
+                  count={arr.counts.cutoff_met}
+                  label={t("arr.cutoff.met")}
+                  tone="complete"
+                  icon={<CheckCircle2 size={15} />}
+                  onClick={() => onNavigateArr?.("upgrades")}
+                />
+                <EngineMetric
+                  count={arr.counts.missing}
+                  label={t("arr.status.missing")}
+                  tone="queued"
+                  icon={<Search size={15} />}
+                  onClick={() => onNavigateArr?.("missing")}
+                />
+                <EngineMetric
+                  count={arr.counts.cutoff_unmet}
+                  label={t("arr.cutoff.unmet")}
+                  tone="active"
+                  icon={<Sparkles size={15} />}
+                  onClick={() => onNavigateArr?.("upgrades")}
+                />
+              </>
+            }
+            controls={
+              canScan && (
+                <ActionMenu label={t("arr.panel.actions")}>
+                  {(close) => (
+                    <>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="dropdown-item menu-icon-item"
+                        disabled={busy}
+                        onClick={() => {
+                          close();
+                          void act("/arr/pause", { paused: !arr.paused });
+                        }}
+                      >
+                        {arr.paused ? <Play size={13} /> : <Pause size={13} />}{" "}
+                        {t(arr.paused ? "arr.action.resume" : "arr.action.pause")}
+                      </button>
+                      <div className="menu-divider" />
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="dropdown-item menu-icon-item"
+                        disabled={busy || arr.syncing}
+                        onClick={() => {
+                          close();
+                          void act("/arr/sync");
+                        }}
+                      >
+                        <RefreshCw size={13} />
+                        {t("arr.action.sync_now")}
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="dropdown-item menu-icon-item"
+                        disabled={busy || arr.hunting}
+                        onClick={() => {
+                          close();
+                          void act("/arr/hunt", { mode: "missing" });
+                        }}
+                      >
+                        <Search size={13} />
+                        {t("arr.action.hunt_missing")}
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="dropdown-item menu-icon-item"
+                        disabled={busy || arr.hunting}
+                        onClick={() => {
+                          close();
+                          void act("/arr/hunt", { mode: "cutoff" });
+                        }}
+                      >
+                        <Sparkles size={13} />
+                        {t("arr.action.hunt_cutoff")}
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="dropdown-item menu-icon-item"
+                        disabled={busy || arr.cleaning}
+                        onClick={() => {
+                          close();
+                          void act("/arr/cleaner/run");
+                        }}
+                      >
+                        <TriangleAlert size={13} />
+                        {t("arr.action.run_cleaner")}
+                      </button>
+                    </>
+                  )}
+                </ActionMenu>
+              )
+            }
+          >
+            <div className="engine-current">
+              <span className="engine-eyebrow">
+                {t(
+                  arr.syncing
+                    ? "arr.state.syncing"
+                    : arr.hunting
+                      ? "arr.state.hunting"
+                      : arr.cleaning
+                        ? "arr.state.cleaning"
+                        : arr.paused
+                          ? "arr.state.paused"
+                          : "arr.state.ready",
+                )}
+              </span>
+              <strong className="engine-current-title">
+                {arr.instances.length > 0
+                  ? arr.instances.map((i) => i.name).join(" · ")
+                  : t("arr.no_instances")}
+              </strong>
+              <div className="engine-current-meta">
+                <span>
+                  {t("arr.hunter.title")}:{" "}
+                  {t(arr.hunter_enabled ? "arr.enabled" : "arr.disabled")}
+                </span>
+                <span>
+                  {t("arr.cleaner.title")}:{" "}
+                  {t(arr.cleaner_enabled ? "arr.enabled" : "arr.disabled")}
+                </span>
+              </div>
+            </div>
+            <div className="engine-detail section-head-row">
+              <span>{t("arr.metric.tracked")}</span>
+              <span className="tabular-nums">
+                {fmtNum(arr.counts.present)} / {fmtNum(arr.counts.total)}
+              </span>
+            </div>
+          </EnginePanel>
+        )}
       </div>
+      <ConfirmModal open={preview?.server === serverId} title={t("upload.backlog")}
+        message={preview?.message || ""} confirmLabel={t("upload.backlog")} danger={false} busy={busy}
+        onCancel={() => setPreview(null)}
+        onConfirm={() => {setPreview(null); void act("/uploads/backlog");}} />
     </>
   );
 }

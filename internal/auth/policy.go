@@ -213,7 +213,7 @@ func (s *Service) CanRecoverWithoutPasskeys(u *db.User) bool {
 func (s *Service) RequireSecurityVerification(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Scoped admin API keys retain their explicit administrative permissions.
-		securityMutation := strings.HasSuffix(r.URL.Path, "/uploads/settings") || r.URL.Path == "/api/servers" || strings.HasSuffix(r.URL.Path, "/connection") || r.URL.Path == "/api/servers/connection/test" || strings.HasPrefix(r.URL.Path, "/api/users") || strings.HasPrefix(r.URL.Path, "/api/admin/oidc") || r.URL.Path == "/api/admin/authentication-policy"
+		securityMutation := strings.HasSuffix(r.URL.Path, "/uploads/settings") || strings.HasSuffix(r.URL.Path, "/arr/settings") || r.URL.Path == "/api/servers" || strings.HasSuffix(r.URL.Path, "/connection") || r.URL.Path == "/api/servers/connection/test" || strings.HasPrefix(r.URL.Path, "/api/users") || strings.HasPrefix(r.URL.Path, "/api/admin/oidc") || r.URL.Path == "/api/admin/authentication-policy"
 		if securityMutation && r.Method != http.MethodGet && r.Method != http.MethodHead {
 			_, _, _, _, _, isCookie := s.Authenticate(r)
 			if isCookie {

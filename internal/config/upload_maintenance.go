@@ -4,22 +4,24 @@ import (
 	"fmt"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
 type UploadMaintenance struct {
-	RcloneOptions    RcloneOptions  `yaml:"rclone_options" json:"rclone_options"`
-	Exclude          []string       `yaml:"exclude" json:"exclude"`
-	Name             string         `yaml:"name" json:"name"`
-	Kind             string         `yaml:"kind" json:"kind"`
-	Source           UploadRemote   `yaml:"source" json:"source"`
-	Targets          []UploadRemote `yaml:"targets" json:"targets"`
-	MarkerDir        string         `yaml:"marker_dir" json:"marker_dir"`
-	EveryMinutes     int            `yaml:"every_minutes" json:"every_minutes"`
-	MaxDeletes       int            `yaml:"max_deletes" json:"max_deletes"`
-	Mirror           bool           `yaml:"mirror" json:"mirror"`
-	DryRun           bool           `yaml:"dry_run" json:"dry_run"`
-	AllowTreeDeletes bool           `yaml:"allow_tree_deletes" json:"allow_tree_deletes"`
+	RcloneOptions        RcloneOptions  `yaml:"rclone_options" json:"rclone_options"`
+	Exclude              []string       `yaml:"exclude" json:"exclude"`
+	Name                 string         `yaml:"name" json:"name"`
+	Kind                 string         `yaml:"kind" json:"kind"`
+	Source               UploadRemote   `yaml:"source" json:"source"`
+	Targets              []UploadRemote `yaml:"targets" json:"targets"`
+	MarkerDir            string         `yaml:"marker_dir" json:"marker_dir"`
+	EveryMinutes         int            `yaml:"every_minutes" json:"every_minutes"`
+	MaxDeletes           int            `yaml:"max_deletes" json:"max_deletes"`
+	Mirror               bool           `yaml:"mirror" json:"mirror"`
+	DryRun               bool           `yaml:"dry_run" json:"dry_run"`
+	AllowUnanalyzedMedia bool           `json:"allow_unanalyzed_media"`
+	AllowTreeDeletes     bool           `yaml:"allow_tree_deletes" json:"allow_tree_deletes"`
 }
 
 type UploadRemote struct {
@@ -90,6 +92,9 @@ func (c *UploadConfig) validateMaintenance() error {
 			}
 			targets[target.String()] = true
 		}
+		if job.AllowUnanalyzedMedia && job.Kind != "move" {
+			return fmt.Errorf("allow_unanalyzed_media applies only to moves")
+		}
 		switch job.Kind {
 		case "replication", "move":
 			if !job.Source.validate() || len(job.Source.Accounts) != 0 || job.MarkerDir != "" || job.AllowTreeDeletes {
@@ -100,6 +105,16 @@ func (c *UploadConfig) validateMaintenance() error {
 			}
 			for _, target := range job.Targets {
 				for _, remote := range append(append([]string{}, target.Accounts...), target.Remote) {
+					if job.AllowUnanalyzedMedia {
+						for _, mapping := range c.Mappings {
+							dest := strings.TrimRight(mapping.Destination, "/")
+							sameRemote := mapping.Remote == remote || slices.Contains(mapping.Accounts, remote)
+							overlaps := dest == "" || target.Prefix == dest || strings.HasPrefix(target.Prefix, dest+"/") || strings.HasPrefix(dest, target.Prefix+"/")
+							if mapping.AnalysisMode != "none" && sameRemote && overlaps {
+								return fmt.Errorf("unverified move %q overlaps an analysis-required upload destination", job.Name)
+							}
+						}
+					}
 					if remote == job.Source.Remote &&
 						(target.Prefix == job.Source.Prefix || strings.HasPrefix(job.Source.Prefix, target.Prefix+"/") || strings.HasPrefix(target.Prefix, job.Source.Prefix+"/")) {
 						return fmt.Errorf("uploads.maintenance[%d]: source and destination overlap", i)

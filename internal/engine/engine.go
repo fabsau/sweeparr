@@ -38,10 +38,7 @@ func NewManager(database *db.DB, env config.EnvConfig, factory AdapterFactory) (
 	}
 	if factory == nil {
 		factory = func(srv db.ServerRecord, token string) media.Adapter {
-			if !srv.EnvManaged {
-				return plex.NewRestrictedClient(srv.URL, token, srv.SSLVerify)
-			}
-			return plex.NewClient(srv.URL, token, srv.SSLVerify)
+			return plex.NewRestrictedClient(srv.URL, token, srv.SSLVerify)
 		}
 	}
 	m := &Manager{
@@ -61,111 +58,9 @@ func (m *Manager) bootstrapServers() error {
 	if err != nil {
 		return err
 	}
-	existingByID := map[string]db.ServerRecord{}
 	for _, s := range existing {
-		existingByID[s.ID] = s
-	}
-
-	if m.env.ConfigManaged && len(m.env.Servers) > 0 {
-		for _, spec := range m.env.Servers {
-			encTok, err := crypto.Encrypt(m.env.MasterKey, spec.Token)
-			if err != nil {
-				return err
-			}
-			cfg := spec.Config
-			if prev, ok := existingByID[spec.ID]; ok {
-				// Preserve GUI display preferences & runtime pause state across restarts
-				if prev.Config.NumberLocale != "" {
-					cfg.NumberLocale = prev.Config.NumberLocale
-				}
-				if prev.Config.DateTimeLocale != "" {
-					cfg.DateTimeLocale = prev.Config.DateTimeLocale
-				}
-				if prev.Config.TimeFormat != "" {
-					cfg.TimeFormat = prev.Config.TimeFormat
-				}
-				if prev.Config.Theme != "" {
-					cfg.Theme = prev.Config.Theme
-				}
-				if prev.Config.AccentColor != "" {
-					cfg.AccentColor = prev.Config.AccentColor
-				}
-				if prev.Config.DefaultPageSize > 0 {
-					cfg.DefaultPageSize = prev.Config.DefaultPageSize
-				}
-				if cfg.LibraryDiscoveryPending {
-					cfg.LibraryDiscoveryPending = prev.Config.LibraryDiscoveryPending
-					cfg.EnabledLibraries = prev.Config.EnabledLibraries
-					cfg.LibraryCapabilities = prev.Config.LibraryCapabilities
-				}
-				cfg.Paused = prev.Config.Paused
-				cfg.PausedUntil = prev.Config.PausedUntil
-			}
-			rec := db.ServerRecord{
-				ID:         spec.ID,
-				Name:       spec.Name,
-				Kind:       spec.Kind,
-				URL:        spec.URL,
-				TokenEnc:   encTok,
-				SSLVerify:  spec.SSLVerify,
-				EnvManaged: true,
-				Enabled:    spec.Enabled,
-				Config:     config.SanitizeScannerConfig(cfg),
-				CreatedAt:  time.Now().Unix(),
-			}
-			if prev, ok := existingByID[spec.ID]; ok {
-				rec.CreatedAt = prev.CreatedAt
-			}
-			if err := m.db.UpsertServer(rec); err != nil {
-				return err
-			}
-			w := m.newWorker(rec, spec.Token, true)
-			m.workers[rec.ID] = w
-			m.order = append(m.order, rec.ID)
-		}
-		return nil
-	}
-
-	if len(existing) == 0 && m.env.PlexURL != "" {
-		encTok, err := crypto.Encrypt(m.env.MasterKey, m.env.PlexToken)
-		if err != nil {
-			return err
-		}
-		name := m.env.PlexName
-		if name == "" {
-			name = "Plex"
-		}
-		id, err := config.ServerNameID(name)
-		if err != nil {
-			return err
-		}
-		initialConfig := config.DefaultScannerConfig()
-		initialConfig.LibraryDiscoveryPending = true
-		def := db.ServerRecord{
-			ID:         id,
-			Name:       name,
-			Kind:       "plex",
-			URL:        m.env.PlexURL,
-			TokenEnc:   encTok,
-			SSLVerify:  m.env.PlexSSLVerify,
-			EnvManaged: true,
-			Enabled:    true,
-			Config:     initialConfig,
-			CreatedAt:  time.Now().Unix(),
-		}
-		if err := m.db.UpsertServer(def); err != nil {
-			return err
-		}
-		existing = []db.ServerRecord{def}
-	}
-	for _, s := range existing {
-		tok, _ := crypto.Decrypt(m.env.MasterKey, s.TokenEnc)
-		if s.EnvManaged && m.env.PlexToken != "" {
-			tok = m.env.PlexToken
-			s.URL = m.env.PlexURL
-			s.SSLVerify = m.env.PlexSSLVerify
-		}
-		w := m.newWorker(s, tok, false)
+		tok, _ := crypto.DecryptSecret(m.env.MasterKey, crypto.DomainPlex, "server:"+s.ID+":token", s.TokenEnc)
+		w := m.newWorker(s, tok)
 		w.demoMode = m.env.DemoMode
 		m.workers[s.ID] = w
 		m.order = append(m.order, s.ID)
@@ -201,7 +96,6 @@ type ServerSummary struct {
 	Kind       string `json:"kind"`
 	URL        string `json:"url"`
 	SSLVerify  bool   `json:"ssl_verify"`
-	EnvManaged bool   `json:"env_managed"`
 	Enabled    bool   `json:"enabled"`
 	Connected  bool   `json:"connected"`
 	ServerName string `json:"server_name"`
@@ -244,13 +138,10 @@ func (m *Manager) AddServer(ctx context.Context, name, kind, rawURL, token strin
 	if m.closed {
 		return ServerSummary{}, fmt.Errorf("server manager is stopping")
 	}
-	if m.env.ConfigManaged {
-		return ServerSummary{}, fmt.Errorf("servers are strictly managed by config.yaml")
-	}
 	if kind != "plex" {
 		return ServerSummary{}, fmt.Errorf("unsupported server kind %q (only 'plex' is currently enabled)", kind)
 	}
-	cleanURL, err := config.ValidatePlexURL(rawURL, m.env.AllowedHosts...)
+	cleanURL, err := config.ValidatePlexURL(rawURL)
 	if err != nil {
 		return ServerSummary{}, err
 	}
@@ -264,21 +155,20 @@ func (m *Manager) AddServer(ctx context.Context, name, kind, rawURL, token strin
 			return ServerSummary{}, fmt.Errorf("A server with this API name already exists; choose a different name")
 		}
 	}
-	encTok, err := crypto.Encrypt(m.env.MasterKey, token)
+	encTok, err := crypto.EncryptSecret(m.env.MasterKey, crypto.DomainPlex, "server:"+id+":token", token)
 	if err != nil {
 		return ServerSummary{}, err
 	}
 	rec := db.ServerRecord{
-		ID:         id,
-		Name:       name,
-		Kind:       kind,
-		URL:        cleanURL,
-		TokenEnc:   encTok,
-		SSLVerify:  sslVerify,
-		EnvManaged: false,
-		Enabled:    true,
-		Config:     config.DefaultScannerConfig(),
-		CreatedAt:  time.Now().Unix(),
+		ID:        id,
+		Name:      name,
+		Kind:      kind,
+		URL:       cleanURL,
+		TokenEnc:  encTok,
+		SSLVerify: sslVerify,
+		Enabled:   true,
+		Config:    config.DefaultScannerConfig(),
+		CreatedAt: time.Now().Unix(),
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
@@ -326,7 +216,7 @@ func (m *Manager) AddServer(ctx context.Context, name, kind, rawURL, token strin
 		_ = m.db.SetLibraryDisabledCaps(rec.ID, sec.Title, disabled)
 	}
 
-	w := m.newWorker(rec, token, false)
+	w := m.newWorker(rec, token)
 	w.discoveredLibs = discovered
 	w.Start()
 	m.mu.Lock()
@@ -342,18 +232,11 @@ func (m *Manager) DeleteServer(id string) error {
 	if m.closed {
 		return fmt.Errorf("server manager is stopping")
 	}
-	if m.env.ConfigManaged {
-		return fmt.Errorf("servers are strictly managed by config.yaml")
-	}
 	m.mu.Lock()
 	w, ok := m.workers[id]
 	if !ok {
 		m.mu.Unlock()
 		return fmt.Errorf("server not found")
-	}
-	if w.rec.EnvManaged {
-		m.mu.Unlock()
-		return fmt.Errorf("cannot delete environment-managed primary server")
 	}
 	delete(m.workers, id)
 	nextOrder := m.order[:0]
@@ -368,12 +251,12 @@ func (m *Manager) DeleteServer(id string) error {
 	return m.db.DeleteServer(id)
 }
 
-func (m *Manager) newWorker(rec db.ServerRecord, token string, managed bool) *ServerWorker {
-	w := newServerWorker(m.db, rec, m.factory(rec, token), managed)
+func (m *Manager) newWorker(rec db.ServerRecord, token string) *ServerWorker {
+	w := newServerWorker(m.db, rec, m.factory(rec, token))
 	w.demoMode = m.env.DemoMode
 	w.transferKey = m.env.MasterKey
 	if stored := m.db.GetAppSetting(w.transferTuningKey()); stored != "" {
-		raw, err := crypto.Decrypt(m.env.MasterKey, stored)
+		raw, err := crypto.DecryptSecret(m.env.MasterKey, crypto.DomainTransfers, "server:"+rec.ID+":transfer_tuning", stored)
 		var tuning TransferTuning
 		if err == nil && json.Unmarshal([]byte(raw), &tuning) == nil {
 			if next, err := tuning.apply(w.cfg.Uploads); err == nil {
@@ -381,8 +264,25 @@ func (m *Manager) newWorker(rec db.ServerRecord, token string, managed bool) *Se
 			}
 		}
 	}
+	if stored := m.db.GetAppSetting(w.arrSettingsKey()); stored != "" {
+		raw, err := crypto.DecryptSecret(m.env.MasterKey, crypto.DomainArr, "server:"+rec.ID+":arr_settings", stored)
+		var arrCfg config.ArrConfig
+		if err == nil && json.Unmarshal([]byte(raw), &arrCfg) == nil && arrCfg.Validate() == nil {
+			w.cfg.Arr = &arrCfg
+		}
+	}
+	if stored := m.db.GetAppSetting(w.previewProviderSettingsKey()); stored != "" {
+		raw, err := crypto.DecryptSecret(m.env.MasterKey, crypto.DomainPreviewProvider, "server:"+rec.ID+":preview_provider", stored)
+		var ppCfg config.PreviewProviderConfig
+		if err == nil && json.Unmarshal([]byte(raw), &ppCfg) == nil && ppCfg.Validate() == nil {
+			w.cfg.PreviewProvider = &ppCfg
+		}
+	}
 	if w.cfg.Uploads != nil && w.cfg.Uploads.Enabled {
 		w.uploadPaused = m.db.GetAppSetting(uploadPauseKey(rec.ID)) == "true"
+	}
+	if w.cfg.Arr != nil && w.cfg.Arr.Enabled {
+		w.arrPaused = m.db.GetAppSetting(arrPauseKey(rec.ID)) == "true"
 	}
 	return w
 }

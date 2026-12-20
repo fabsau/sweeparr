@@ -26,15 +26,25 @@ var ErrJobMissing = errors.New("rclone remote job is no longer available")
 var ErrInstanceChanged = errors.New("rclone restarted while the transfer was active")
 
 func NewClient(cfg *config.UploadConfig) (*Client, error) {
-	password := cfg.Password
-	if password == "" {
-		var err error
-		password, err = clientSecret(cfg.RcloneSecretFile)
-		if err != nil {
-			return nil, err
-		}
+	if cfg == nil || strings.TrimSpace(cfg.Password) == "" {
+		return nil, errors.New("rclone password is not configured")
 	}
-	return &Client{url: cfg.RcloneURL, user: cfg.RcloneUser, password: password}, nil
+	return &Client{url: cfg.RcloneURL, user: cfg.RcloneUser, password: cfg.Password}, nil
+}
+
+// TestRcloneConnection verifies rclone RC URL and Basic Auth credentials via core/version.
+func TestRcloneConnection(ctx context.Context, rawURL, user, password string) (string, error) {
+	if strings.TrimSpace(password) == "" {
+		return "", errors.New("rclone password is required")
+	}
+	c := &Client{url: strings.TrimRight(strings.TrimSpace(rawURL), "/"), user: strings.TrimSpace(user), password: password}
+	var out struct {
+		Version string `json:"version"`
+	}
+	if err := c.call(ctx, "core/version", nil, &out); err != nil {
+		return "", err
+	}
+	return out.Version, nil
 }
 
 func (c *Client) call(ctx context.Context, method string, params map[string]any, out any) error {
@@ -241,4 +251,21 @@ func (c *Client) SetBandwidth(ctx context.Context, bandwidth Bandwidth) error {
 		return fmt.Sprintf("%dB", value)
 	}
 	return c.call(ctx, "core/bwlimit", map[string]any{"rate": format(bandwidth.Tx) + ":" + format(bandwidth.Rx)}, nil)
+}
+
+// VerifyCopy checks the destination directly, never through the merged source mount.
+func (c *Client) VerifyCopy(ctx context.Context, remote, destination string, size int64) error {
+	var result struct {
+		Item *struct {
+			Size  int64
+			IsDir bool
+		}
+	}
+	if err := c.call(ctx, "operations/stat", map[string]any{"fs": remote + ":", "remote": destination, "opt": map[string]bool{"noMimeType": true, "noModTime": true}}, &result); err != nil {
+		return fmt.Errorf("remote copy verification: %w", err)
+	}
+	if result.Item == nil || result.Item.IsDir || result.Item.Size != size {
+		return errors.New("remote copy missing or different size, source retained")
+	}
+	return nil
 }

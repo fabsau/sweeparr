@@ -3,6 +3,7 @@ package crypto
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hkdf"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -12,8 +13,64 @@ import (
 	"io"
 )
 
+// Domain constants for HKDF key separation across stored secret classes.
+const (
+	DomainPlex            = "plex"
+	DomainArr             = "arr"
+	DomainTransfers       = "transfers"
+	DomainOIDC            = "oidc"
+	DomainTOTP            = "totp"
+	DomainPreviewProvider = "preview_provider"
+)
+
+// DeriveKey derives a 32-byte domain-separated subkey from master using HKDF-SHA256.
+func DeriveKey(master [32]byte, domain string) ([32]byte, error) {
+	var out [32]byte
+	derived, err := hkdf.Key(sha256.New, master[:], nil, "sweeparr:"+domain, 32)
+	if err != nil {
+		return out, err
+	}
+	copy(out[:], derived)
+	return out, nil
+}
+
+// EncryptSecret encrypts plaintext with an HKDF domain-derived key and binds aad
+// (for example, record class and identifier) as AES-256-GCM Additional Authenticated Data.
+func EncryptSecret(master [32]byte, domain, aad, plaintext string) (string, error) {
+	if plaintext == "" {
+		return "", nil
+	}
+	subkey, err := DeriveKey(master, domain)
+	if err != nil {
+		return "", err
+	}
+	return encryptWithKey(subkey, []byte(aad), plaintext)
+}
+
+// DecryptSecret decrypts ciphertext produced by EncryptSecret, verifying both
+// domain subkey derivation and the exact AAD binding.
+func DecryptSecret(master [32]byte, domain, aad, encoded string) (string, error) {
+	if encoded == "" {
+		return "", nil
+	}
+	subkey, err := DeriveKey(master, domain)
+	if err != nil {
+		return "", err
+	}
+	return decryptWithKey(subkey, []byte(aad), encoded)
+}
+
 // Encrypt encrypts plaintext using AES-256-GCM with a random 12-byte nonce.
 func Encrypt(key [32]byte, plaintext string) (string, error) {
+	return encryptWithKey(key, nil, plaintext)
+}
+
+// Decrypt decrypts base64-encoded AES-256-GCM ciphertext.
+func Decrypt(key [32]byte, encoded string) (string, error) {
+	return decryptWithKey(key, nil, encoded)
+}
+
+func encryptWithKey(key [32]byte, aad []byte, plaintext string) (string, error) {
 	if plaintext == "" {
 		return "", nil
 	}
@@ -29,12 +86,11 @@ func Encrypt(key [32]byte, plaintext string) (string, error) {
 	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
 		return "", err
 	}
-	ct := gcm.Seal(nonce, nonce, []byte(plaintext), nil)
+	ct := gcm.Seal(nonce, nonce, []byte(plaintext), aad)
 	return base64.StdEncoding.EncodeToString(ct), nil
 }
 
-// Decrypt decrypts base64-encoded AES-256-GCM ciphertext.
-func Decrypt(key [32]byte, encoded string) (string, error) {
+func decryptWithKey(key [32]byte, aad []byte, encoded string) (string, error) {
 	if encoded == "" {
 		return "", nil
 	}
@@ -54,7 +110,7 @@ func Decrypt(key [32]byte, encoded string) (string, error) {
 		return "", errors.New("ciphertext too short")
 	}
 	nonce, ct := raw[:gcm.NonceSize()], raw[gcm.NonceSize():]
-	pt, err := gcm.Open(nil, nonce, ct, nil)
+	pt, err := gcm.Open(nil, nonce, ct, aad)
 	if err != nil {
 		return "", err
 	}

@@ -57,7 +57,7 @@ func TestRcloneBandwidthPreservesBaselineAndDownloadDirection(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := config.DefaultScannerConfig()
-	cfg.Uploads = &config.UploadConfig{RcloneURL: rc.URL, RcloneSecretFile: secret}
+	cfg.Uploads = &config.UploadConfig{RcloneURL: rc.URL, Password: "local-test"}
 	worker, database := newTestWorker(t, &mockMediaAdapter{}, cfg)
 	client, err := upload.NewClient(cfg.Uploads)
 	if err != nil {
@@ -79,8 +79,20 @@ func TestRcloneBandwidthPreservesBaselineAndDownloadDirection(t *testing.T) {
 	}
 	apply(100, false)
 	check(upload.Bandwidth{Tx: 100 * 1024, Rx: 300 * 1024})
+	peer := newServerWorker(database, worker.rec, &mockMediaAdapter{})
+	peer.rec.ID = "peer"
+	if err := peer.reconcileRcloneBandwidth(t.Context(), client, cfg.Uploads, 60, false); err != nil {
+		t.Fatal(err)
+	}
+	apply(0, true)
+	check(upload.Bandwidth{Tx: 60 * 1024, Rx: 300 * 1024})
+	apply(100, false)
+	if err := peer.restoreRcloneBandwidth(t.Context(), cfg.Uploads); err != nil {
+		t.Fatal(err)
+	}
+	check(upload.Bandwidth{Tx: 100 * 1024, Rx: 300 * 1024})
 	// A new worker can recover the persisted baseline after a crash.
-	worker = newServerWorker(database, worker.rec, &mockMediaAdapter{}, false)
+	worker = newServerWorker(database, worker.rec, &mockMediaAdapter{})
 	apply(500, false)
 	check(upload.Bandwidth{Tx: 200 * 1024, Rx: 300 * 1024})
 	apply(100, false)

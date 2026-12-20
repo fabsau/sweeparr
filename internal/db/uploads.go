@@ -11,24 +11,27 @@ import (
 )
 
 type UploadJob struct {
-	Account    string                    `json:"account,omitempty"`
-	Execution  *UploadExecution          `json:"-"`
-	Task       *config.UploadMaintenance `json:"task,omitempty"`
-	ID         int64                     `json:"id"`
-	ItemKey    string                    `json:"item_key,omitempty"`
-	Kind       string                    `json:"kind"`
-	Title      string                    `json:"title"`
-	Library    string                    `json:"library"`
-	Path       string                    `json:"path"`
-	Identity   string                    `json:"-"`
-	Status     string                    `json:"status"`
-	Bytes      int64                     `json:"bytes"`
-	Attempts   int                       `json:"attempts"`
-	NextAt     int64                     `json:"next_at,omitempty"`
-	FinishedAt int64                     `json:"finished_at,omitempty"`
-	Error      string                    `json:"error,omitempty"`
-	CreatedAt  int64                     `json:"created_at"`
-	CanRetry   bool                      `json:"can_retry"`
+	Evidence         []CapabilityReport        `json:"evidence,omitempty"`
+	Account          string                    `json:"account,omitempty"`
+	Execution        *UploadExecution          `json:"-"`
+	Task             *config.UploadMaintenance `json:"task,omitempty"`
+	ID               int64                     `json:"id"`
+	ItemKey          string                    `json:"item_key,omitempty"`
+	Kind             string                    `json:"kind"`
+	Title            string                    `json:"title"`
+	Library          string                    `json:"library"`
+	Path             string                    `json:"path"`
+	Identity         string                    `json:"-"`
+	Status           string                    `json:"status"`
+	Bytes            int64                     `json:"bytes"`
+	Attempts         int                       `json:"attempts"`
+	NextAt           int64                     `json:"next_at,omitempty"`
+	FinishedAt       int64                     `json:"finished_at,omitempty"`
+	Error            string                    `json:"error,omitempty"`
+	CreatedAt        int64                     `json:"created_at"`
+	VerifiedPartKey  string                    `json:"-"`
+	AnalysisVerified bool                      `json:"-"`
+	CanRetry         bool                      `json:"can_retry"`
 }
 
 type UploadMoveFile struct {
@@ -69,7 +72,21 @@ func (d *DB) SaveUploadExecution(serverID string, id int64, execution *UploadExe
 	return err
 }
 
+func (d *DB) GetUploadExecution(serverID string, id int64) (*UploadExecution, error) {
+	var raw string
+	if err := d.sql.QueryRow("SELECT execution_json FROM upload_jobs WHERE server_id=? AND id=?", serverID, id).Scan(&raw); err != nil {
+		return nil, err
+	}
+	var execution *UploadExecution
+	err := json.Unmarshal([]byte(raw), &execution)
+	return execution, err
+}
+
 type UploadSummary struct {
+	Aging        int `json:"aging"`
+	Ready        int `json:"ready"`
+	Intervention int `json:"intervention"`
+
 	Waiting   int   `json:"waiting"`
 	Pending   int   `json:"pending"`
 	Active    int   `json:"active"`
@@ -78,14 +95,17 @@ type UploadSummary struct {
 	Bytes     int64 `json:"pending_bytes"`
 }
 
-const uploadColumns = "id,item_key,kind,title,library,source_path,identity,status,bytes,attempts,next_at,finished_at,error,created_at,scan_verified,task_json,execution_json"
+const uploadColumns = "id,item_key,kind,title,library,source_path,identity,status,bytes,attempts,next_at,finished_at,error,created_at,scan_verified,analysis_verified,verified_part_key,task_json,execution_json,evidence_json"
 
 func uploadRow(row interface{ Scan(...any) error }) (UploadJob, error) {
 	var j UploadJob
 	var verified bool
 	var task string
-	var execution string
-	err := row.Scan(&j.ID, &j.ItemKey, &j.Kind, &j.Title, &j.Library, &j.Path, &j.Identity, &j.Status, &j.Bytes, &j.Attempts, &j.NextAt, &j.FinishedAt, &j.Error, &j.CreatedAt, &verified, &task, &execution)
+	var execution, evidence string
+	err := row.Scan(&j.ID, &j.ItemKey, &j.Kind, &j.Title, &j.Library, &j.Path, &j.Identity, &j.Status, &j.Bytes, &j.Attempts, &j.NextAt, &j.FinishedAt, &j.Error, &j.CreatedAt, &verified, &j.AnalysisVerified, &j.VerifiedPartKey, &task, &execution, &evidence)
+	if err == nil && evidence != "[]" {
+		_ = json.Unmarshal([]byte(evidence), &j.Evidence)
+	}
 	j.CanRetry = verified && (j.Status == "retry" || j.Status == "failed")
 	if err == nil && task != "null" {
 		err = json.Unmarshal([]byte(task), &j.Task)
@@ -125,6 +145,16 @@ func (d *DB) AddUpload(serverID string, j UploadJob) (bool, error) {
 	if !exists {
 		return false, errors.New("transfer queue is full; imported file must be retried")
 	}
+	if j.Kind == "upload" && j.Status == "waiting_scan" {
+		// A previously ambiguous part can become an exact match later. Never
+		// revive a cancelled transfer or a failed copy with a remote handle.
+		res, err := d.sql.Exec(`UPDATE upload_jobs SET status='waiting_scan',finished_at=0,error='',next_at=?,item_key=? WHERE server_id=? AND source_path=? AND identity=? AND status='failed' AND attempts=0 AND analysis_verified=0 AND execution_json='null' AND error='Plex did not identify this exact local media version'`, j.NextAt, j.ItemKey, serverID, j.Path, j.Identity)
+		if err != nil {
+			return false, err
+		}
+		n, err := res.RowsAffected()
+		return n > 0, err
+	}
 	return false, nil
 }
 
@@ -150,8 +180,8 @@ func (d *DB) UploadsForScan(serverID, itemKey string) ([]UploadJob, error) {
 	return readUploadRows(rows, err)
 }
 
-func (d *DB) SetUploadScanReady(serverID string, id int64) error {
-	_, err := d.sql.Exec(`UPDATE upload_jobs SET status='queued',scan_verified=1 WHERE server_id=? AND id=? AND status='waiting_scan'`, serverID, id)
+func (d *DB) SetUploadScanReady(serverID string, id int64, partKey string) error {
+	_, err := d.sql.Exec(`UPDATE upload_jobs SET status='queued',scan_verified=1,analysis_verified=1,verified_part_key=? WHERE server_id=? AND id=? AND status='waiting_scan'`, partKey, serverID, id)
 	return err
 }
 
@@ -177,7 +207,14 @@ func (d *DB) AcquireUploadForSources(serverID string, sources []string) (UploadJ
 		}
 		filter = " AND (" + strings.Join(terms, " OR ") + ")"
 	}
-	return uploadRow(d.sql.QueryRow(`UPDATE upload_jobs SET status='uploading',attempts=attempts+1 WHERE id=(SELECT id FROM upload_jobs WHERE server_id=? AND status IN ('queued','retry') AND next_at<=?`+filter+` ORDER BY id LIMIT 1) RETURNING `+uploadColumns, args...))
+	// Polling an idle queue must not compete with catalog and cleaner writes.
+	// Re-evaluate the predicate atomically when claiming a ready job.
+	candidate := `SELECT id FROM upload_jobs WHERE server_id=? AND status IN ('queued','retry') AND next_at<=?` + filter + ` ORDER BY id LIMIT 1`
+	var id int64
+	if err := d.sql.QueryRow(candidate, args...).Scan(&id); err != nil {
+		return UploadJob{}, err
+	}
+	return uploadRow(d.sql.QueryRow(`UPDATE upload_jobs SET status='uploading',attempts=attempts+1 WHERE id=(`+candidate+`) RETURNING `+uploadColumns, args...))
 }
 
 func (d *DB) PendingUploadBytes(serverID, source string) (int64, error) {
@@ -189,10 +226,10 @@ func (d *DB) PendingUploadBytes(serverID, source string) (int64, error) {
 
 func (d *DB) UpdateUpload(serverID string, id int64, status, message string, nextAt int64) error {
 	finishedAt := int64(0)
-	if status == "uploaded" || status == "failed" {
+	if status == "uploaded" || status == "failed" || status == "no_transfer" {
 		finishedAt = time.Now().Unix()
 	}
-	_, err := d.sql.Exec(`UPDATE upload_jobs SET status=?,error=?,next_at=?,finished_at=?,account_wait='',scan_verified=CASE WHEN ?='waiting_scan' THEN 0 ELSE scan_verified END WHERE server_id=? AND id=?`, status, message, nextAt, finishedAt, status, serverID, id)
+	_, err := d.sql.Exec(`UPDATE upload_jobs SET status=?,error=?,next_at=?,finished_at=?,account_wait='',analysis_verified=CASE WHEN ?='waiting_scan' THEN 0 ELSE analysis_verified END,scan_verified=CASE WHEN ?='waiting_scan' THEN 0 ELSE scan_verified END WHERE server_id=? AND id=?`, status, message, nextAt, finishedAt, status, status, serverID, id)
 	return err
 }
 
@@ -361,10 +398,13 @@ func (d *DB) WalkUploads(ctx context.Context, serverID string, filters UploadFil
 
 func (d *DB) UploadSummary(serverID string) UploadSummary {
 	var s UploadSummary
-	_ = d.sql.QueryRow(`SELECT COUNT(*) FILTER(WHERE status='waiting_scan'), COUNT(*) FILTER(WHERE status IN ('queued','retry')),
+	_ = d.sql.QueryRow(`SELECT COUNT(*) FILTER(WHERE status='queued' AND next_at>unixepoch()),
+ COUNT(*) FILTER(WHERE status='queued' AND next_at<=unixepoch()),
+ COUNT(*) FILTER(WHERE status='failed' AND NOT EXISTS(SELECT 1 FROM upload_jobs n WHERE n.server_id=upload_jobs.server_id AND n.item_key=upload_jobs.item_key AND n.source_path=upload_jobs.source_path AND n.id>upload_jobs.id)),
+ COUNT(*) FILTER(WHERE status='waiting_scan'), COUNT(*) FILTER(WHERE status IN ('queued','retry')),
 		COUNT(*) FILTER(WHERE status='uploading'), COUNT(*) FILTER(WHERE status='failed' AND history_hidden=0), COUNT(*) FILTER(WHERE status='uploaded' AND history_hidden=0),
 		COALESCE(SUM(bytes) FILTER(WHERE status IN ('waiting_scan','queued','retry','uploading')),0)
-		FROM upload_jobs WHERE server_id=? AND history_hidden=0`, serverID).Scan(&s.Waiting, &s.Pending, &s.Active, &s.Failed, &s.Completed, &s.Bytes)
+		FROM upload_jobs WHERE server_id=? AND history_hidden=0`, serverID).Scan(&s.Aging, &s.Ready, &s.Intervention, &s.Waiting, &s.Pending, &s.Active, &s.Failed, &s.Completed, &s.Bytes)
 	return s
 }
 
@@ -396,4 +436,19 @@ func (d *DB) SaveRateLease(serverID, key string, baseline, applied, pending int6
 func (d *DB) ClearRateLease(serverID, key string) error {
 	_, err := d.sql.Exec("DELETE FROM upload_rate_leases WHERE server_id=? AND client_key=?", serverID, key)
 	return err
+}
+
+func (d *DB) HasUploadVersion(server, path, identity string) (bool, error) {
+	var found bool
+	err := d.sql.QueryRow("SELECT EXISTS(SELECT 1 FROM upload_jobs WHERE server_id=? AND source_path=? AND identity=?)", server, path, identity).Scan(&found)
+	return found, err
+}
+
+// VerifiedReplacement checks only the most recent job for this exact path.
+func (d *DB) VerifiedReplacement(serverID, path string, size, after int64) bool {
+	var ok bool
+	err := d.sql.QueryRow(`SELECT status='uploaded' AND bytes=? AND finished_at>=? AND scan_verified=1
+ AND analysis_verified=1 AND verified_part_key<>'' AND json_array_length(evidence_json)>0
+ FROM upload_jobs WHERE server_id=? AND kind='upload' AND source_path=? ORDER BY id DESC LIMIT 1`, size, after, serverID, path).Scan(&ok)
+	return err == nil && ok
 }

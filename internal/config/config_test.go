@@ -8,69 +8,36 @@ import (
 	"testing"
 )
 
-func TestApplyYAMLConfigValidMultiServerAndSecrets(t *testing.T) {
+func TestLoadEnvMinimalBootstrapAndAutoDerivation(t *testing.T) {
 	dir := t.TempDir()
-	tok1 := filepath.Join(dir, "plex1.tok")
-	tok2 := filepath.Join(dir, "plex2.tok")
 	mkFile := filepath.Join(dir, "master.key")
-	pwFile := filepath.Join(dir, "admin.pw")
-	_ = os.WriteFile(tok1, []byte("secret-token-one\n"), 0o600)
-	_ = os.WriteFile(tok2, []byte("secret-token-two\n"), 0o600)
 	_ = os.WriteFile(mkFile, []byte("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n"), 0o600)
-	_ = os.WriteFile(pwFile, []byte("S3cur3-Boot-Pass!\n"), 0o600)
 
-	cfgPath := filepath.Join(dir, "config.yaml")
-	yamlContent := `
-server:
-  public_url: "https://sweeparr.example.com"
-  allowed_hosts: ["plex1.local", "plex2.local"]
-  log_level: "debug"
-  log_format: "text"
-  session_ttl_hours: 48
-  master_key_file: "` + mkFile + `"
-auth:
-  bootstrap_admin:
-    username: "rootadmin"
-    password_file: "` + pwFile + `"
-scanner:
-  order_strategy: "newest_first"
-  drive_budget_gib: 300
-  pause_on_active_streams: true
-  quiet_hours:
-    enabled: true
-    start: 20
-    end: 23
-servers:
-  - id: "plex-main"
-    name: "Main Plex"
-    kind: "plex"
-    url: "https://plex1.local:32400"
-    token_file: "` + tok1 + `"
-    ssl_verify: false
-    enabled_libraries: ["Movies", "TV Shows"]
-    library_capabilities:
-      Movies: ["loudness", "chapters"]
-  - id: "plex-backup"
-    name: "Backup Plex"
-    kind: "plex"
-    url: "https://plex2.local:32400"
-    token_file: "` + tok2 + `"
-    scanner:
-      drive_budget_gib: 120
-`
-	if err := os.WriteFile(cfgPath, []byte(yamlContent), 0o600); err != nil {
-		t.Fatalf("write yaml: %v", err)
-	}
+	t.Setenv("SWEEPARR_DATA_DIR", dir)
+	t.Setenv("SWEEPARR_MASTER_KEY_FILE", mkFile)
+	t.Setenv("SWEEPARR_MASTER_KEY", "")
+	t.Setenv("SWEEPARR_PORT", "8443")
+	t.Setenv("SWEEPARR_PUBLIC_URL", "https://sweeparr.example.com/")
+	t.Setenv("SWEEPARR_TRUSTED_PROXIES", "10.0.0.0/8, 172.17.0.0/16")
 
-	env := EnvConfig{StateDir: dir, Port: "8080"}
-	if err := ApplyYAMLConfig(&env, cfgPath); err != nil {
-		t.Fatalf("ApplyYAMLConfig failed: %v", err)
+	env, err := LoadEnv()
+	if err != nil {
+		t.Fatalf("LoadEnv failed: %v", err)
 	}
-	if !env.ConfigManaged {
-		t.Fatalf("expected ConfigManaged=true")
+	if env.DataDir != dir {
+		t.Fatalf("expected DataDir %q, got %q", dir, env.DataDir)
+	}
+	if env.MasterKeySource != "secret_file" {
+		t.Fatalf("expected MasterKeySource=secret_file, got %q", env.MasterKeySource)
+	}
+	if env.Port != "8443" {
+		t.Fatalf("expected port 8443, got %q", env.Port)
 	}
 	if env.PublicURL != "https://sweeparr.example.com" {
 		t.Fatalf("unexpected public_url: %q", env.PublicURL)
+	}
+	if env.DirectHTTP {
+		t.Fatal("expected DirectHTTP=false for https public URL")
 	}
 	if env.RPID != "sweeparr.example.com" {
 		t.Fatalf("expected rp_id auto-derived from public_url, got %q", env.RPID)
@@ -78,54 +45,53 @@ servers:
 	if len(env.RPOrigins) != 1 || env.RPOrigins[0] != "https://sweeparr.example.com" {
 		t.Fatalf("expected rp_origins auto-derived from public_url, got %v", env.RPOrigins)
 	}
-	if env.AdminUser != "rootadmin" || env.AdminPassword != "S3cur3-Boot-Pass!" {
-		t.Fatalf("unexpected bootstrap admin: %q", env.AdminUser)
-	}
-	if len(env.MasterKey) != 32 {
-		t.Fatalf("expected 32-byte master key, got %d", len(env.MasterKey))
-	}
-	if len(env.Servers) != 2 {
-		t.Fatalf("expected 2 servers, got %d", len(env.Servers))
-	}
-	if env.Servers[0].Token != "secret-token-one" || env.Servers[0].Config.DriveBudgetGiB != 300 || !env.Servers[0].Config.QuietHoursEnabled {
-		t.Fatalf("unexpected server[0]: %+v", env.Servers[0])
-	}
-	if env.Servers[1].Token != "secret-token-two" || env.Servers[1].Config.DriveBudgetGiB != 120 {
-		t.Fatalf("unexpected server[1] override: %+v", env.Servers[1])
+	if len(env.TrustedProxies) != 2 {
+		t.Fatalf("expected 2 trusted proxies, got %v", env.TrustedProxies)
 	}
 }
 
-func TestApplyYAMLConfigRejectsUnknownFields(t *testing.T) {
+func TestLoadEnvLocalDefaultsAndDirectHTTP(t *testing.T) {
 	dir := t.TempDir()
-	cfgPath := filepath.Join(dir, "bad.yaml")
-	_ = os.WriteFile(cfgPath, []byte("unknown_root_key: 123\nservers: []\n"), 0o600)
-	env := EnvConfig{}
-	err := ApplyYAMLConfig(&env, cfgPath)
-	if err == nil || !strings.Contains(err.Error(), "not found") {
-		t.Fatalf("expected unknown field error, got: %v", err)
+	t.Setenv("SWEEPARR_DATA_DIR", dir)
+	t.Setenv("SWEEPARR_MASTER_KEY_FILE", "")
+	t.Setenv("SWEEPARR_MASTER_KEY", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+	t.Setenv("SWEEPARR_PORT", "")
+	t.Setenv("SWEEPARR_PUBLIC_URL", "")
+	t.Setenv("SWEEPARR_TRUSTED_PROXIES", "")
+
+	env, err := LoadEnv()
+	if err != nil {
+		t.Fatalf("LoadEnv failed: %v", err)
+	}
+	if env.MasterKeySource != "env" {
+		t.Fatalf("expected MasterKeySource=env, got %q", env.MasterKeySource)
+	}
+	if env.Port != "8080" || !env.DirectHTTP || env.RPID != "localhost" {
+		t.Fatalf("unexpected defaults: port=%q directHTTP=%v rpid=%q", env.Port, env.DirectHTTP, env.RPID)
+	}
+	if len(env.RPOrigins) < 1 || env.RPOrigins[0] != "http://localhost:8080" {
+		t.Fatalf("unexpected localhost origins: %v", env.RPOrigins)
 	}
 }
 
-func TestApplyYAMLConfigRejectsDuplicateServerID(t *testing.T) {
-	dir := t.TempDir()
-	tok := filepath.Join(dir, "plex.tok")
-	_ = os.WriteFile(tok, []byte("abc123\n"), 0o600)
-	cfgPath := filepath.Join(dir, "dup.yaml")
-	_ = os.WriteFile(cfgPath, []byte(`
-servers:
-  - id: "dup"
-    kind: "plex"
-    url: "https://a:32400"
-    token_file: "`+tok+`"
-  - id: "dup"
-    kind: "plex"
-    url: "https://b:32400"
-    token_file: "`+tok+`"
-`), 0o600)
-	env := EnvConfig{}
-	err := ApplyYAMLConfig(&env, cfgPath)
-	if err == nil || !strings.Contains(err.Error(), "duplicate") {
-		t.Fatalf("expected duplicate id error, got: %v", err)
+func TestSameEndpointOriginAndValidateIntegrationURL(t *testing.T) {
+	if !SameEndpointOrigin("https://radarr.local:7878/api", "https://radarr.local:7878") {
+		t.Fatal("expected identical origin with different path to match")
+	}
+	if !SameEndpointOrigin("http://radarr.local:80", "http://radarr.local") {
+		t.Fatal("expected implicit http default port to match :80")
+	}
+	if SameEndpointOrigin("https://radarr.local:7878", "http://radarr.local:7878") {
+		t.Fatal("scheme change must not share origin")
+	}
+	if SameEndpointOrigin("https://radarr.local:7878", "https://evil.example.com:7878") {
+		t.Fatal("host change must not share origin")
+	}
+	if _, err := ValidateIntegrationURL("http://169.254.169.254/latest/meta-data"); err == nil {
+		t.Fatal("cloud metadata URL must be rejected")
+	}
+	if u, err := ValidateIntegrationURL("http://127.0.0.1:7878/"); err != nil || u != "http://127.0.0.1:7878" {
+		t.Fatalf("expected local container endpoint to be allowed, got %q %v", u, err)
 	}
 }
 
@@ -201,45 +167,16 @@ func TestInputSanitizationGuards(t *testing.T) {
 	if caps := clean.LibraryCapabilities["Movies"]; len(caps) != 1 || caps[0] != "loudness" {
 		t.Fatalf("expected allowlisted LibraryCapabilities, got %v", caps)
 	}
-}
 
-func TestOIDCEmailMatchingDeploymentSetting(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("SWEEPARR_STATE_DIR", dir)
-	t.Setenv("SWEEPARR_OIDC_EMAIL_MATCHING", "")
-	env, err := LoadEnv()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if env.OIDCEmailMatching {
-		t.Fatal("email matching must be opt-in")
-	}
-	t.Setenv("SWEEPARR_OIDC_EMAIL_MATCHING", "true")
-	env, err = LoadEnv()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !env.OIDCEmailMatching {
-		t.Fatal("environment option was ignored")
-	}
-	file := filepath.Join(dir, "config.yaml")
-	if err := os.WriteFile(file, []byte("auth:\n  oidc:\n    email_matching: false\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := ApplyYAMLConfig(&env, file); err != nil {
-		t.Fatal(err)
-	}
-	if env.OIDCEmailMatching {
-		t.Fatal("explicit YAML false did not override environment")
-	}
-	if err := os.WriteFile(file, []byte("auth:\n  oidc:\n    email_matching: true\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := ApplyYAMLConfig(&env, file); err != nil {
-		t.Fatal(err)
-	}
-	if !env.OIDCEmailMatching {
-		t.Fatal("YAML option was ignored")
+	// DisplayPreferences sanitization
+	prefs := SanitizeDisplayPreferences(DisplayPreferences{
+		NumberLocale:    "de-DE",
+		DateTimeLocale:  "en-GB",
+		TimeFormat:      "invalid",
+		DefaultPageSize: 5000,
+	})
+	if prefs.NumberLocale != "de-DE" || prefs.TimeFormat != "24h" || prefs.DefaultPageSize != 50 {
+		t.Fatalf("unexpected sanitized display prefs: %+v", prefs)
 	}
 }
 
@@ -254,39 +191,5 @@ func TestServerNameID(t *testing.T) {
 		if _, err := ServerNameID(name); err == nil {
 			t.Fatalf("accepted %q", name)
 		}
-	}
-}
-
-func TestNamedYAMLServersAndExplicitEmptySelection(t *testing.T) {
-	for _, test := range []struct {
-		name, servers string
-		fail, pending bool
-	}{
-		{name: "derived", servers: "  - name: Main Plex\n    url: https://plex:32400\n    token: token\n", pending: true},
-		{name: "explicit-empty", servers: "  - name: Main Plex\n    enabled_libraries: []\n    url: https://plex:32400\n    token: token\n"},
-		{name: "collision", servers: "  - name: Main Plex\n    url: https://plex:32400\n    token: token\n  - name: MAIN_Plex\n    url: https://other:32400\n    token: token\n", fail: true},
-		{name: "case-insensitive-id", servers: "  - id: MAIN\n    name: One\n    url: https://plex:32400\n    token: token\n  - id: main\n    name: Two\n    url: https://other:32400\n    token: token\n", fail: true},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			dir := t.TempDir()
-			path := filepath.Join(dir, "config.yaml")
-			if err := os.WriteFile(path, []byte("servers:\n"+test.servers), 0600); err != nil {
-				t.Fatal(err)
-			}
-			env := EnvConfig{StateDir: dir, Port: "8080"}
-			err := ApplyYAMLConfig(&env, path)
-			if test.fail {
-				if err == nil {
-					t.Fatal("accepted duplicate API name")
-				}
-				return
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			if env.Servers[0].ID != "main-plex" || env.Servers[0].Config.LibraryDiscoveryPending != test.pending {
-				t.Fatalf("unexpected named server: %+v", env.Servers[0])
-			}
-		})
 	}
 }

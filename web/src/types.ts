@@ -47,13 +47,29 @@ export interface AuthStatus {
   user: User | null;
 }
 
+export interface DisplayPreferences {
+  number_locale: string;
+  datetime_locale: string;
+  time_format: "24h" | "12h" | string;
+  default_page_size: number;
+}
+
+export interface DownloadClient {
+  name: string;
+  kind: "qbittorrent" | "sabnzbd" | "transmission" | "deluge" | string;
+  url: string;
+  username: string;
+  password?: string;
+  has_password?: boolean;
+  ssl_verify: boolean;
+}
+
 export interface ServerSummary {
   id: string;
   name: string;
   kind: string;
   url: string;
   ssl_verify: boolean;
-  env_managed: boolean;
   enabled: boolean;
   connected: boolean;
   server_name: string;
@@ -112,8 +128,221 @@ export interface LibrarySummary {
   cap_stats: Record<string, CapStat>;
 }
 
+export interface MediaArrState {
+  instance_name: string;
+  instance_kind: "sonarr" | "radarr" | string;
+  external_id: number;
+  monitored: boolean;
+  has_file: boolean;
+  in_queue: boolean;
+  quality_profile: string;
+  quality_name: string;
+  upgrade_allowed: boolean;
+  custom_format_score: number;
+  cutoff_format_score: number;
+  score_cutoff_met: boolean;
+  quality_cutoff_met: boolean;
+  cutoff_met: boolean;
+  custom_formats?: string[];
+  last_searched_at: number;
+}
+
+export interface GroupArrState {
+  tracked: number;
+  present: number;
+  missing: number;
+  cutoff_met: number;
+  unmet: number;
+}
+
+export interface ArrCounts {
+  total: number;
+  present: number;
+  missing: number;
+  cutoff_met: number;
+  cutoff_unmet: number;
+  in_queue: number;
+  strikes: number;
+  queue_total: number;
+  actions: number;
+}
+
+export interface ArrInstanceStatus {
+  name: string;
+  kind: "sonarr" | "radarr" | string;
+  library: string;
+  enabled: boolean;
+  connected: boolean;
+  version: string;
+  error?: string;
+}
+
+export interface ArrStateSummary {
+  enabled: boolean;
+  paused: boolean;
+  demo?: boolean;
+  syncing: boolean;
+  hunting: boolean;
+  cleaning: boolean;
+  hunter_enabled: boolean;
+  cleaner_enabled: boolean;
+  last_sync_at: number;
+  last_hunt_missing_at: number;
+  last_hunt_cutoff_at: number;
+  last_cleaner_at: number;
+  last_error?: string;
+  counts: ArrCounts;
+  instances: ArrInstanceStatus[];
+}
+
+export interface ArrInstanceConfig {
+  name: string;
+  kind: "sonarr" | "radarr";
+  url: string;
+  api_key?: string;
+  has_api_key?: boolean;
+  ssl_verify: boolean;
+  enabled: boolean;
+  library: string;
+  path_mappings: PathMapping[];
+}
+
+export interface ArrHunterConfig {
+  enabled: boolean;
+  missing_enabled: boolean;
+  missing_interval_minutes: number;
+  missing_burst_count: number;
+  cutoff_enabled: boolean;
+  cutoff_interval_minutes: number;
+  cutoff_burst_count: number;
+  cooldown_hours: number;
+  recent_grab_window_hours: number;
+  post_release_grace_hours: number;
+  sonarr_search_mode: "smart" | "season" | "episode" | string;
+  monitored_only: boolean;
+  skip_unreleased: boolean;
+  max_queue_items: number;
+  search_delay_seconds: number;
+  respect_quiet_hours: boolean;
+}
+
+export interface ArrCleanerConfig {
+  enabled: boolean;
+  interval_minutes: number;
+  stalled_enabled: boolean;
+  stalled_max_strikes: number;
+  stalled_min_progress_delta_bytes: number;
+  slow_enabled: boolean;
+  slow_max_strikes: number;
+  slow_min_speed_kibps: number;
+  slow_max_eta_minutes: number;
+  import_failed_enabled: boolean;
+  max_removals?: number;
+  import_failed_max_strikes: number;
+  import_pattern_mode: "exclude" | "include" | string;
+  ignore_patterns: string[];
+  process_no_content_id: boolean;
+  auto_force_import: boolean;
+  reset_strikes_on_progress: boolean;
+  remove_from_client: boolean;
+  change_category: boolean;
+  blocklist_release: boolean;
+  trigger_redownload: boolean;
+  dry_run: boolean;
+}
+
+export interface ArrConfig {
+  enabled: boolean;
+  sync_interval_minutes: number;
+  instances: ArrInstanceConfig[];
+  hunter: ArrHunterConfig;
+  cleaner: ArrCleanerConfig;
+}
+
+export interface ArrItem {
+  server_id: string;
+  instance_name: string;
+  instance_kind: "sonarr" | "radarr" | string;
+  external_id: number;
+  series_id: number;
+  kind: "movie" | "episode" | string;
+  library: string;
+  title: string;
+  grandparent_title: string;
+  parent_title: string;
+  parent_index: number;
+  item_index: number;
+  year: number;
+  monitored: boolean;
+  has_file: boolean;
+  released: boolean;
+  release_at: number;
+  file_path: string;
+  mapped_path: string;
+  plex_item_key: string;
+  quality_profile: string;
+  quality_name: string;
+  upgrade_allowed: boolean;
+  custom_format_score: number;
+  cutoff_format_score: number;
+  min_format_score: number;
+  quality_cutoff_met: boolean;
+  score_cutoff_met: boolean;
+  cutoff_met: boolean;
+  custom_formats: string[];
+  size_bytes: number;
+  in_queue: boolean;
+  last_searched_at: number;
+  search_count: number;
+  last_search_reason: string;
+  updated_at: number;
+}
+
+export interface ArrQueueStrike {
+  server_id: string;
+  instance_name: string;
+  instance_kind: "sonarr" | "radarr" | string;
+  queue_id: number;
+  download_id: string;
+  title: string;
+  protocol: string;
+  download_client: string;
+  tracked_status: string;
+  tracked_state: string;
+  status_message: string;
+  size_bytes: number;
+  size_left_bytes: number;
+  last_size_left_bytes: number;
+  speed_bps: number;
+  eta_seconds: number;
+  stalled_strikes: number;
+  slow_strikes: number;
+  import_strikes: number;
+  last_strike_reason: string;
+  last_strike_kind: string;
+  ignored: boolean;
+  first_seen_at: number;
+  last_checked_at: number;
+  last_progress_at: number;
+}
+
+export interface ArrAction {
+  id: number;
+  server_id: string;
+  instance_name: string;
+  instance_kind: string;
+  action_type: string;
+  title: string;
+  library: string;
+  status: string;
+  detail: string;
+  actor: string;
+  created_at: number;
+}
+
 export interface MediaItem {
   transfer?: import("./generated/openapi").components["schemas"]["MediaTransferState"];
+  arr?: MediaArrState;
   server_id: string;
   key: string;
   rating_key: string;
@@ -143,6 +372,7 @@ export interface MediaItem {
 }
 
 export interface PendingArrTrigger {
+  waiting_for?: "stability" | "plex";
   id: string;
   source: string;
   actor: string;
@@ -166,6 +396,7 @@ export interface ScannerConfig {
   enabled_libraries: string[];
   library_priority: string[];
   library_triggers: Record<string, string[]>;
+  best_effort?: Record<string, string[]>;
   library_capabilities: Record<string, string[]>;
   triggers: string[];
   order_strategy: string;
@@ -201,7 +432,6 @@ export interface ScannerConfig {
   webhook_debounce_seconds?: number;
   webhook_max_wait_seconds?: number;
   webhook_pickup_wait_seconds?: number;
-  arr_path_mappings?: PathMapping[];
   hold_playing_items: boolean;
   path_mappings: PathMapping[];
   log_retention_days: number;
@@ -212,6 +442,7 @@ export interface ScannerConfig {
 }
 
 export interface UploadJob {
+  evidence?: import("./generated/openapi").components["schemas"]["CapabilityReport"][];
   account?: string;
  item_key?: string;
  attempts: number;
@@ -234,12 +465,44 @@ export interface UploadState {
   paused: boolean;
   demo?: boolean;
   backfill?: boolean;
-  summary?: { waiting: number; pending: number; active: number; failed: number; completed: number; pending_bytes: number };
-  active?: { account?: string; id: number; title?: string; kind?: string; total_bytes?: number; bytes: number; speed: number; eta?: number };
+  summary?: { ready?: number; aging?: number; intervention?: number; waiting: number; pending: number; active: number; failed: number; completed: number; pending_bytes: number };
+  active?: { phase?: "verifying" | "cleanup"; account?: string; id: number; title?: string; kind?: string; total_bytes?: number; bytes: number; speed: number; eta?: number };
+}
+
+export interface AnalysisSlotStatus {
+  operation_id: string;
+  provider: "plex" | "mpg" | string;
+  capability: string;
+  subject_kind: "item" | "season" | string;
+  subject_key: string;
+  item_key: string;
+  library: string;
+  season_key?: string;
+  external_job_id?: string;
+  attempt: number;
+  lifecycle: "reserved" | "submitted" | "running" | "verifying" | "retrying" | "paused" | "failed" | "completed" | "cancelled" | string;
+  queue_reason?: string;
+  detail?: string;
+  started_at?: number;
+  submitted_at?: number;
+  updated_at?: number;
+}
+
+export interface PreviewProviderConfig {
+  provider: "plex" | "mpg" | string;
+  url: string;
+  token?: string;
+  has_token?: boolean;
+  ssl_verify: boolean;
+  server_id: string;
+  media_root: string;
+  path_mappings: PathMapping[];
+  excluded_libraries: string[];
 }
 
 export interface ServerStatus {
   uploads?: UploadState;
+  arr?: ArrStateSummary;
   server: ServerSummary;
   version: number;
   catalog_version: number;
@@ -256,8 +519,13 @@ export interface ServerStatus {
     current_item_started_at?: number;
     scan_summary?: { completed: number; retries: number; failed: number };
     pending_triggers?: PendingArrTrigger[];
+    analysis_slot?: AnalysisSlotStatus | null;
+    preview_provider?: string;
   };
   plex: {
+    metadata_latency_ms?: number;
+    metadata_checked?: number;
+    metadata_ok?: boolean;
     connected: boolean;
     server_name: string;
     version: string;
@@ -267,6 +535,9 @@ export interface ServerStatus {
     active_transcodes: number;
     sessions: SessionInfo[];
     activities: number;
+    activities_known?: boolean;
+    activities_error?: string;
+    activities_checked_at?: number;
     activity_list: { uuid: string; title: string; subtitle: string; type: string; progress: number; cancellable: boolean }[];
   };
   drive_budget: {
@@ -290,7 +561,6 @@ export interface ServerStatus {
   };
   libraries: LibrarySummary[];
   config: ScannerConfig;
-  config_managed?: boolean;
 }
 
 export interface EventRow {
@@ -319,6 +589,7 @@ export interface APIKeyRecord {
 
 export interface GroupRow {
  transfer?: MediaItem["transfer"];
+ arr?: GroupArrState;
   library: string;
   kind: string;
   group_title: string;
@@ -373,13 +644,19 @@ export interface OIDCSettings {
   admin_groups: string;
   operator_groups: string;
   viewer_groups: string;
-  env_managed?: boolean;
 }
 
 export interface SecuritySettings {
-  trusted_proxies?: string[];
-  proxy_auth_origins?: string[];
+  data_dir?: string;
+  master_key_source?: string;
+  public_url?: string;
+  rp_id?: string;
+  rp_origins?: string[];
   direct_http?: boolean;
+  trusted_proxies?: string[];
+  external_proxy_auth_origins?: string[];
+  derived_oidc_origin?: string;
+  derived_oidc_redirect_url?: string;
   session_ip_binding: boolean;
   session_ttl_hours: number;
   debug_logging: boolean;
@@ -409,6 +686,6 @@ export interface VersionInfo {
   checked_at?: string;
 }
 
-export type SettingsCategory = "display" | "servers" | "scanner" | "webhooks" | "system";
+export type SettingsCategory = "general" | "connections" | "scanner" | "arr" | "transfers" | "access";
 
 export type ActivityRow = import("./generated/openapi").components["schemas"]["ActivityRow"];

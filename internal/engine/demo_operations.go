@@ -19,6 +19,10 @@ func (w *ServerWorker) demoFileConfig(cfg config.ScannerConfig) config.ScannerCo
 	return cfg
 }
 
+func demoUploadPath(root, key string) string {
+	hash := sha256.Sum256([]byte(key))
+	return filepath.Join(root, fmt.Sprintf("%x.mkv", hash[:8]))
+}
 func (w *ServerWorker) registerDemoUpload(item db.MediaItem) bool {
 	cfg := w.getCfgSnapshot().Uploads
 	if cfg == nil || !cfg.Enabled || len(cfg.Mappings) == 0 {
@@ -28,8 +32,7 @@ func (w *ServerWorker) registerDemoUpload(item db.MediaItem) bool {
 	if item.Status != "complete" && cfg.Mappings[0].AnalysisMode != "none" {
 		status = "waiting_scan"
 	}
-	hash := sha256.Sum256([]byte(item.Key))
-	path := filepath.Join(cfg.Mappings[0].Source, fmt.Sprintf("%x.mkv", hash[:8]))
+	path := demoUploadPath(cfg.Mappings[0].Source, item.Key)
 	added, err := w.db.AddUpload(w.rec.ID, db.UploadJob{ItemKey: item.Key, Title: item.Title, Library: item.Library, Path: path, Identity: "simulated:" + item.Key, Status: status, Bytes: item.Bytes})
 	return err == nil && added
 }

@@ -72,7 +72,11 @@ func matchUploadPattern(pattern, name string) bool {
 
 func (w *ServerWorker) eligibleUploadSources(cfg *config.UploadConfig, now time.Time, next map[string]time.Time, draining map[string]bool) []string {
 	sources := []string{}
+	paused := w.getCfgSnapshot().Paused
 	for _, mapping := range cfg.Mappings {
+		if paused && mapping.AnalysisMode != "none" {
+			continue
+		}
 		if mapping.StartSizeGiB == 0 {
 			sources = append(sources, mapping.Source)
 			continue

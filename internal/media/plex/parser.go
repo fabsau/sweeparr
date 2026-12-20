@@ -189,6 +189,7 @@ func (f *flexString) UnmarshalJSON(b []byte) error {
 }
 
 type plexMetadata struct {
+	ParentRatingKey         flexString `json:"parentRatingKey"`
 	RatingKey               flexString `json:"ratingKey"`
 	Type                    string     `json:"type"`
 	Title                   string     `json:"title"`
@@ -212,9 +213,9 @@ type plexMetadata struct {
 		Part             []struct {
 			ID                  int        `json:"id"`
 			Key                 string     `json:"key"`
+			File                string     `json:"file"`
 			Size                int64      `json:"size"`
 			Indexes             flexString `json:"indexes"`
-			HasThumb            flexString `json:"hasThumbnail"`
 			DeepAnalysisVersion flexString `json:"deepAnalysisVersion"`
 			RequiredBandwidths  flexString `json:"requiredBandwidths"`
 			Stream              []struct {
@@ -249,11 +250,13 @@ func isFlexTruthy(v flexString) bool {
 func (m plexMetadata) toMediaItem(library string) db.MediaItem {
 	var totalBytes int64
 	var parts []string
+	var fileParts []db.MediaFilePart
 	loudOK := m.LoudnessAnalysisVersion != ""
 	sonicOK := m.MusicAnalysisVersion != ""
 	voiceOK := false
-	deepOK := false
-	prevOK := false
+	partCount := 0
+	prevParts := 0
+	deepParts := 0
 	hasStreams := false
 	hasAudio := false
 	hasVideo := false
@@ -263,25 +266,29 @@ func (m plexMetadata) toMediaItem(library string) db.MediaItem {
 			voiceOK = true
 		}
 		for _, p := range med.Part {
+			partCount++
 			totalBytes += p.Size
+			fileParts = append(fileParts, db.MediaFilePart{Path: p.File, Key: p.Key, Size: p.Size})
 			if p.Key != "" {
 				parts = append(parts, p.Key)
 			} else if p.ID > 0 {
 				parts = append(parts, strconv.Itoa(p.ID))
 			}
-			if p.Indexes == "sd" || isFlexTruthy(p.HasThumb) {
-				prevOK = true
+			if p.Indexes == "sd" {
+				prevParts++
 			}
-			if p.DeepAnalysisVersion != "" || p.RequiredBandwidths != "" {
-				deepOK = true
-			}
+			partDeepOK := p.DeepAnalysisVersion != "" || p.RequiredBandwidths != ""
+			partHasStreams := false
+			partHasVideo := false
 			for _, st := range p.Stream {
 				hasStreams = true
+				partHasStreams = true
 				switch st.StreamType {
 				case 1:
 					hasVideo = true
+					partHasVideo = true
 					if st.RequiredBandwidths != "" {
-						deepOK = true
+						partDeepOK = true
 					}
 				case 2:
 					hasAudio = true
@@ -296,14 +303,20 @@ func (m plexMetadata) toMediaItem(library string) db.MediaItem {
 					}
 				}
 			}
+			if partDeepOK || (partHasStreams && !partHasVideo) {
+				deepParts++
+			}
 		}
 	}
+	prevOK := partCount > 0 && prevParts == partCount
+	deepOK := partCount > 0 && deepParts == partCount
 	if hasStreams && !hasAudio {
 		loudOK = true
 		voiceOK = true
 	}
 	if hasStreams && !hasVideo {
 		deepOK = true
+		prevOK = true
 	}
 
 	introOK, creditsOK, adsOK := false, false, false
@@ -359,6 +372,7 @@ func (m plexMetadata) toMediaItem(library string) db.MediaItem {
 	}
 	isDVR := m.ChannelIdentifier != "" || strings.TrimSpace(m.ChannelTitle) != "" || m.ChannelID != "" || isFlexTruthy(m.Live)
 	return db.MediaItem{
+		SeasonKey:        string(m.ParentRatingKey),
 		Key:              library + ":" + string(m.RatingKey),
 		RatingKey:        string(m.RatingKey),
 		Library:          library,
@@ -372,6 +386,7 @@ func (m plexMetadata) toMediaItem(library string) db.MediaItem {
 		ItemIndex:        m.Index,
 		Bytes:            totalBytes,
 		Parts:            parts,
+		FileParts:        fileParts,
 		Missing:          missing,
 		Status:           status,
 		AddedAt:          m.AddedAt,

@@ -30,7 +30,7 @@ func TestUploadReadinessModesAndFileVerification(t *testing.T) {
 			cfg := config.DefaultScannerConfig()
 			cfg.Uploads = &config.UploadConfig{Enabled: true, StagingDir: filepath.Join(source, ".staging"), Mappings: []config.UploadMapping{{Source: source, Remote: "media", AnalysisMode: mode}}}
 			worker, database := newTestWorker(t, &mockMediaAdapter{}, cfg)
-			item := db.MediaItem{Key: "1", RatingKey: "1", Title: "Movie", Library: "Movies", Kind: "movie", Parts: []string{filename}, Status: "pending", Missing: []string{"loudness"}}
+			item := db.MediaItem{Key: "1", RatingKey: "1", Title: "Movie", Library: "Movies", Kind: "movie", FileParts: []db.MediaFilePart{{Path: filename, Key: "/library/parts/1/file.mkv", Size: int64(len("original media"))}}, Status: "pending", Missing: []string{"loudness"}}
 			locks, _ := lockArrFiles(cfg, map[string]struct{}{filename: {}})
 			if len(locks) != 1 {
 				t.Fatal("source lock unavailable")
@@ -107,7 +107,7 @@ func TestRemoteStopFailureRetainsStagedFileForRetry(t *testing.T) {
 	}))
 	defer rc.Close()
 	cfg := config.DefaultScannerConfig()
-	cfg.Uploads = &config.UploadConfig{Enabled: true, RcloneURL: rc.URL, RcloneUser: "user", RcloneSecretFile: secret, StagingDir: stage, MaxAttempts: 3, Mappings: []config.UploadMapping{{Source: source, Remote: "media", AnalysisMode: "none"}}}
+	cfg.Uploads = &config.UploadConfig{Enabled: true, RcloneURL: rc.URL, RcloneUser: "user", Password: "test-password", StagingDir: stage, MaxAttempts: 3, Mappings: []config.UploadMapping{{Source: source, Remote: "media", AnalysisMode: "none"}}}
 	databasePath := filepath.Join(t.TempDir(), "state.db")
 	database, err := db.Open(databasePath)
 	if err != nil {
@@ -117,7 +117,7 @@ func TestRemoteStopFailureRetainsStagedFileForRetry(t *testing.T) {
 	if err := database.UpsertServer(rec); err != nil {
 		t.Fatal(err)
 	}
-	worker := newServerWorker(database, rec, &mockMediaAdapter{}, false)
+	worker := newServerWorker(database, rec, &mockMediaAdapter{})
 	info, err := os.Stat(file)
 	if err != nil {
 		t.Fatal(err)
@@ -157,7 +157,7 @@ func TestRemoteStopFailureRetainsStagedFileForRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	healthy.Store(true)
-	worker = newServerWorker(database, rec, &mockMediaAdapter{}, false)
+	worker = newServerWorker(database, rec, &mockMediaAdapter{})
 	job, err = database.AcquireUpload(rec.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -173,7 +173,7 @@ func TestRemoteStopFailureRetainsStagedFileForRetry(t *testing.T) {
 }
 
 func TestUploadReadinessRejectsUnknownMode(t *testing.T) {
-	cfg := &config.UploadConfig{Enabled: true, RcloneURL: "http://rclone:5572", RcloneUser: "user", RcloneSecretFile: "/secrets/rclone", StagingDir: "/staging", Mappings: []config.UploadMapping{{Source: "/media", Remote: "media", AnalysisMode: "maybe"}}}
+	cfg := &config.UploadConfig{Enabled: true, RcloneURL: "http://rclone:5572", RcloneUser: "user", Password: "test-password", StagingDir: "/staging", Mappings: []config.UploadMapping{{Source: "/media", Remote: "media", AnalysisMode: "maybe"}}}
 	if err := cfg.Validate(); err == nil {
 		t.Fatal("unknown readiness mode accepted")
 	}
@@ -213,7 +213,7 @@ func TestQueuedMaintenanceKeepsItsSavedDestination(t *testing.T) {
 	}))
 	defer rc.Close()
 	cfg := config.DefaultScannerConfig()
-	cfg.Uploads = &config.UploadConfig{Enabled: true, RcloneURL: rc.URL, RcloneUser: "user", RcloneSecretFile: secret, Maintenance: []config.UploadMaintenance{{Name: "copy", Kind: "replication", Source: config.UploadRemote{Remote: "original", Prefix: "Movies"}, Targets: []config.UploadRemote{{Remote: "backup", Prefix: "Movies"}}}}}
+	cfg.Uploads = &config.UploadConfig{Enabled: true, RcloneURL: rc.URL, RcloneUser: "user", Password: "test-password", Maintenance: []config.UploadMaintenance{{Name: "copy", Kind: "replication", Source: config.UploadRemote{Remote: "original", Prefix: "Movies"}, Targets: []config.UploadRemote{{Remote: "backup", Prefix: "Movies"}}}}}
 	worker, database := newTestWorker(t, &mockMediaAdapter{}, cfg)
 	if added, err := worker.QueueUploadMaintenance("copy"); err != nil || !added {
 		t.Fatal(added, err)
@@ -256,7 +256,7 @@ func TestUploadStallDetectionSurvivesStatsFailure(t *testing.T) {
 	}))
 	defer rc.Close()
 	cfg := config.DefaultScannerConfig()
-	cfg.Uploads = &config.UploadConfig{RcloneURL: rc.URL, RcloneUser: "user", RcloneSecretFile: secret, StallTimeoutSeconds: 1}
+	cfg.Uploads = &config.UploadConfig{RcloneURL: rc.URL, RcloneUser: "user", Password: "test-password", StallTimeoutSeconds: 1}
 	worker, _ := newTestWorker(t, &mockMediaAdapter{}, cfg)
 	client, err := upload.NewClient(cfg.Uploads)
 	if err != nil {

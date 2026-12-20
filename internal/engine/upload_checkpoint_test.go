@@ -32,14 +32,14 @@ func TestMoveRetryKeepsOriginalPlanAndCompletedFiles(t *testing.T) {
 		switch r.URL.Path {
 		case "/operations/list":
 			listings++
-			io.WriteString(w, `{"list":[{"Path":"one.mkv","Size":1,"ModTime":"original"},{"Path":"two.mkv","Size":2,"ModTime":"original"}]}`)
+			io.WriteString(w, `{"list":[{"Path":"one.txt","Size":1,"ModTime":"original"},{"Path":"two.txt","Size":2,"ModTime":"original"}]}`)
 		case "/operations/stat":
 			var params struct {
 				Remote string `json:"remote"`
 			}
 			json.NewDecoder(r.Body).Decode(&params)
 			size := 1
-			if params.Remote == "two.mkv" {
+			if params.Remote == "two.txt" {
 				size = 2
 			}
 			json.NewEncoder(w).Encode(map[string]any{"item": map[string]any{"Path": params.Remote, "Size": size, "ModTime": "original"}})
@@ -52,7 +52,7 @@ func TestMoveRetryKeepsOriginalPlanAndCompletedFiles(t *testing.T) {
 			json.NewDecoder(r.Body).Decode(&params)
 			moves[params.Name]++
 			id := 1
-			if params.Name == "two.mkv" {
+			if params.Name == "two.txt" {
 				id = 2
 			}
 			json.NewEncoder(w).Encode(map[string]any{"jobid": id, "executeId": "instance"})
@@ -69,7 +69,7 @@ func TestMoveRetryKeepsOriginalPlanAndCompletedFiles(t *testing.T) {
 	}))
 	defer server.Close()
 	cfg := config.DefaultScannerConfig()
-	cfg.Uploads = &config.UploadConfig{Enabled: true, RcloneURL: server.URL, RcloneSecretFile: secret, MaxAttempts: 3, Maintenance: []config.UploadMaintenance{{Name: "move", Kind: "move", Source: config.UploadRemote{Remote: "source", Prefix: "Movies"}, Targets: []config.UploadRemote{{Remote: "destination", Prefix: "Movies"}}, MaxDeletes: 2}}}
+	cfg.Uploads = &config.UploadConfig{Enabled: true, RcloneURL: server.URL, Password: "local-test", MaxAttempts: 3, Maintenance: []config.UploadMaintenance{{Name: "move", Kind: "move", Source: config.UploadRemote{Remote: "source", Prefix: "Movies"}, Targets: []config.UploadRemote{{Remote: "destination", Prefix: "Movies"}}, MaxDeletes: 2}}}
 	worker, database := newTestWorker(t, &mockMediaAdapter{}, cfg)
 	if added, err := worker.QueueUploadMaintenance("move"); err != nil || !added {
 		t.Fatal(added, err)
@@ -92,11 +92,11 @@ func TestMoveRetryKeepsOriginalPlanAndCompletedFiles(t *testing.T) {
 	mu.Lock()
 	secondHealthy = true
 	mu.Unlock()
-	worker = newServerWorker(database, worker.rec, &mockMediaAdapter{}, false)
+	worker = newServerWorker(database, worker.rec, &mockMediaAdapter{})
 	worker.runUpload(t.Context(), cfg.Uploads, job)
 	mu.Lock()
 	defer mu.Unlock()
-	if listings != 1 || moves["one.mkv"] != 1 || moves["two.mkv"] != 2 || database.UploadSummary(worker.rec.ID).Completed != 1 {
+	if listings != 1 || moves["one.txt"] != 1 || moves["two.txt"] != 2 || database.UploadSummary(worker.rec.ID).Completed != 1 {
 		t.Fatalf("replayed or expanded move: listings=%d moves=%v", listings, moves)
 	}
 }
@@ -121,7 +121,7 @@ func TestFailedMirrorIsNotAutomaticallyRetried(t *testing.T) {
 	}))
 	defer server.Close()
 	cfg := config.DefaultScannerConfig()
-	cfg.Uploads = &config.UploadConfig{Enabled: true, RcloneURL: server.URL, RcloneSecretFile: secret, MaxAttempts: 6, Maintenance: []config.UploadMaintenance{{Name: "mirror", Kind: "replication", Mirror: true, MaxDeletes: 1, Source: config.UploadRemote{Remote: "source", Prefix: "Movies"}, Targets: []config.UploadRemote{{Remote: "destination", Prefix: "Movies"}}}}}
+	cfg.Uploads = &config.UploadConfig{Enabled: true, RcloneURL: server.URL, Password: "local-test", MaxAttempts: 6, Maintenance: []config.UploadMaintenance{{Name: "mirror", Kind: "replication", Mirror: true, MaxDeletes: 1, Source: config.UploadRemote{Remote: "source", Prefix: "Movies"}, Targets: []config.UploadRemote{{Remote: "destination", Prefix: "Movies"}}}}}
 	worker, database := newTestWorker(t, &mockMediaAdapter{}, cfg)
 	worker.QueueUploadMaintenance("mirror")
 	job, err := database.AcquireUpload(worker.rec.ID)
@@ -151,7 +151,7 @@ func TestExpiredRemoteHandleDoesNotReplayMirror(t *testing.T) {
 				t.Fatal(err)
 			}
 			cfg := config.DefaultScannerConfig()
-			cfg.Uploads = &config.UploadConfig{Enabled: true, RcloneURL: server.URL, RcloneSecretFile: secret, Maintenance: []config.UploadMaintenance{{Name: "copy", Kind: "replication", Source: config.UploadRemote{Remote: "source", Prefix: "Movies"}, Targets: []config.UploadRemote{{Remote: "destination", Prefix: "Movies"}}}}}
+			cfg.Uploads = &config.UploadConfig{Enabled: true, RcloneURL: server.URL, Password: "local-test", Maintenance: []config.UploadMaintenance{{Name: "copy", Kind: "replication", Source: config.UploadRemote{Remote: "source", Prefix: "Movies"}, Targets: []config.UploadRemote{{Remote: "destination", Prefix: "Movies"}}}}}
 			worker, database := newTestWorker(t, &mockMediaAdapter{}, cfg)
 			worker.QueueUploadMaintenance("copy")
 			job, err := database.AcquireUpload(worker.rec.ID)
@@ -177,5 +177,36 @@ func TestExpiredRemoteHandleDoesNotReplayMirror(t *testing.T) {
 				t.Fatalf("copy did not clear its stale handle for a later idempotent retry: %+v %v", execution, err)
 			}
 		})
+	}
+}
+
+func TestScheduledMoveLeavesMediaForAnalysis(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/operations/list":
+			io.WriteString(w, `{"list":[{"Path":"new-film.mkv","Size":10}]}`)
+		default:
+			t.Errorf("unverified media started a transfer: %s", r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	defer server.Close()
+	cfg := config.DefaultScannerConfig()
+	cfg.Uploads = &config.UploadConfig{Enabled: true, RcloneURL: server.URL, Password: "local-test",
+		Maintenance: []config.UploadMaintenance{{Name: "move", Kind: "move", MaxDeletes: 10,
+			Source:  config.UploadRemote{Remote: "source", Prefix: "Movies"},
+			Targets: []config.UploadRemote{{Remote: "destination", Prefix: "Movies"}}}}}
+	worker, database := newTestWorker(t, &mockMediaAdapter{}, cfg)
+	if _, err := worker.QueueUploadMaintenance("move"); err != nil {
+		t.Fatal(err)
+	}
+	job, err := database.AcquireUpload(worker.rec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker.runUpload(t.Context(), cfg.Uploads, job)
+	jobs, _, err := database.UploadJobs(worker.rec.ID, 1, 10, db.UploadFilters{})
+	if err != nil || len(jobs) != 1 || jobs[0].Status != "no_transfer" || database.UploadSummary(worker.rec.ID).Completed != 0 {
+		t.Fatalf("empty move appeared as a transfer: %+v, %v", jobs, err)
 	}
 }

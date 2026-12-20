@@ -9,6 +9,7 @@ It inspects your Plex libraries for missing media capabilities — **loudness, v
 ## Key Features
 
 - **Native `Arr` Auto-Scan**: Built-in webhooks for **Sonarr, Radarr, Lidarr**, and custom scripts (so you don't need separate tools like Autoscan or Autopulse) with per-folder season/album coalescing, targeted Plex directory refresh (`GET /library/sections/{id}/refresh?path=...`), and automatic capability scanning once picked up.
+- **Sonarr & Radarr Stack Orchestration**: Imports movies, episodes, quality profiles, Custom Format scores, and score cutoffs into Sweeparr; displays media availability and Custom Format score/cutoff status in the Overview table and a dedicated **Arr Stack** view; runs configurable round-robin missing and cutoff-unmet search bursts with per-item cooldowns; and monitors download queues with configurable stalled, slow, and failed/blocked import strikes to remove, blocklist, and trigger redownloads via Sonarr/Radarr.
 - **Native Plex Webhook**: Instant `library.new` ingestion directly from Plex Webhooks.
 - **Targeted Capability Control**: Only invokes the exact Plex analysis endpoints missing on each item (`triggersForItem`), respecting both per-library and server-wide Plex preferences.
 - **Drive & Playback Protection**: Rolling GiB transfer budget, active stream & transcode pausing, quiet hours, currently-playing item holds, and recently-modified file holds with path mapping verification.
@@ -23,41 +24,39 @@ It inspects your Plex libraries for missing media capabilities — **loudness, v
 
 ## Quick Setup (Hardened Docker Compose)
 
-1. **Create directories and secrets** (never store secrets in plaintext YAML or env vars):
+1. **Create your persistent `/data` directory and master key secret**:
 
    ```bash
-   mkdir -p sweeparr/state sweeparr/secrets
+   mkdir -p sweeparr/data sweeparr/secrets
    chmod 700 sweeparr/secrets
 
-   # 32-byte hex AES-256-GCM master key
+   # 32-byte hex AES-256-GCM master key (or pass via SWEEPARR_MASTER_KEY)
    openssl rand -hex 32 > sweeparr/secrets/sweeparr_master_key.txt
-
-   # Initial admin password (>= 10 characters)
-   printf '%s' 'ChangeMeToAStrongPassword!' > sweeparr/secrets/sweeparr_admin_password.txt
-
-   # Your Plex X-Plex-Token
-   printf '%s' 'YOUR_PLEX_TOKEN' > sweeparr/secrets/plex_token.txt
-
-   chmod 600 sweeparr/secrets/*.txt
+   chmod 600 sweeparr/secrets/sweeparr_master_key.txt
    ```
 
-2. **Copy and customize the sample files**:
-   - [`docker-compose.example.yml`](docker-compose.example.yml) → `sweeparr/docker-compose.yml`
-   - [`config.example.yaml`](config.example.yaml) → `sweeparr/config.yaml` (every field is documented inline)
+2. **Configure minimal bootstrap environment variables** (Sweeparr has **no `config.yaml`** — all servers, Arr instances, download clients, transfers, OIDC, and scanner settings are managed securely through the Web UI and encrypted at rest in SQLite):
+   - `SWEEPARR_DATA_DIR` (default `/data`) — persistent directory for `sweeparr.db`
+   - `SWEEPARR_MASTER_KEY_FILE` (or `SWEEPARR_MASTER_KEY`) — 32-byte hex key used with HKDF-SHA256 domain separation & AES-256-GCM AAD to encrypt secrets at rest
+   - `SWEEPARR_PORT` (default `8080`) — HTTP listen port
+   - `SWEEPARR_PUBLIC_URL` — external `https://` (or `http://`) origin; automatically derives WebAuthn `rp_id`/`rp_origins`, `direct_http`, and OIDC callback URLs
+   - `SWEEPARR_TRUSTED_PROXIES` — reverse-proxy IPs/CIDRs trusted for `X-Forwarded-*` headers
+   - `PUID` / `PGID` (or `SWEEPARR_UID` / `SWEEPARR_GID`) — non-root user/group ID for privilege drop
 
-3. **Validate configuration and start**:
+3. **Start Sweeparr and complete setup in the Web UI**:
 
    ```bash
    cd sweeparr
-   docker compose run --rm sweeparr -validate-config
    docker compose up -d
    ```
 
-4. **Put Sweeparr behind an HTTPS reverse proxy** (Traefik, Caddy, Nginx) matching `server.public_url` (or `SWEEPARR_PUBLIC_URL`) — Secure cookies and WebAuthn Passkeys (`rp_id` & `rp_origins`) are configured automatically from it.
+   Open the Web UI to create the initial administrator account, add your Plex servers, Sonarr/Radarr instances, and download clients under **Settings → Connections**, and configure automated workflows across the 6 Settings tabs (**General**, **Connections**, **Scanner**, **Arr Stack**, **Transfers**, **Access**).
+
+4. **Master key rotation**: Stop the container and run `sweeparr -rotate-master-key` with `SWEEPARR_OLD_MASTER_KEY` (or `_FILE`) and the new `SWEEPARR_MASTER_KEY` (or `_FILE`) to re-encrypt all Plex, Arr, Transfer, OIDC, and TOTP secrets atomically across every HKDF domain.
 
 ### Direct HTTP on a trusted network
 
-For an installation without a reverse proxy, publish port 8080 on your LAN, set `server.public_url` to your HTTP address (for example, `http://192.168.1.10:8080`), and set `server.direct_http: true`. The equivalent environment variables are `SWEEPARR_PUBLIC_URL` and `SWEEPARR_DIRECT_HTTP=true`. Password sign-in and TOTP work over HTTP. Browsers require HTTPS or localhost for passkeys. Direct HTTP exposes credentials and session cookies to anyone who can observe that connection.
+When `SWEEPARR_PUBLIC_URL` uses `http://` or is omitted for local development, Sweeparr automatically enables Direct HTTP mode (`direct_http`) so browser sessions do not require TLS. Password sign-in and TOTP work over HTTP; browsers still require HTTPS or `localhost` for WebAuthn passkeys. Always put Sweeparr behind an HTTPS reverse proxy matching `SWEEPARR_PUBLIC_URL` before exposing it beyond a trusted LAN.
 
 ---
 
@@ -104,7 +103,7 @@ In **Settings → Connect → Add → Webhook**:
 - **Method**: `POST`
 - **Notification Triggers**: Enable **On Import**, **On Upgrade**, and **On Rename**.
 - Click **Test** — Sweeparr returns `200 OK` immediately.
-- If your `Arr` container mount paths differ from Plex's library root paths (e.g. `/data/tv` vs `/media/tv`), add the mapping under **Settings → Webhooks & File Protection → `Arr` → Plex Path Mappings**.
+- If your `Arr` container mount paths differ from Plex's library root paths (e.g. `/data/tv` vs `/media/tv`), configure per-instance path mappings under **Settings → Connections → Sonarr & Radarr Instances**.
 
 ### Native Plex Webhook (Optional)
 In **Plex Settings → Webhooks → Add Webhook**:
@@ -122,38 +121,9 @@ In **Plex Settings → Webhooks → Add Webhook**:
 
 Sweeparr can queue exact local files from Sonarr, Radarr, and other supported import webhooks after Plex verifies them. Uploads are opt-in per media server. Activity → Transfers shows the queue, progress, ETA, and finished transfers. It also lets operators pause the queue and retry eligible jobs.
 
-Configure the upload worker under `servers[].scanner.uploads` in YAML. Run an authenticated, dedicated rclone RC service on a private network. Give rclone and Sweeparr access to the same staging directory at the same path and with the same UID. Keep staging private and on the source filesystem. A staging directory inside a source mount is excluded from uploads. Sweeparr stages uploads with hard links, so the file is stored only once locally.
+Configure transfers per server under **Settings → Transfers**, and manage download clients under **Settings → Connections**. Both screens provide built-in **Test Connection** checks, and credentials are encrypted at rest with domain-separated HKDF-SHA256 keys (requiring re-entry if an integration URL's scheme, host, or port changes). Run an authenticated, dedicated rclone RC service on a private network. Give rclone and Sweeparr access to the same staging directory at the same path and with the same UID (`PUID`/`PGID`). Keep staging private and on the source filesystem. A staging directory inside a source mount is excluded from uploads. Sweeparr stages uploads with hard links, so the file is stored only once locally.
 
-```yaml
-scanner:
-  uploads:
-    enabled: true
-    rclone_url: http://rclone-uploads:5572
-    rclone_user: sweeparr
-    rclone_password_file: /run/secrets/rclone-uploads-password
-    staging_dir: /media/upload-staging
-    minimum_age_seconds: 900
-    mappings:
-      - source: /media/local/movies
-        remote: media
-        destination: Movies
-        service_accounts: [media-account-1, media-account-2]
-        exclude: ["*.tmp", "*.partial"]
-    stream_limits:
-      - streams: 0
-        upload_kibps: 12288
-      - streams: 1
-        upload_kibps: 1024
-        download_kibps: 4096
-        torrent_upload_kibps: 512
-    download_clients:
-      - name: usenet
-        kind: sabnzbd
-        url: http://sabnzbd:8080
-        secret_file: /run/secrets/sabnzbd-api-key
-```
-
-Set `arr_path_mappings` for webhook-to-Plex paths and `path_mappings` for Plex-to-local paths. A local file must match both a mapping and the imported Plex media part. Sweeparr holds an advisory lock during refresh and analysis. Software that writes to the same volume must respect that lock for it to coordinate writes.
+Set Arr → Plex path mappings per instance and Plex → local path mappings under **Settings → Connections**. A local file must match both a mapping and the imported Plex media part. Sweeparr holds an advisory lock during refresh and analysis. Software that writes to the same volume must respect that lock for it to coordinate writes.
 
 Each source mapping has an `analysis_mode`: `required` (default) waits for all enabled media capabilities; `none` makes files eligible after Plex imports them, without waiting for capability analysis. Set **Upload readiness** in Settings → Transfers for each source. Both modes retain the exact imported file identity, exclusive locks, minimum age, retry limits and remote verification before optional local removal. A policy change to require analysis rechecks queued jobs before transfer. Changing to import-only releases waiting jobs for that source.
 
@@ -215,7 +185,7 @@ On a trusted network, set `server.public_url` to the HTTP address and `server.di
 
 Set `server.trusted_proxies` / `SWEEPARR_TRUSTED_PROXIES` to only the immediate proxy addresses or CIDRs, including IPv6 where applicable. Other peers cannot supply forwarding headers. Client IPs in sessions follow the trusted chain from the connection peer to the first untrusted hop. Settings → System displays these deployment-owned inputs.
 
-For forward-auth proxies, exempt public static resources (`/manifest.webmanifest`, `/sw.js`, `/assets/*`, and icons) from authentication redirects; API routes must retain authentication. If an identity-provider redirect needs a CSP exception, list exact origins in `server.proxy_auth_origins` / `SWEEPARR_PROXY_AUTH_ORIGINS`. Only manifest and connection destinations are extended; executable resources remain local. The installed app includes Android maskable and iOS touch icons and a network-only service worker with an offline message; authenticated data is not cached.
+For forward-auth proxies, exempt public static resources (`/manifest.webmanifest`, `/sw.js`, `/offline.html`, `/offline.js`, `/assets/*`, and icons) from authentication redirects; API routes must retain authentication. If an external identity-provider redirect needs a CSP exception, configure **External Proxy Auth Origins (CSP)** under **Settings → Access** (`Content-Security-Policy` updates immediately without restarting; configured OIDC issuers are allowed automatically). Only manifest and connection destinations are extended; executable resources remain local. The installed app includes Android maskable and iOS touch icons, platform installation guidance, and a public offline/reconnect screen. Account and media data are never cached by the worker. See [PWA installation and platform behavior](docs/pwa.md).
 
 **Breaking development configuration:** `hold_modified_files` and native `rdtclient`/`rdt_download_mibps` settings were removed. Keep `hold_playing_items` for playback protection and `webhook_hold_seconds` for import settling. Use `kind: qbittorrent` for compatible RDTClient/Decypharr APIs. Update YAML before restarting; no compatibility layer is provided.
 

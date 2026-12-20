@@ -57,9 +57,14 @@ var serverPrefToCap = map[string]string{
 }
 
 type Client struct {
-	baseURL string
-	token   string
-	http    *http.Client
+	metadata       metadataQueue
+	bulkSlot       chan struct{}
+	generationSlot chan struct{}
+
+	baseURL      string
+	token        string
+	http         *http.Client
+	analysisHTTP *http.Client
 }
 
 func NewClient(baseURL, token string, sslVerify bool) *Client {
@@ -112,18 +117,21 @@ func newClient(baseURL, token string, sslVerify, restricted bool) *Client {
 		}
 	}
 
-	return &Client{
-		baseURL: strings.TrimRight(baseURL, "/"),
-		token:   strings.TrimSpace(token),
-		http: &http.Client{
-			Transport: tr,
-			// Rely on each request's context.Context deadline rather than a short global Timeout,
-			// since TriggerAnalyze uses MaxItemScanMinutes while telemetry uses 8s.
-			// Never follow HTTP redirects so X-Plex-Token can never be forwarded off-host.
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
+	analysisTransport := tr.Clone()
+	analysisTransport.ResponseHeaderTimeout = 0
+	client := &http.Client{
+		Transport: tr,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
 		},
+	}
+	analysisClient := *client
+	analysisClient.Transport = analysisTransport
+	return &Client{
+		bulkSlot: make(chan struct{}, 1), generationSlot: make(chan struct{}, 1), baseURL: strings.TrimRight(baseURL, "/"),
+		token:        strings.TrimSpace(token),
+		http:         client,
+		analysisHTTP: &analysisClient,
 	}
 }
 
@@ -137,9 +145,16 @@ func (c *Client) sanitizeErr(err error) error {
 func (c *Client) Kind() string { return "plex" }
 
 func (c *Client) doJSON(ctx context.Context, method, path string, out any) (int, error) {
+	if method == http.MethodGet && (strings.HasPrefix(path, "/library/metadata/") || strings.Contains(path, "/all?")) {
+		release, err := c.metadata.acquire(ctx)
+		if err != nil {
+			return 0, err
+		}
+		defer release()
+	}
 	maxAttempts := 1
 	if method == http.MethodGet {
-		maxAttempts = 3 // Retry transient network/5xx errors on slow or flaky links
+		maxAttempts = 2 // Retry transient network/5xx errors on slow or flaky links
 	}
 	var lastStatus int
 	var lastErr error
@@ -148,7 +163,7 @@ func (c *Client) doJSON(ctx context.Context, method, path string, out any) (int,
 			backoff := time.Duration(attempt) * 750 * time.Millisecond
 			select {
 			case <-ctx.Done():
-				return 0, c.sanitizeErr(ctx.Err())
+				return 0, ctx.Err()
 			case <-time.After(backoff):
 			}
 		}
@@ -158,8 +173,15 @@ func (c *Client) doJSON(ctx context.Context, method, path string, out any) (int,
 		}
 		req.Header.Set("X-Plex-Token", c.token)
 		req.Header.Set("Accept", "application/json")
-		resp, err := c.http.Do(req)
+		client := c.http
+		if method == http.MethodPut && c.analysisHTTP != nil {
+			client = c.analysisHTTP
+		}
+		resp, err := client.Do(req)
 		if err != nil {
+			if ctx.Err() != nil {
+				return 0, ctx.Err()
+			}
 			lastErr = c.sanitizeErr(err)
 			continue
 		}
@@ -327,6 +349,26 @@ func (c *Client) LibraryDisabledCaps(ctx context.Context, sectionKey string) ([]
 }
 
 func (c *Client) ListSectionItems(ctx context.Context, sec media.Section, start, size int) ([]db.MediaItem, int, error) {
+	return c.listSectionItems(ctx, sec, start, size, true)
+}
+
+func (c *Client) ListRecentSectionItems(ctx context.Context, sec media.Section, start, size int) ([]db.MediaItem, int, error) {
+	return c.listSectionItems(ctx, sec, start, size, false)
+}
+
+func (c *Client) listSectionItems(ctx context.Context, sec media.Section, start, size int, hydrate bool) ([]db.MediaItem, int, error) {
+	if hydrate {
+		ctx = context.WithValue(ctx, queueKey{}, catalog)
+		select {
+		case c.bulkSlot <- struct{}{}:
+			defer func() { <-c.bulkSlot }()
+		case <-ctx.Done():
+			return nil, 0, ctx.Err()
+		}
+		size = min(size, 100)
+	} else {
+		ctx = context.WithValue(ctx, queueKey{}, discovery)
+	}
 	typeFilter := "1"
 	switch sec.Type {
 	case "show":
@@ -336,6 +378,9 @@ func (c *Client) ListSectionItems(ctx context.Context, sec media.Section, start,
 	}
 	path := fmt.Sprintf("/library/sections/%s/all?type=%s&includeChapters=1&includeMarkers=1&includeBandwidths=1&X-Plex-Container-Start=%d&X-Plex-Container-Size=%d",
 		sec.Key, typeFilter, start, size)
+	if !hydrate {
+		path += "&sort=updatedAt:desc"
+	}
 	var raw struct {
 		MediaContainer struct {
 			TotalSize int            `json:"totalSize"`
@@ -351,32 +396,13 @@ func (c *Client) ListSectionItems(ctx context.Context, sec media.Section, start,
 		tot = raw.MediaContainer.Size
 	}
 	metaList := raw.MediaContainer.Metadata
-	// Plex's bulk /library/sections/{key}/all endpoint strips Marker[], Chapter[], Part.deepAnalysisVersion,
-	// Part.requiredBandwidths, and Part.Stream[]. Hydrate the page in one batch call via /library/metadata/{id1,id2,...}.
-	if len(metaList) > 0 {
-		needBatch := false
-		rks := make([]string, 0, len(metaList))
-		for _, m := range metaList {
-			if rk := strings.TrimSpace(string(m.RatingKey)); rk != "" {
-				rks = append(rks, rk)
-			}
-			for _, med := range m.Media {
-				for _, p := range med.Part {
-					if len(p.Stream) == 0 {
-						needBatch = true
-					}
-				}
-			}
-		}
-		if needBatch && len(rks) > 0 {
-			batchPath := fmt.Sprintf("/library/metadata/%s?includeChapters=1&includeMarkers=1&includeBandwidths=1", strings.Join(rks, ","))
-			var batchRaw struct {
-				MediaContainer struct {
-					Metadata []plexMetadata `json:"Metadata"`
-				} `json:"MediaContainer"`
-			}
-			if _, bErr := c.doJSON(ctx, http.MethodGet, batchPath, &batchRaw); bErr == nil && len(batchRaw.MediaContainer.Metadata) > 0 {
-				metaList = batchRaw.MediaContainer.Metadata
+	// Bulk pages omit evidence. Never overwrite verified results with a
+	// partial response or advance pagination by the number of hydrated rows.
+	if hydrate {
+		for start := 0; start < len(metaList); start += 25 {
+			batch := metaList[start:min(start+25, len(metaList))]
+			if err := c.hydrateMetadata(ctx, batch); err != nil {
+				return nil, 0, err
 			}
 		}
 	}
@@ -385,6 +411,42 @@ func (c *Client) ListSectionItems(ctx context.Context, sec media.Section, start,
 		out = append(out, m.toMediaItem(sec.Title))
 	}
 	return out, tot, nil
+}
+
+func (c *Client) hydrateMetadata(ctx context.Context, batch []plexMetadata) error {
+	keys := make([]string, len(batch))
+	for i, m := range batch {
+		keys[i] = string(m.RatingKey)
+		if keys[i] == "" || strings.ContainsAny(keys[i], "/,?#") {
+			return errors.New("invalid Plex rating key")
+		}
+	}
+	var raw struct {
+		MediaContainer struct{ Metadata []plexMetadata }
+	}
+	status, err := c.doJSON(ctx, http.MethodGet, "/library/metadata/"+strings.Join(keys, ",")+"?includeChapters=1&includeMarkers=1&includeBandwidths=1", &raw)
+	if err != nil {
+		if len(batch) > 1 && (status == 414 || status == 413 || status == 400) {
+			mid := len(batch) / 2
+			if err := c.hydrateMetadata(ctx, batch[:mid]); err != nil {
+				return err
+			}
+			return c.hydrateMetadata(ctx, batch[mid:])
+		}
+		return fmt.Errorf("Plex metadata batch (%d items): %w", len(batch), err)
+	}
+	byKey := make(map[string]plexMetadata, len(batch))
+	for _, m := range raw.MediaContainer.Metadata {
+		byKey[string(m.RatingKey)] = m
+	}
+	for i, key := range keys {
+		m, ok := byKey[key]
+		if !ok {
+			return fmt.Errorf("incomplete Plex metadata batch: missing rating key %s", key)
+		}
+		batch[i] = m
+	}
+	return nil
 }
 
 func (c *Client) InspectItem(ctx context.Context, ratingKey, library string) (*db.MediaItem, error) {
@@ -397,14 +459,67 @@ func (c *Client) InspectItem(ctx context.Context, ratingKey, library string) (*d
 	if _, err := c.doJSON(ctx, http.MethodGet, path, &raw); err != nil {
 		return nil, err
 	}
-	if len(raw.MediaContainer.Metadata) == 0 {
+	if len(raw.MediaContainer.Metadata) != 1 || string(raw.MediaContainer.Metadata[0].RatingKey) != ratingKey {
 		return nil, fmt.Errorf("metadata %s not found", ratingKey)
 	}
-	it := raw.MediaContainer.Metadata[0].toMediaItem(library)
+	metadata := raw.MediaContainer.Metadata[0]
+	it := metadata.toMediaItem(library)
+	if len(it.FileParts) > 1 {
+		it.VersionMissing = make(map[string][]string)
+		for i, med := range metadata.Media {
+			for j, part := range med.Part {
+				if part.Key == "" {
+					continue
+				}
+				scoped := metadata
+				scopedMedia := med
+				scopedMedia.Part = med.Part[j : j+1]
+				scoped.Media = metadata.Media[i : i+1]
+				// Copy slice header with just this single Media/Part entry.
+				scoped.Media = []struct {
+					HasVoiceActivity flexString `json:"hasVoiceActivity"`
+					Part             []struct {
+						ID                  int        `json:"id"`
+						Key                 string     `json:"key"`
+						File                string     `json:"file"`
+						Size                int64      `json:"size"`
+						Indexes             flexString `json:"indexes"`
+						DeepAnalysisVersion flexString `json:"deepAnalysisVersion"`
+						RequiredBandwidths  flexString `json:"requiredBandwidths"`
+						Stream              []struct {
+							StreamType              int        `json:"streamType"`
+							Loudness                flexString `json:"loudness"`
+							LoudnessAnalysisVersion flexString `json:"loudnessAnalysisVersion"`
+							Gain                    flexString `json:"gain"`
+							GainOffset              flexString `json:"gainOffset"`
+							Peak                    flexString `json:"peak"`
+							LRA                     flexString `json:"lra"`
+							HasVoiceActivity        flexString `json:"hasVoiceActivity"`
+							RequiredBandwidths      flexString `json:"requiredBandwidths"`
+							MusicAnalysis           flexString `json:"musicAnalysis"`
+						} `json:"Stream"`
+					} `json:"Part"`
+				}{scopedMedia}
+				// Top-level markers, chapters and analysis flags do not identify a file.
+				scoped.Marker = nil
+				scoped.Chapter = nil
+				scoped.ChapterSource = ""
+				scoped.LoudnessAnalysisVersion = ""
+				scoped.MusicAnalysisVersion = ""
+				it.VersionMissing[part.Key] = scoped.toMediaItem(library).Missing
+			}
+		}
+	}
 	return &it, nil
 }
 
 func (c *Client) TriggerAnalyze(ctx context.Context, ratingKey string, triggers []string) (int, error) {
+	select {
+	case c.generationSlot <- struct{}{}:
+		defer func() { <-c.generationSlot }()
+	case <-ctx.Done():
+		return 0, ctx.Err()
+	}
 	trigSet := make(map[string]bool, len(triggers))
 	for _, t := range triggers {
 		trigSet[strings.TrimSpace(t)] = true
@@ -413,68 +528,34 @@ func (c *Client) TriggerAnalyze(ctx context.Context, ratingKey string, triggers 
 		trigSet["analyze"] = true
 	}
 
-	type endpointCall struct {
-		path     string
-		required bool
+	// Run targeted jobs before deep analysis, which can hold the PUT open while Plex reads the file.
+	endpoints := []struct{ trigger, endpoint string }{
+		{"voice", "voiceActivity?manual=1"},
+		{"loudness", "analyzeLoudness?manual=1"},
+		{"metadata", "analyze"},
+		{"intros", "intro"},
+		{"credits", "credits?manual=1"},
+		{"previews", "index"},
+		{"previews_force", "index?force=1"},
+		{"ads", "addetect"},
+		{"analyze", "analyze?deep=1"},
 	}
-	var calls []endpointCall
-	if trigSet["analyze"] {
-		calls = append(calls, endpointCall{
-			path:     fmt.Sprintf("/library/metadata/%s/analyze?deep=1", ratingKey),
-			required: true,
-		})
-	}
-	if trigSet["voice"] {
-		calls = append(calls, endpointCall{
-			path:     fmt.Sprintf("/library/metadata/%s/voiceActivity?force=1&manual=1", ratingKey),
-			required: len(calls) == 0,
-		})
-	}
-	if trigSet["loudness"] {
-		calls = append(calls, endpointCall{
-			path:     fmt.Sprintf("/library/metadata/%s/analyzeLoudness?force=1&manual=1", ratingKey),
-			required: len(calls) == 0,
-		})
-	}
-	if trigSet["chapters"] {
-		calls = append(calls, endpointCall{
-			path:     fmt.Sprintf("/library/metadata/%s/chapterThumbs?force=1&manual=1", ratingKey),
-			required: len(calls) == 0,
-		})
-	}
-	if trigSet["intros"] {
-		calls = append(calls, endpointCall{
-			path:     fmt.Sprintf("/library/metadata/%s/intro?force=1", ratingKey),
-			required: len(calls) == 0,
-		})
-	}
-	if trigSet["ads"] {
-		calls = append(calls, endpointCall{
-			path: fmt.Sprintf("/library/metadata/%s/addetect", ratingKey),
-		})
-	}
-	if len(calls) == 0 {
-		calls = append(calls, endpointCall{
-			path:     fmt.Sprintf("/library/metadata/%s/analyze?deep=1", ratingKey),
-			required: true,
-		})
-	}
-
+	var failures []error
 	lastStatus := http.StatusOK
-	var firstErr error
-	for _, call := range calls {
-		st, err := c.doJSON(ctx, http.MethodPut, call.path, nil)
-		if err != nil {
-			// Sub-endpoints like /intro or /addetect may return 400/404 on item types where they don't apply (e.g. movies or tracks).
-			if call.required && firstErr == nil {
-				firstErr = err
-				lastStatus = st
-			}
+	for _, call := range endpoints {
+		if !trigSet[call.trigger] {
 			continue
 		}
-		lastStatus = st
+		status, err := c.doJSON(ctx, http.MethodPut, "/library/metadata/"+url.PathEscape(ratingKey)+"/"+call.endpoint, nil)
+		if err != nil {
+			failures = append(failures, fmt.Errorf("%s: %w", call.trigger, err))
+			if ctx.Err() != nil {
+				break
+			}
+		}
+		lastStatus = status
 	}
-	return lastStatus, firstErr
+	return lastStatus, errors.Join(failures...)
 }
 
 func (c *Client) Activities(ctx context.Context) ([]media.ActivityInfo, error) {

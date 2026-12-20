@@ -1,0 +1,193 @@
+package engine
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/fabsau/sweeparr/internal/config"
+	"github.com/fabsau/sweeparr/internal/db"
+)
+
+// seasonFingerprint builds a deterministic, order-independent SHA-256 over the
+// season's known member metadata identities (rating keys, part keys/paths/sizes,
+// and upload identities). It never opens media files to hash contents.
+func seasonFingerprint(members []db.MediaItem, extraJobs []db.UploadJob) string {
+	jobIDs := make(map[string][]string)
+	for _, j := range extraJobs {
+		if j.Identity != "" {
+			jobIDs[j.ItemKey] = append(jobIDs[j.ItemKey], j.Identity)
+		}
+	}
+	lines := make([]string, 0, len(members))
+	seen := make(map[string]struct{}, len(members))
+	for _, m := range members {
+		key := m.Key
+		if key == "" {
+			key = m.Library + ":" + m.RatingKey
+		}
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		partTokens := make([]string, 0, len(m.FileParts))
+		for _, fp := range m.FileParts {
+			partTokens = append(partTokens, fmt.Sprintf("%s|%s|%d", fp.Key, fp.Path, fp.Size))
+		}
+		if len(partTokens) == 0 && len(m.Parts) > 0 {
+			partTokens = append(partTokens, m.Parts...)
+		}
+		sort.Strings(partTokens)
+		ids := slices.Clone(jobIDs[key])
+		sort.Strings(ids)
+		lines = append(lines, fmt.Sprintf("%s|%s|%s|%s", m.RatingKey, m.SeasonKey, strings.Join(partTokens, ","), strings.Join(ids, ",")))
+	}
+	sort.Strings(lines)
+	sum := sha256.Sum256([]byte(strings.Join(lines, "\n")))
+	return fmt.Sprintf("%x", sum)
+}
+
+type seasonIntroDecision struct {
+	ready       bool
+	deferFor    int64
+	reason      string
+	noMatch     bool
+	fingerprint string
+	batch       *db.SeasonAnalysisBatch
+}
+
+// evaluateSeasonIntro coordinates intro detection per (server, library, season_key).
+// Missing season keys never group unrelated episodes or shows.
+func (w *ServerWorker) evaluateSeasonIntro(current *db.MediaItem, cfg config.ScannerConfig, jobs []db.UploadJob, now time.Time) (seasonIntroDecision, error) {
+	if current.SeasonKey == "" {
+		return seasonIntroDecision{ready: true}, nil
+	}
+	members, err := w.db.SeasonMembers(w.rec.ID, current.Library, current.SeasonKey)
+	if err != nil {
+		return seasonIntroDecision{}, err
+	}
+	// Ensure the freshly inspected current episode replaces any older DB row in the fingerprint.
+	replaced := false
+	for i := range members {
+		if members[i].Key == current.Key {
+			members[i] = *current
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		members = append(members, *current)
+	}
+	fp := seasonFingerprint(members, jobs)
+	batch, err := w.db.GetSeasonBatch(w.rec.ID, current.Library, current.SeasonKey)
+	if err != nil {
+		return seasonIntroDecision{}, err
+	}
+	nowUnix := now.Unix()
+	quietSec := int64(w.seasonQuietWindow / time.Second)
+	maxWaitSec := int64(w.seasonMaxWait / time.Second)
+	if maxWaitSec < quietSec {
+		maxWaitSec = quietSec
+	}
+
+	if batch == nil {
+		b := db.SeasonAnalysisBatch{
+			ServerID:     w.rec.ID,
+			Library:      current.Library,
+			SeasonKey:    current.SeasonKey,
+			Fingerprint:  fp,
+			FirstSeenAt:  nowUnix,
+			LastChangeAt: nowUnix,
+			QuietUntil:   nowUnix + quietSec,
+			MaxWaitUntil: nowUnix + maxWaitSec,
+		}
+		if err := w.db.UpsertSeasonBatch(b); err != nil {
+			return seasonIntroDecision{}, err
+		}
+		if quietSec > 0 && nowUnix < b.QuietUntil {
+			return seasonIntroDecision{
+				ready:       false,
+				deferFor:    max(1, min(30, b.QuietUntil-nowUnix)),
+				reason:      "Coalescing season intro batch",
+				fingerprint: fp,
+				batch:       &b,
+			}, nil
+		}
+		return seasonIntroDecision{ready: true, fingerprint: fp, batch: &b}, nil
+	}
+
+	// Active operation for this season: coalesce membership changes into one follow-up.
+	if batch.ActiveOperationID != "" {
+		if batch.Fingerprint != fp && batch.PendingFingerprint != fp {
+			batch.PendingFingerprint = fp
+			batch.LastChangeAt = nowUnix
+			_ = w.db.UpsertSeasonBatch(*batch)
+		}
+		return seasonIntroDecision{
+			ready:       false,
+			deferFor:    30,
+			reason:      "Season intro analysis already in progress",
+			fingerprint: fp,
+			batch:       batch,
+		}, nil
+	}
+
+	// Membership or file version changed: invalidate stale exhaustion/attempts.
+	if batch.Fingerprint != fp {
+		hadRun := batch.LastRequestedAt > 0 || batch.Exhausted
+		batch.Fingerprint = fp
+		batch.PendingFingerprint = ""
+		batch.Exhausted = false
+		batch.ExhaustedFingerprint = ""
+		batch.Attempts = 0
+		batch.NextRetryAt = 0
+		batch.LastError = ""
+		batch.LastChangeAt = nowUnix
+		if hadRun || batch.FirstSeenAt == 0 {
+			batch.FirstSeenAt = nowUnix
+			batch.MaxWaitUntil = nowUnix + maxWaitSec
+		}
+		batch.QuietUntil = min(nowUnix+quietSec, batch.MaxWaitUntil)
+		if err := w.db.UpsertSeasonBatch(*batch); err != nil {
+			return seasonIntroDecision{}, err
+		}
+	}
+
+	if batch.Exhausted && batch.ExhaustedFingerprint == fp {
+		reason := "no_match: intro detection produced no match for unchanged season"
+		if batch.LastError != "" {
+			reason = batch.LastError
+		}
+		return seasonIntroDecision{
+			noMatch:     true,
+			reason:      reason,
+			fingerprint: fp,
+			batch:       batch,
+		}, nil
+	}
+
+	if quietSec > 0 && nowUnix < batch.QuietUntil && nowUnix < batch.MaxWaitUntil {
+		return seasonIntroDecision{
+			ready:       false,
+			deferFor:    max(1, min(30, batch.QuietUntil-nowUnix)),
+			reason:      "Coalescing season intro batch",
+			fingerprint: fp,
+			batch:       batch,
+		}, nil
+	}
+
+	if batch.NextRetryAt > nowUnix {
+		return seasonIntroDecision{
+			ready:       false,
+			deferFor:    max(1, min(300, batch.NextRetryAt-nowUnix)),
+			reason:      "Awaiting season intro retry backoff",
+			fingerprint: fp,
+			batch:       batch,
+		}, nil
+	}
+
+	return seasonIntroDecision{ready: true, fingerprint: fp, batch: batch}, nil
+}

@@ -11,7 +11,7 @@ RUN npm run build
 FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS go-build
 ARG TARGETOS
 ARG TARGETARCH
-ARG VERSION=0.9.4-dev
+ARG VERSION=0.9.5-dev
 ARG COMMIT=""
 ARG BUILD_DATE=""
 WORKDIR /src
@@ -33,7 +33,7 @@ FROM scratch AS binary-check
 COPY --from=go-build /out/sweeparr /sweeparr
 
 FROM alpine:3.24
-ARG VERSION=0.9.4-dev
+ARG VERSION=0.9.5-dev
 ARG COMMIT=""
 ARG BUILD_DATE=""
 
@@ -51,18 +51,19 @@ RUN apk upgrade --no-cache \
     && apk add --no-cache ca-certificates su-exec \
     && addgroup -S -g 1000 sweeparr \
     && adduser -S -u 1000 -G sweeparr sweeparr \
-    && mkdir -p /state \
-    && chown sweeparr:sweeparr /state
+    && mkdir -p /data \
+    && chown sweeparr:sweeparr /data
 
 WORKDIR /app
 COPY --link --chmod=0755 --from=go-build /out/sweeparr /app/sweeparr
 COPY --link --chmod=0755 docker-entrypoint.sh /app/entrypoint.sh
 
 ENV SWEEPARR_PORT=8080 \
-    SWEEPARR_STATE_DIR=/state \
+    SWEEPARR_DATA_DIR=/data \
     PUID=1000 \
     PGID=1000
 
+VOLUME ["/data"]
 EXPOSE 8080
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \

@@ -14,6 +14,7 @@ import (
 
 type mockMediaAdapter struct {
 	mu               sync.Mutex
+	blockInspect     bool
 	sections         []media.Section
 	items            []db.MediaItem
 	activities       []media.ActivityInfo
@@ -56,7 +57,11 @@ func (m *mockMediaAdapter) ListSectionItems(_ context.Context, sec media.Section
 	}
 	return out[start:end], len(out), nil
 }
-func (m *mockMediaAdapter) InspectItem(_ context.Context, rk, _ string) (*db.MediaItem, error) {
+func (m *mockMediaAdapter) InspectItem(ctx context.Context, rk, _ string) (*db.MediaItem, error) {
+	if m.blockInspect {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.inspectOverrides != nil {
@@ -122,12 +127,12 @@ func newTestWorker(t testing.TB, adapter media.Adapter, cfg config.ScannerConfig
 	if err := database.UpsertServer(rec); err != nil {
 		t.Fatalf("UpsertServer: %v", err)
 	}
-	wk := newServerWorker(database, rec, adapter, false)
+	wk := newServerWorker(database, rec, adapter)
 	return wk, database
 }
 
 func TestInterruptDoesNotRecordFailureAndPauses(t *testing.T) {
-	adapter := &mockMediaAdapter{
+	adapter := &mockMediaAdapter{blockInspect: true,
 		activities: []media.ActivityInfo{
 			{UUID: "u-cancel", Type: "library.refresh.items", Title: "Scanning", Cancellable: true, Progress: 50},
 			{UUID: "u-nocancel", Type: "media.generate.loudness", Title: "Loudness", Subtitle: "Inception", Cancellable: false, Progress: -1},
@@ -161,8 +166,8 @@ func TestInterruptDoesNotRecordFailureAndPauses(t *testing.T) {
 	}
 
 	cancelled, nonCancellable, interrupted := wk.CancelAllActivities(context.Background())
-	if cancelled != 1 || nonCancellable != 1 || !interrupted {
-		t.Fatalf("expected cancelled=1 nonCancellable=1 interrupted=true, got %d/%d/%v", cancelled, nonCancellable, interrupted)
+	if cancelled != 0 || nonCancellable != 2 || !interrupted || len(adapter.cancelledUUIDs) != 0 {
+		t.Fatalf("external Plex activities must never be cancelled; expected 0/2/true, got %d/%d/%v uuids=%v", cancelled, nonCancellable, interrupted, adapter.cancelledUUIDs)
 	}
 
 	select {
@@ -186,7 +191,7 @@ func TestInterruptDoesNotRecordFailureAndPauses(t *testing.T) {
 }
 
 func TestBlocklistCurrentPreservesSkippedState(t *testing.T) {
-	adapter := &mockMediaAdapter{
+	adapter := &mockMediaAdapter{blockInspect: true,
 		activities: []media.ActivityInfo{
 			{UUID: "u1", Type: "media.generate.loudness", Subtitle: "Inception", Cancellable: false, Progress: -1},
 		},
@@ -271,7 +276,15 @@ func TestArrAutoscanSeasonCoalescingAndPickup(t *testing.T) {
 	cfg := config.DefaultScannerConfig()
 	cfg.WebhookDebounceSeconds = 30
 	cfg.WebhookPickupWaitSeconds = 2
-	cfg.ArrPathMappings = []config.PathMapping{{Remote: "/data/tv", Local: "/0/series"}}
+	arrCfg := config.DefaultArrConfig()
+	arrCfg.Instances = []config.ArrInstance{{
+		Name:         "Sonarr",
+		Kind:         "sonarr",
+		URL:          "http://sonarr:8989",
+		APIKey:       "key",
+		PathMappings: []config.PathMapping{{Remote: "/data/tv", Local: "/0/series"}},
+	}}
+	cfg.Arr = &arrCfg
 	wk, database := newTestWorker(t, adapter, cfg)
 	wk.work.Go(wk.arrLoop)
 	t.Cleanup(wk.Stop)

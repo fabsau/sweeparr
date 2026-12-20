@@ -47,6 +47,8 @@ func (w *ServerWorker) GetStatus() map[string]any {
 	scanSummary := w.db.GetScanSummary(w.rec.ID)
 	pendingTriggers := w.ListPendingArrTriggers()
 	uploads := w.UploadState()
+	arrState := w.ArrState()
+	analysisSlot, _ := w.db.GetAnalysisReservation(w.rec.ID)
 
 	w.mu.RLock()
 	defer w.mu.RUnlock()
@@ -79,6 +81,13 @@ func (w *ServerWorker) GetStatus() map[string]any {
 	}
 	visibleConfig := w.cfg
 	visibleConfig.Uploads = nil
+	visibleConfig.Arr = nil
+	visibleConfig.PreviewProvider = nil
+	previewProvider := w.cfg.PreviewProvider.Enabled()
+	previewProviderName := config.PreviewProviderPlex
+	if previewProvider {
+		previewProviderName = config.PreviewProviderMPG
+	}
 	return map[string]any{
 		"server": ServerSummary{
 			ID:         w.rec.ID,
@@ -86,7 +95,6 @@ func (w *ServerWorker) GetStatus() map[string]any {
 			Kind:       w.rec.Kind,
 			URL:        w.rec.URL,
 			SSLVerify:  w.rec.SSLVerify,
-			EnvManaged: w.rec.EnvManaged,
 			Enabled:    w.rec.Enabled,
 			Connected:  w.connected,
 			ServerName: w.serverName,
@@ -95,6 +103,7 @@ func (w *ServerWorker) GetStatus() map[string]any {
 		"version":         w.version,
 		"catalog_version": w.catalogVersion,
 		"uploads":         uploads,
+		"arr":             arrState,
 		"daemon": map[string]any{
 			"state":                   daemonState,
 			"detail":                  daemonDetail,
@@ -109,18 +118,24 @@ func (w *ServerWorker) GetStatus() map[string]any {
 			"external_active":         externalActive,
 			"scan_summary":            scanSummary,
 			"pending_triggers":        pendingTriggers,
+			"analysis_slot":           analysisSlot,
+			"preview_provider":        previewProviderName,
 		},
 		"plex": map[string]any{
-			"connected":         w.connected,
-			"server_name":       w.serverName,
-			"version":           w.serverVersion,
-			"error":             w.lastErr,
-			"active_streams":    len(w.sessions),
-			"streams_available": w.connected && w.sessionsKnown,
-			"active_transcodes": transcodes,
-			"sessions":          w.sessions,
-			"activities":        len(w.activities),
-			"activity_list":     w.activities,
+			"connected":             w.connected,
+			"server_name":           w.serverName,
+			"version":               w.serverVersion,
+			"error":                 w.lastErr,
+			"active_streams":        len(w.sessions),
+			"streams_available":     w.connected && w.sessionsKnown,
+			"active_transcodes":     transcodes,
+			"sessions":              w.sessions,
+			"activities":            len(w.activities),
+			"activities_known":      w.activitiesKnown,
+			"activities_error":      w.activitiesErr,
+			"activities_checked_at": w.activitiesCheckedAt,
+			"activity_list":         w.activities,
+			"metadata_latency_ms":   w.metadataLatency, "metadata_checked": w.metadataChecked, "metadata_ok": w.metadataOK,
 		},
 		"drive_budget": map[string]any{
 			"used_bytes":           usedBytes,
@@ -132,10 +147,9 @@ func (w *ServerWorker) GetStatus() map[string]any {
 			"active_parts":         activeParts,
 			"next_release_seconds": nextRel,
 		},
-		"totals":         agg,
-		"libraries":      libs,
-		"config":         visibleConfig,
-		"config_managed": w.configManaged,
+		"totals":    agg,
+		"libraries": libs,
+		"config":    visibleConfig,
 	}
 }
 
@@ -187,15 +201,11 @@ func (w *ServerWorker) TriggerRefresh(full bool) {
 func (w *ServerWorker) TriggerStep() {
 	w.mu.Lock()
 	w.stepReq = true
-	acts := w.activities
 	w.mu.Unlock()
-	for _, a := range acts {
-		if a.Cancellable {
-			ctx, cancel := context.WithTimeout(w.ctx, 5*time.Second)
-			_ = w.adapter.CancelActivity(ctx, a.UUID)
-			cancel()
-		}
-	}
+	// Never cancel Plex activities started outside Sweeparr. Cancel only owned MPG work.
+	ctx, cancel := context.WithTimeout(w.ctx, 5*time.Second)
+	_ = w.cancelOwnedMPGJob(ctx)
+	cancel()
 	w.abortCurrent("skip")
 	w.db.AddEvent(w.rec.ID, "info", "control", "Skip Current requested")
 	w.wake()
@@ -222,23 +232,13 @@ func (w *ServerWorker) IgnoreCurrent() int64 {
 func (w *ServerWorker) UpdateConfig(cfg config.ScannerConfig, allowMediaMappings bool) config.ScannerConfig {
 	clean := config.SanitizeScannerConfig(cfg)
 	w.mu.Lock()
-	if w.configManaged {
-		// Strictly read-only for IaC-managed scanner settings: only GUI display/locale prefs may be updated
-		merged := w.cfg
-		merged.NumberLocale = clean.NumberLocale
-		merged.DateTimeLocale = clean.DateTimeLocale
-		merged.TimeFormat = clean.TimeFormat
-		merged.Theme = clean.Theme
-		merged.AccentColor = clean.AccentColor
-		merged.DefaultPageSize = clean.DefaultPageSize
-		clean = config.SanitizeScannerConfig(merged)
-	} else {
-		clean.Uploads = w.cfg.Uploads
-		clean.Paused = w.cfg.Paused
-		clean.PausedUntil = w.cfg.PausedUntil
-		if !allowMediaMappings {
-			clean.PathMappings = w.cfg.PathMappings
-		}
+	clean.Uploads = w.cfg.Uploads
+	clean.Arr = w.cfg.Arr
+	clean.PreviewProvider = w.cfg.PreviewProvider
+	clean.Paused = w.cfg.Paused
+	clean.PausedUntil = w.cfg.PausedUntil
+	if !allowMediaMappings {
+		clean.PathMappings = w.cfg.PathMappings
 	}
 	w.cfg = clean
 	w.mu.Unlock()
@@ -271,21 +271,16 @@ func (w *ServerWorker) CancelActivity(ctx context.Context, uuid string) error {
 }
 
 func (w *ServerWorker) CancelAllActivities(ctx context.Context) (cancelled int, nonCancellable int, interrupted bool) {
-	// Poll live activities from Plex directly so we don't act on stale cached UUIDs
+	// Poll live activities from Plex for reporting only. Never cancel external Plex work.
 	acts, err := w.adapter.Activities(ctx)
 	if err != nil {
 		w.mu.RLock()
 		acts = w.activities
 		w.mu.RUnlock()
 	}
-	for _, a := range acts {
-		if a.Cancellable {
-			if w.adapter.CancelActivity(ctx, a.UUID) == nil {
-				cancelled++
-			}
-		} else {
-			nonCancellable++
-		}
+	nonCancellable = len(acts)
+	if w.cancelOwnedMPGJob(ctx) {
+		cancelled++
 	}
 	interrupted = w.abortCurrent("interrupt")
 	// Pause the scanner so interrupting doesn't immediately launch the next item
@@ -340,8 +335,8 @@ func (w *ServerWorker) CheckPathAccess(remotePath string, overrideMappings []con
 		page, err := w.db.QueryItems(db.ItemQuery{ServerID: w.rec.ID, Page: 1, PageSize: 20})
 		if err == nil {
 			for _, it := range page.Items {
-				if len(it.Parts) > 0 && it.Parts[0] != "" {
-					remotePath = it.Parts[0]
+				if len(it.FileParts) > 0 && it.FileParts[0].Path != "" {
+					remotePath = it.FileParts[0].Path
 					break
 				}
 			}

@@ -24,8 +24,8 @@ import { api } from "../api";
 import { useLocaleFormat } from "../utils/format";
 import { stripControlChars } from "../utils/sanitize";
 import { ActionMenu } from "../components/ActionMenu";
-import { Checkbox, ConfirmModal, InfoPopover, MultiSelectFilter, SelectMenu } from "../components/Controls";
-import type { APIKeyRecord, LibrarySummary, OIDCSettings, ServerSummary, User } from "../types";
+import { Checkbox, ConfirmModal, InfoPopover, MultiSelectFilter, NumberStepper, SelectMenu } from "../components/Controls";
+import type { APIKeyRecord, LibrarySummary, OIDCSettings, SecuritySettings, ServerSummary, User } from "../types";
 
 interface UserDraft {
   role: "admin" | "operator" | "viewer";
@@ -133,6 +133,18 @@ export function AccessView({
   const [oidcTesting, setOidcTesting] = useState(false);
   const [oidcSaving, setOidcSaving] = useState(false);
 
+  // Admin Session & External Proxy Auth Origins state
+  const [secSaved, setSecSaved] = useState<SecuritySettings>({
+    session_ip_binding: true,
+    session_ttl_hours: 168,
+    update_check_enabled: false,
+    debug_logging: false,
+    external_proxy_auth_origins: [],
+  });
+  const [secDraft, setSecDraft] = useState<SecuritySettings>(secSaved);
+  const [proxyOriginsText, setProxyOriginsText] = useState("");
+  const [secSaving, setSecSaving] = useState(false);
+
   const [confirmAction, setConfirmAction] = useState<{
     open: boolean;
     title: string;
@@ -180,7 +192,7 @@ export function AccessView({
     const k = await api<{ api_keys: APIKeyRecord[] }>("/api/api-keys");
     setApiKeys(k.api_keys || []);
     if (user.role === "admin") {
-      const [u, o] = await Promise.all([
+      const [u, o, s] = await Promise.all([
         api<{ users: User[] }>("/api/users"),
         api<Omit<OIDCSettings, "admin_groups" | "operator_groups" | "viewer_groups"> & {
           admin_groups: string[] | null; operator_groups: string[] | null; viewer_groups: string[] | null;
@@ -190,6 +202,7 @@ export function AccessView({
           operator_groups: value.operator_groups?.join(", ") || "",
           viewer_groups: value.viewer_groups?.join(", ") || "",
         })).catch(() => EMPTY_OIDC),
+        api<SecuritySettings>("/api/admin/security-settings").catch(() => secSaved),
       ]);
       const list = u.users || [];
       setUsers(list);
@@ -201,6 +214,9 @@ export function AccessView({
       setOidcSaved(o);
       setOidcDraft(o);
       setOidcSecret("");
+      setSecSaved(s);
+      setSecDraft(s);
+      setProxyOriginsText((s.external_proxy_auth_origins || []).join("\n"));
     }
     setLoaded(true);setLoadError("");
   }
@@ -208,6 +224,13 @@ export function AccessView({
   useEffect(() => {
     void load().catch((reason:Error)=>setLoadError(reason.message));
   }, [user.id]);
+
+  const parsedProxyOrigins = proxyOriginsText.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const secDirty =
+    user.role === "admin" &&
+    (secDraft.session_ip_binding !== secSaved.session_ip_binding ||
+      secDraft.session_ttl_hours !== secSaved.session_ttl_hours ||
+      JSON.stringify(parsedProxyOrigins) !== JSON.stringify(secSaved.external_proxy_auth_origins || []));
 
   const anyUserDirty = users.some((u) => {
     const d = userDrafts[u.id];
@@ -218,9 +241,9 @@ export function AccessView({
     (JSON.stringify(oidcDraft) !== JSON.stringify(oidcSaved) || oidcSecret.trim() !== "");
 
   useEffect(() => {
-    onDirtyChange?.(anyUserDirty || oidcDirty || policyDirty || ssoPolicyDirty || Boolean(renameKey));
+    onDirtyChange?.(anyUserDirty || oidcDirty || secDirty || policyDirty || ssoPolicyDirty || Boolean(renameKey));
     return () => onDirtyChange?.(false);
-  }, [anyUserDirty, oidcDirty, policyDirty, ssoPolicyDirty, renameKey, onDirtyChange]);
+  }, [anyUserDirty, oidcDirty, secDirty, policyDirty, ssoPolicyDirty, renameKey, onDirtyChange]);
 
   const roleOptions = [
     { value: "viewer", label: t("security.role_viewer") },
@@ -565,6 +588,84 @@ export function AccessView({
         </div>
       )}
 
+      {user.role === "admin" && (
+        <section className="card form-section" aria-label={t("access.session_security_heading")}>
+          <div className="field-label-row">
+            <h3>{t("access.session_security_heading")}</h3>
+            <InfoPopover title={t("access.session_security_heading")} text={t("access.session_security.tip")} />
+          </div>
+          <div className="field-grid">
+            <div className="field">
+              <div className="field-label-row">
+                <label className="small muted">{t("settings.session_duration")}</label>
+                <InfoPopover title={t("settings.session_duration")} text={t("settings.session_duration.tip")} />
+              </div>
+              <NumberStepper
+                ariaLabel={t("settings.session_duration")}
+                min={1}
+                max={8760}
+                disabled={secSaving}
+                value={secDraft.session_ttl_hours}
+                onChange={(session_ttl_hours) => setSecDraft((prev) => ({ ...prev, session_ttl_hours }))}
+              />
+            </div>
+          </div>
+          <div className="switch-row">
+            <Checkbox
+              checked={secDraft.session_ip_binding}
+              disabled={secSaving}
+              onChange={(checked) => setSecDraft((prev) => ({ ...prev, session_ip_binding: checked }))}
+              label={t("settings.session_ip_binding")}
+            />
+            <InfoPopover title={t("settings.session_ip_binding")} text={t("settings.session_ip_binding.tip")} />
+          </div>
+          <label className="field">
+            <span className="field-label-row">
+              {t("access.external_proxy_auth_origins")}
+              <InfoPopover title={t("access.external_proxy_auth_origins")} text={t("access.external_proxy_auth_origins.tip")} />
+            </span>
+            <textarea
+              rows={3}
+              className="mono"
+              disabled={secSaving}
+              placeholder="https://auth.example.com"
+              value={proxyOriginsText}
+              onChange={(e) => setProxyOriginsText(e.target.value)}
+            />
+          </label>
+          <div className="modal-actions">
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={secSaving || !secDirty}
+              onClick={async () => {
+                setSecSaving(true);
+                try {
+                  const saved = await secureApi<SecuritySettings>("/api/admin/security-settings", "PUT", {
+                    external_proxy_auth_origins: parsedProxyOrigins,
+                    session_ip_binding: secDraft.session_ip_binding,
+                    session_ttl_hours: secDraft.session_ttl_hours,
+                    update_check_enabled: secSaved.update_check_enabled,
+                    debug_logging: secSaved.debug_logging,
+                  });
+                  setSecSaved(saved);
+                  setSecDraft(saved);
+                  setProxyOriginsText((saved.external_proxy_auth_origins || []).join("\n"));
+                  toast(t("settings.saved"));
+                } catch (err) {
+                  toast((err as Error).message);
+                } finally {
+                  setSecSaving(false);
+                }
+              }}
+            >
+              <Save size={13} aria-hidden="true" />
+              <span>{t("settings.save")}</span>
+            </button>
+          </div>
+        </section>
+      )}
+
       {user.role === "admin" && <AuthenticationPolicyPanel user={user} demoMode={demoMode} onDirtyChange={setPolicyDirty} toast={toast} />}
 
       {/* API Keys */}
@@ -843,7 +944,6 @@ export function AccessView({
             <span className="field-label-row">
               <Checkbox
                 checked={oidcDraft.enabled}
-                disabled={oidcDraft.env_managed}
                 onChange={(checked) => setOidcDraft({ ...oidcDraft, enabled: checked })}
                 label={t("access.oidc_enable")}
               />
@@ -852,20 +952,21 @@ export function AccessView({
             <span className="field-label-row">
               <Checkbox
                 checked={oidcDraft.auto_create}
-                disabled={oidcDraft.env_managed}
                 onChange={(checked) => setOidcDraft({ ...oidcDraft, auto_create: checked })}
                 label={t("access.oidc_auto_create")}
               />
               <InfoPopover title={t("access.oidc_auto_create")} text={t("access.oidc_auto_create.tip")} />
             </span>
             <span className="field-label-row">
-              <Checkbox checked={oidcDraft.email_matching} disabled={oidcDraft.env_managed}
-                onChange={(checked)=>setOidcDraft({...oidcDraft,email_matching:checked})} label={t("access.oidc_email_matching")} />
+              <Checkbox
+                checked={oidcDraft.email_matching}
+                onChange={(checked) => setOidcDraft({ ...oidcDraft, email_matching: checked })}
+                label={t("access.oidc_email_matching")}
+              />
               <InfoPopover title={t("access.oidc_email_matching")} text={t("access.oidc_email_matching.tip")} />
             </span>
           </div>
 
-          {oidcDraft.env_managed && <InfoPopover title={t("access.oidc_heading")} text={t("access.oidc_managed.tip")} />}
           <div className="field-grid">
             <div className="field">
               <div className="field-label-row">
@@ -874,7 +975,6 @@ export function AccessView({
               </div>
               <input
                 id="oidc-issuer"
-                readOnly={oidcDraft.env_managed}
                 placeholder="https://auth.example.com/application/o/sweeparr/"
                 value={oidcDraft.issuer}
                 onChange={(e) => setOidcDraft({ ...oidcDraft, issuer: e.target.value })}
@@ -900,7 +1000,6 @@ export function AccessView({
               </div>
               <input
                 id="oidc-client-id"
-                readOnly={oidcDraft.env_managed}
                 value={oidcDraft.client_id}
                 onChange={(e) => setOidcDraft({ ...oidcDraft, client_id: e.target.value })}
               />
@@ -908,11 +1007,10 @@ export function AccessView({
             <div className="field">
               <div className="field-label-row">
                 <label className="small muted" htmlFor="oidc-client-secret">{t("access.oidc_client_secret")}</label>
-                <InfoPopover title={t("access.oidc_client_secret")} text={t("access.oidc_client_secret.tip")} />
+                <InfoPopover title={t("access.oidc_client_secret")} text={`${t("access.oidc_client_secret.tip")} ${t("settings.url_change_secret_hint")}`} />
               </div>
               <input
                 id="oidc-client-secret"
-                readOnly={oidcDraft.env_managed}
                 autoComplete="off" type="password"
                 placeholder={oidcDraft.has_client_secret ? t("access.oidc_secret_saved") : ""}
                 value={oidcSecret}
@@ -926,7 +1024,6 @@ export function AccessView({
               </div>
               <input
                 id="oidc-groups-claim"
-                readOnly={oidcDraft.env_managed}
                 placeholder="groups"
                 value={oidcDraft.groups_claim}
                 onChange={(e) => setOidcDraft({ ...oidcDraft, groups_claim: e.target.value })}
@@ -939,7 +1036,6 @@ export function AccessView({
               </div>
               <input
                 id="oidc-admin-groups"
-                readOnly={oidcDraft.env_managed}
                 placeholder="sweeparr-admins"
                 value={oidcDraft.admin_groups}
                 onChange={(e) => setOidcDraft({ ...oidcDraft, admin_groups: e.target.value })}
@@ -952,7 +1048,6 @@ export function AccessView({
               </div>
               <input
                 id="oidc-op-groups"
-                readOnly={oidcDraft.env_managed}
                 placeholder="sweeparr-operators"
                 value={oidcDraft.operator_groups}
                 onChange={(e) => setOidcDraft({ ...oidcDraft, operator_groups: e.target.value })}
@@ -965,7 +1060,6 @@ export function AccessView({
               </div>
               <input
                 id="oidc-viewer-groups"
-                readOnly={oidcDraft.env_managed}
                 placeholder="sweeparr-viewers"
                 value={oidcDraft.viewer_groups}
                 onChange={(e) => setOidcDraft({ ...oidcDraft, viewer_groups: e.target.value })}
@@ -995,7 +1089,7 @@ export function AccessView({
               <button
                 type="button"
                 className="btn btn-sm btn-primary"
-                disabled={oidcDraft.env_managed || oidcSaving || !oidcDirty}
+                disabled={oidcSaving || !oidcDirty}
                 onClick={async () => {
                   setOidcSaving(true);
                   try {

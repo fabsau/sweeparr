@@ -5,7 +5,8 @@ func addActivitySchemas(spec, paths, serverID map[string]any) {
 	integer := schemaType("integer")
 	text := schemaType("string")
 	schemas["MediaTransferState"] = schemaObject(map[string]apiSchema{"total": integer, "completed": integer, "waiting": integer, "queued": integer, "running": integer, "retrying": integer, "failed": integer, "bytes": integer, "completed_bytes": integer, "retry_at": integer}, "status")
-	schemas["TransferJob"] = apiSchema{"type": "object", "properties": map[string]any{"id": integer, "item_key": text, "account": text, "kind": text, "title": text, "library": text, "path": text, "status": text, "bytes": integer, "attempts": integer, "next_at": integer, "finished_at": integer, "created_at": integer, "error": text, "can_retry": schemaType("boolean"), "task": schemaRef("TransferTask")}, "required": []string{"id", "kind", "title", "library", "path", "status", "bytes", "attempts", "created_at", "can_retry"}}
+	schemas["CapabilityReport"] = schemaObject(map[string]apiSchema{"checked": integer, "verified": integer, "requested": integer, "attempts": integer, "next": integer}, "name", "state", "error")
+	schemas["TransferJob"] = apiSchema{"type": "object", "properties": map[string]any{"evidence": schemaArray(schemaRef("CapabilityReport")), "id": integer, "item_key": text, "account": text, "kind": text, "title": text, "library": text, "path": text, "status": text, "bytes": integer, "attempts": integer, "next_at": integer, "finished_at": integer, "created_at": integer, "error": text, "can_retry": schemaType("boolean"), "task": schemaRef("TransferTask")}, "required": []string{"id", "kind", "title", "library", "path", "status", "bytes", "attempts", "created_at", "can_retry"}}
 	schemas["TransferJobPage"] = schemaObject(map[string]apiSchema{"items": schemaArray(schemaRef("TransferJob")), "total": integer})
 	for _, entry := range []struct{ path, name, list string }{{"items", "CatalogItem", "items"}, {"groups", "CatalogGroup", "groups"}} {
 		schemas[entry.name] = apiSchema{"type": "object", "properties": map[string]any{"transfer": schemaRef("MediaTransferState")}, "additionalProperties": true}
@@ -28,7 +29,7 @@ func addActivitySchemas(spec, paths, serverID map[string]any) {
 	schemas["ActivityRow"] = schemaObject(map[string]apiSchema{"record_id": integer, "bytes": integer, "time": integer, "next_at": integer, "priority": integer, "duration_ms": integer, "parent_index": integer, "item_index": integer, "can_retry": schemaType("boolean"), "added_caps": apiSchema{"type": "array", "items": text}, "missing_caps": apiSchema{"type": "array", "items": text}}, "id", "operation", "item_key", "title", "library", "kind", "grandparent_title", "parent_title", "status", "detail", "actor")
 	schemas["ActivityPage"] = schemaObject(map[string]apiSchema{"items": apiSchema{"type": "array", "items": schemaRef("ActivityRow")}, "total": integer, "total_pages": integer})
 	parameters := []map[string]any{serverID}
-	for _, name := range []string{"view", "search", "status", "operation", "library", "capability", "sort", "since", "column_title", "column_actor", "selection", "page", "page_size"} {
+	for _, name := range []string{"view", "item_key", "search", "status", "operation", "library", "capability", "sort", "since", "column_title", "column_actor", "selection", "page", "page_size"} {
 		parameters = append(parameters, map[string]any{"name": name, "in": "query", "schema": text})
 	}
 	paths["/api/servers/{serverID}/activity/operations"] = map[string]any{"get": map[string]any{"summary": "Read the combined analysis and transfer queue or history", "parameters": parameters, "responses": map[string]any{"200": jsonResponse("Matching operations", schemaRef("ActivityPage"))}}}

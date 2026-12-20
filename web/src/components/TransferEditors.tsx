@@ -61,7 +61,7 @@ export function TaskEditor({tasks, disabled, onChange}: {tasks:Task[]; disabled:
         <TextField label={t("transfers.task_name")} value={task.name} disabled={disabled} onChange={(name)=>patch(index,{name})} />
         <label className="field"><span>{t("upload.operation")}</span><SelectMenu ariaLabel={t("upload.operation")} value={task.kind} disabled={disabled}
           options={["replication","move","whiteout"].map((value)=>({value,label:t(`upload.kind.${value}`)}))}
-          onChange={(kind)=>patch(index,{kind,mirror:false,allow_tree_deletes:false,marker_dir:"",source:{remote:"",prefix:""}})} /></label>
+          onChange={(kind)=>patch(index,{kind,mirror:false,allow_unanalyzed_media:false,allow_tree_deletes:false,marker_dir:"",source:{remote:"",prefix:""}})} /></label>
         <label className="field"><span className="field-label-row">{t("transfers.every_minutes")}<InfoPopover text={t("transfers.interval_help")} /></span>
           <NumberStepper value={task.every_minutes} min={0} max={43200} step={15} disabled={disabled} ariaLabel={t("transfers.every_minutes")} onChange={(every_minutes)=>patch(index,{every_minutes})} /></label>
         <label className="field"><span className="field-label-row">{t("transfers.delete_limit")}<InfoPopover text={t("transfers.delete_limit_help")} /></span>
@@ -82,13 +82,14 @@ export function TaskEditor({tasks, disabled, onChange}: {tasks:Task[]; disabled:
       <button type="button" className="btn btn-sm" disabled={(task.targets?.length || 0)>=(task.kind === "move" ? 1 : 8)} onClick={()=>patch(index,{targets:[...(task.targets || []),{remote:"",prefix:""}]})}><Plus size={14} />{t("transfers.add_target")}</button>
       <div className="action-group transfer-flags">
         <Checkbox checked={task.dry_run} disabled={disabled} onChange={(dry_run)=>patch(index,{dry_run})} label={t("settings.dry_run")} />
+        {task.kind === "move" && <Checkbox checked={Boolean(task.allow_unanalyzed_media)} disabled={disabled} onChange={(allow_unanalyzed_media)=>patch(index,{allow_unanalyzed_media})} label={t("transfers.allow_unanalyzed_media")} />}
         {task.kind === "replication" ? <Checkbox checked={task.mirror} disabled={disabled} onChange={(mirror)=>patch(index,{mirror})} label={t("transfers.mirror")} /> : task.kind === "whiteout" &&
           <Checkbox checked={task.allow_tree_deletes} disabled={disabled} onChange={(allow_tree_deletes)=>patch(index,{allow_tree_deletes})} label={t("transfers.tree_deletes")} />}
       </div>
       <div className="modal-actions"><button type="button" className="btn btn-sm btn-danger" onClick={()=>onChange(tasks.filter((_,pos)=>pos!==index))}><Trash2 size={14} />{t("queue.remove")}</button></div>
     </fieldset>)}
     <div className="modal-actions"><button type="button" className="btn btn-sm" disabled={disabled || tasks.length>=16}
-      onClick={()=>onChange([...tasks,{name:"",kind:"replication",source:{remote:"",prefix:""},targets:[{remote:"",prefix:""}],marker_dir:"",every_minutes:0,max_deletes:100,mirror:false,dry_run:true,allow_tree_deletes:false,rclone_options:{},exclude:[]}])}><Plus size={14} />{t("transfers.add_task")}</button></div>
+      onClick={()=>onChange([...tasks,{name:"",kind:"replication",source:{remote:"",prefix:""},targets:[{remote:"",prefix:""}],marker_dir:"",every_minutes:0,max_deletes:100,mirror:false,dry_run:true,allow_unanalyzed_media:false,allow_tree_deletes:false,rclone_options:{},exclude:[]}])}><Plus size={14} />{t("transfers.add_task")}</button></div>
   </div>;
 }
 

@@ -8,12 +8,15 @@ vi.mock("react-i18next",()=>({useTranslation:()=>({t:(key:string)=>key,i18n:{res
 const state:NonNullable<MediaItem["transfer"]>={status:"retry",total:3,completed:1,queued:1,waiting:0,running:0,retrying:1,failed:0,bytes:600,completed_bytes:100,retry_at:2000000000};
 describe("Overview media transfer details",()=>{
  it("shows all file states and retries a verified job without leaving Overview",async()=>{
-  vi.mocked(serverApi).mockImplementation(async(_server,path,method)=>method==="POST"?{}:{items:[{id:7,item_key:"movie",kind:"upload",title:"Movie",path:"/media/part-2.mkv",status:"retry",bytes:300,attempts:2,created_at:100,next_at:2000000000,error:"Remote unavailable",can_retry:true}],total:1});
+  vi.mocked(serverApi).mockImplementation(async(_server,path,method)=>method==="POST"?{}:{items:[{id:7,evidence:[{name:"credits",state:"failed",requested:123,next:2000000000,checked:234,attempts:3,error:"Detection failed"}],item_key:"movie",kind:"upload",title:"Movie",path:"/media/part-2.mkv",status:"retry",bytes:300,attempts:2,created_at:100,next_at:2000000000,error:"Remote unavailable",can_retry:true}],total:1});
   const changed=vi.fn();render(<MediaTransferStatus state={state} serverId="server" itemKey="movie" canScan onChanged={changed}/>);
   expect(screen.getByText("1/3")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button",{name:/^transfers.media_files/}));
   const popup=screen.getByRole("dialog",{name:"transfers.media_files"});
   expect(await within(popup).findByText("/media/part-2.mkv")).toBeInTheDocument();
+  fireEvent.click(within(popup).getByText("evidence.title"));
+  expect(within(popup).getByText("cap.credits")).toBeInTheDocument();
+  expect(within(popup).getByText("Detection failed")).toBeInTheDocument();
   expect(within(popup).getByText("Remote unavailable")).toBeInTheDocument();
   fireEvent.click(within(popup).getByRole("button",{name:"explorer.retry"}));
   await waitFor(()=>expect(serverApi).toHaveBeenCalledWith("server","/uploads/7/retry","POST"));

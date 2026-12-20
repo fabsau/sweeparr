@@ -104,7 +104,6 @@ func (d *DB) migrate() error {
 			url TEXT NOT NULL,
 			token_enc TEXT NOT NULL DEFAULT '',
 			ssl_verify INTEGER NOT NULL DEFAULT 1,
-			env_managed INTEGER NOT NULL DEFAULT 0,
 			enabled INTEGER NOT NULL DEFAULT 1,
 			config_json TEXT NOT NULL,
 			created_at INTEGER NOT NULL
@@ -122,6 +121,7 @@ func (d *DB) migrate() error {
 			item_index INTEGER NOT NULL DEFAULT 0,
 			bytes INTEGER NOT NULL DEFAULT 0,
 			parts_json TEXT NOT NULL DEFAULT '[]',
+			file_parts_json TEXT NOT NULL DEFAULT '[]',
 			missing_json TEXT NOT NULL DEFAULT '[]',
 			miss_loudness INTEGER NOT NULL DEFAULT 0,
 			miss_voice INTEGER NOT NULL DEFAULT 0,
@@ -146,6 +146,18 @@ func (d *DB) migrate() error {
 		`CREATE INDEX IF NOT EXISTS idx_items_server_prio ON items(server_id, priority_pos);`,
 		`CREATE INDEX IF NOT EXISTS idx_items_server_next ON items(server_id, skipped, status, next_retry_at, priority_pos);`,
 		`CREATE INDEX IF NOT EXISTS idx_items_server_group ON items(server_id, library, grandparent_title, parent_title);`,
+		`CREATE TABLE IF NOT EXISTS analysis_progress (
+ server_id TEXT NOT NULL,item_key TEXT NOT NULL, state TEXT NOT NULL,
+ PRIMARY KEY(server_id,item_key), FOREIGN KEY(server_id,item_key) REFERENCES items(server_id,item_key) ON DELETE CASCADE
+ );`,
+		`CREATE TABLE IF NOT EXISTS chapterless_parts (
+ server_id TEXT NOT NULL,item_key TEXT NOT NULL,parts_json TEXT NOT NULL,
+ PRIMARY KEY(server_id,item_key), FOREIGN KEY(server_id,item_key) REFERENCES items(server_id,item_key) ON DELETE CASCADE
+ );`,
+		`CREATE TABLE IF NOT EXISTS import_observations (
+ server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE, path TEXT NOT NULL, identity TEXT NOT NULL, observed_at INTEGER NOT NULL,
+ PRIMARY KEY(server_id,path)
+ );`,
 		`CREATE TABLE IF NOT EXISTS upload_jobs (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
@@ -157,6 +169,8 @@ func (d *DB) migrate() error {
 			identity TEXT NOT NULL,
 			status TEXT NOT NULL,
 			scan_verified INTEGER NOT NULL DEFAULT 0,
+			analysis_verified INTEGER NOT NULL DEFAULT 0,
+			verified_part_key TEXT NOT NULL DEFAULT '',
 			bytes INTEGER NOT NULL,
 			attempts INTEGER NOT NULL DEFAULT 0,
 			next_at INTEGER NOT NULL DEFAULT 0,
@@ -239,6 +253,140 @@ func (d *DB) migrate() error {
 			value TEXT NOT NULL DEFAULT ''
 		);`,
 		`CREATE INDEX IF NOT EXISTS idx_scan_history_server ON scan_history(server_id, id DESC);`,
+		`CREATE TABLE IF NOT EXISTS arr_items (
+			server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+			instance_name TEXT NOT NULL,
+			instance_kind TEXT NOT NULL,
+			external_id INTEGER NOT NULL,
+			series_id INTEGER NOT NULL DEFAULT 0,
+			kind TEXT NOT NULL,
+			library TEXT NOT NULL DEFAULT '',
+			title TEXT NOT NULL,
+			grandparent_title TEXT NOT NULL DEFAULT '',
+			parent_title TEXT NOT NULL DEFAULT '',
+			parent_index INTEGER NOT NULL DEFAULT 0,
+			item_index INTEGER NOT NULL DEFAULT 0,
+			year INTEGER NOT NULL DEFAULT 0,
+			monitored INTEGER NOT NULL DEFAULT 1,
+			has_file INTEGER NOT NULL DEFAULT 0,
+			released INTEGER NOT NULL DEFAULT 1,
+			release_at INTEGER NOT NULL DEFAULT 0,
+			file_path TEXT NOT NULL DEFAULT '',
+			mapped_path TEXT NOT NULL DEFAULT '',
+			plex_item_key TEXT NOT NULL DEFAULT '',
+			quality_profile TEXT NOT NULL DEFAULT '',
+			quality_name TEXT NOT NULL DEFAULT '',
+			upgrade_allowed INTEGER NOT NULL DEFAULT 1,
+			custom_format_score INTEGER NOT NULL DEFAULT 0,
+			cutoff_format_score INTEGER NOT NULL DEFAULT 0,
+			min_format_score INTEGER NOT NULL DEFAULT 0,
+			quality_cutoff_met INTEGER NOT NULL DEFAULT 0,
+			score_cutoff_met INTEGER NOT NULL DEFAULT 0,
+			cutoff_met INTEGER NOT NULL DEFAULT 0,
+			custom_formats_json TEXT NOT NULL DEFAULT '[]',
+			size_bytes INTEGER NOT NULL DEFAULT 0,
+			in_queue INTEGER NOT NULL DEFAULT 0,
+			last_searched_at INTEGER NOT NULL DEFAULT 0,
+			search_count INTEGER NOT NULL DEFAULT 0,
+			last_search_reason TEXT NOT NULL DEFAULT '',
+			updated_at INTEGER NOT NULL DEFAULT 0,
+			PRIMARY KEY (server_id, instance_name, kind, external_id)
+		);`,
+		`CREATE INDEX IF NOT EXISTS idx_arr_items_plex ON arr_items(server_id, plex_item_key) WHERE plex_item_key<>'';`,
+		`CREATE INDEX IF NOT EXISTS idx_arr_items_hunt ON arr_items(server_id, has_file, cutoff_met, monitored, last_searched_at);`,
+		`CREATE INDEX IF NOT EXISTS idx_arr_items_inst ON arr_items(server_id, instance_name, updated_at);`,
+		`CREATE TABLE IF NOT EXISTS arr_queue_strikes (
+			server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+			instance_name TEXT NOT NULL,
+			instance_kind TEXT NOT NULL,
+			queue_id INTEGER NOT NULL,
+			download_id TEXT NOT NULL,
+			title TEXT NOT NULL,
+			protocol TEXT NOT NULL DEFAULT '',
+			download_client TEXT NOT NULL DEFAULT '',
+			tracked_status TEXT NOT NULL DEFAULT '',
+			tracked_state TEXT NOT NULL DEFAULT '',
+			status_message TEXT NOT NULL DEFAULT '',
+			size_bytes INTEGER NOT NULL DEFAULT 0,
+			size_left_bytes INTEGER NOT NULL DEFAULT 0,
+			last_size_left_bytes INTEGER NOT NULL DEFAULT 0,
+			speed_bps INTEGER NOT NULL DEFAULT 0,
+			eta_seconds INTEGER NOT NULL DEFAULT 0,
+			stalled_strikes INTEGER NOT NULL DEFAULT 0,
+			slow_strikes INTEGER NOT NULL DEFAULT 0,
+			import_strikes INTEGER NOT NULL DEFAULT 0,
+			last_strike_reason TEXT NOT NULL DEFAULT '',
+			last_strike_kind TEXT NOT NULL DEFAULT '',
+			ignored INTEGER NOT NULL DEFAULT 0,
+			first_seen_at INTEGER NOT NULL DEFAULT 0,
+			last_checked_at INTEGER NOT NULL DEFAULT 0,
+			last_progress_at INTEGER NOT NULL DEFAULT 0,
+			PRIMARY KEY (server_id, instance_name, download_id)
+		);`,
+		`CREATE INDEX IF NOT EXISTS idx_arr_strikes_server ON arr_queue_strikes(server_id, instance_name, last_checked_at DESC);`,
+		`CREATE TABLE IF NOT EXISTS arr_actions (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+			instance_name TEXT NOT NULL,
+			instance_kind TEXT NOT NULL,
+			action_type TEXT NOT NULL,
+			title TEXT NOT NULL,
+			library TEXT NOT NULL DEFAULT '',
+			status TEXT NOT NULL,
+			detail TEXT NOT NULL DEFAULT '',
+			actor TEXT NOT NULL DEFAULT 'system',
+			created_at INTEGER NOT NULL
+		);`,
+		`CREATE INDEX IF NOT EXISTS idx_arr_actions_server ON arr_actions(server_id, id DESC);`,
+		`CREATE TABLE IF NOT EXISTS analysis_reservations (
+			server_id TEXT PRIMARY KEY REFERENCES servers(id) ON DELETE CASCADE,
+			operation_id TEXT NOT NULL,
+			provider TEXT NOT NULL,
+			capability TEXT NOT NULL,
+			subject_kind TEXT NOT NULL,
+			subject_key TEXT NOT NULL,
+			item_key TEXT NOT NULL,
+			rating_key TEXT NOT NULL,
+			library TEXT NOT NULL,
+			season_key TEXT NOT NULL DEFAULT '',
+			file_version TEXT NOT NULL DEFAULT '',
+			part_key TEXT NOT NULL DEFAULT '',
+			file_path TEXT NOT NULL DEFAULT '',
+			file_identity TEXT NOT NULL DEFAULT '',
+			external_job_id TEXT NOT NULL DEFAULT '',
+			external_job_chain_json TEXT NOT NULL DEFAULT '[]',
+			attempt INTEGER NOT NULL DEFAULT 1,
+			lifecycle TEXT NOT NULL,
+			queue_reason TEXT NOT NULL DEFAULT '',
+			detail TEXT NOT NULL DEFAULT '',
+			reserved_at INTEGER NOT NULL DEFAULT 0,
+			submitted_at INTEGER NOT NULL DEFAULT 0,
+			started_at INTEGER NOT NULL DEFAULT 0,
+			last_seen_at INTEGER NOT NULL DEFAULT 0,
+			start_deadline_at INTEGER NOT NULL DEFAULT 0,
+			complete_deadline_at INTEGER NOT NULL DEFAULT 0,
+			updated_at INTEGER NOT NULL DEFAULT 0
+		);`,
+		`CREATE TABLE IF NOT EXISTS season_analysis_batches (
+			server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+			library TEXT NOT NULL,
+			season_key TEXT NOT NULL,
+			fingerprint TEXT NOT NULL DEFAULT '',
+			pending_fingerprint TEXT NOT NULL DEFAULT '',
+			first_seen_at INTEGER NOT NULL DEFAULT 0,
+			last_change_at INTEGER NOT NULL DEFAULT 0,
+			quiet_until INTEGER NOT NULL DEFAULT 0,
+			max_wait_until INTEGER NOT NULL DEFAULT 0,
+			attempts INTEGER NOT NULL DEFAULT 0,
+			last_requested_at INTEGER NOT NULL DEFAULT 0,
+			next_retry_at INTEGER NOT NULL DEFAULT 0,
+			exhausted INTEGER NOT NULL DEFAULT 0,
+			exhausted_fingerprint TEXT NOT NULL DEFAULT '',
+			active_operation_id TEXT NOT NULL DEFAULT '',
+			last_error TEXT NOT NULL DEFAULT '',
+			updated_at INTEGER NOT NULL DEFAULT 0,
+			PRIMARY KEY (server_id, library, season_key)
+		);`,
 	}
 	for _, s := range stmts {
 		if _, err := d.sql.Exec(s); err != nil {
@@ -263,6 +411,9 @@ func (d *DB) migrate() error {
 	}
 
 	// Idempotent column additions for existing installations
+	_, _ = d.sql.Exec(`ALTER TABLE upload_jobs ADD COLUMN analysis_verified INTEGER NOT NULL DEFAULT 0`)
+	_, _ = d.sql.Exec(`ALTER TABLE upload_jobs ADD COLUMN verified_part_key TEXT NOT NULL DEFAULT ''`)
+	_, _ = d.sql.Exec(`ALTER TABLE items ADD COLUMN file_parts_json TEXT NOT NULL DEFAULT '[]'`)
 	_, _ = d.sql.Exec(`ALTER TABLE api_keys ADD COLUMN allowed_servers_json TEXT NOT NULL DEFAULT '[]'`)
 	_, _ = d.sql.Exec(`ALTER TABLE api_keys ADD COLUMN allowed_libraries_json TEXT NOT NULL DEFAULT '[]'`)
 	_, _ = d.sql.Exec(`ALTER TABLE api_keys ADD COLUMN expires_at INTEGER NOT NULL DEFAULT 0`)
@@ -277,8 +428,12 @@ func (d *DB) migrate() error {
 	_, _ = d.sql.Exec(`ALTER TABLE scan_history ADD COLUMN bytes INTEGER NOT NULL DEFAULT 0`)
 	_, _ = d.sql.Exec(`ALTER TABLE scan_history ADD COLUMN queued_by TEXT NOT NULL DEFAULT ''`)
 	_, _ = d.sql.Exec(`ALTER TABLE scan_history ADD COLUMN queued_reason TEXT NOT NULL DEFAULT ''`)
+	_, _ = d.sql.Exec(`ALTER TABLE upload_jobs ADD COLUMN evidence_json TEXT NOT NULL DEFAULT '[]'`)
+	_, _ = d.sql.Exec(`ALTER TABLE events ADD COLUMN occurrences INTEGER NOT NULL DEFAULT 1`)
 	_, _ = d.sql.Exec(`ALTER TABLE events ADD COLUMN username TEXT NOT NULL DEFAULT ''`)
 	_, _ = d.sql.Exec(`ALTER TABLE library_prefs ADD COLUMN cap_modes_json TEXT NOT NULL DEFAULT '{}'`)
+	_, _ = d.sql.Exec(`ALTER TABLE items ADD COLUMN season_key TEXT NOT NULL DEFAULT ''`)
+	_, _ = d.sql.Exec(`CREATE INDEX IF NOT EXISTS idx_items_server_season ON items(server_id, library, season_key) WHERE season_key<>''`)
 	_, _ = d.sql.Exec(`CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)`)
 	_, _ = d.sql.Exec(`CREATE INDEX IF NOT EXISTS idx_passkeys_user ON webauthn_credentials(user_id)`)
 	_, _ = d.sql.Exec(`CREATE INDEX IF NOT EXISTS idx_api_keys_user ON api_keys(user_id)`)

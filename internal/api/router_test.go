@@ -19,6 +19,7 @@ import (
 	"github.com/fabsau/sweeparr/internal/api"
 	"github.com/fabsau/sweeparr/internal/auth"
 	"github.com/fabsau/sweeparr/internal/config"
+	"github.com/fabsau/sweeparr/internal/crypto"
 	"github.com/fabsau/sweeparr/internal/db"
 	"github.com/fabsau/sweeparr/internal/engine"
 	"github.com/fabsau/sweeparr/internal/media"
@@ -82,17 +83,32 @@ func newTestServer(t *testing.T) (*httptest.Server, *http.Client, *db.DB) {
 		t.Fatal(err)
 	}
 	env := config.EnvConfig{
-		TrustedProxies: proxies,
-		StateDir:       dir,
-		Port:           "8080",
-		PlexName:       "Default",
-		PlexURL:        "https://plex:32400",
-		PlexToken:      "secret-plex-token",
-		PlexSSLVerify:  false,
-		RPID:           "localhost",
-		RPDisplayName:  "Sweeparr",
-		RPOrigins:      []string{"http://localhost"},
-		SessionTTL:     24 * time.Hour,
+		TrustedProxies:  proxies,
+		DataDir:         dir,
+		MasterKey:       [32]byte{1, 2, 3, 4},
+		MasterKeySource: "env",
+		Port:            "8080",
+		RPID:            "localhost",
+		RPDisplayName:   "Sweeparr",
+		RPOrigins:       []string{"http://localhost"},
+		SessionTTL:      24 * time.Hour,
+	}
+	encTok, err := crypto.EncryptSecret(env.MasterKey, crypto.DomainPlex, "server:default:token", "secret-plex-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := database.UpsertServer(db.ServerRecord{
+		ID:        "default",
+		Name:      "Default",
+		Kind:      "plex",
+		URL:       "https://plex:32400",
+		TokenEnc:  encTok,
+		SSLVerify: false,
+		Enabled:   true,
+		Config:    config.DefaultScannerConfig(),
+		CreatedAt: time.Now().Unix(),
+	}); err != nil {
+		t.Fatal(err)
 	}
 	authSvc, err := auth.NewService(database, env)
 	if err != nil {
@@ -683,6 +699,19 @@ func TestMultiServerRBAC(t *testing.T) {
 		t.Fatalf("expected 200 + test=true for Arr Test webhook, got %d %+v", rArrTest.StatusCode, arrTestResp)
 	}
 
+	for _, event := range []string{"Grab", "DownloadFailed", "ImportFailure"} {
+		response := postJSON(t, hookClient, ts.URL+"/api/v1/servers/default/webhooks/arr?api_key="+scopedKeyResp.APIKey, map[string]any{
+			"eventType": event,
+			"series":    map[string]any{"title": "Failed download", "path": "/media/tv/Failed download"},
+		}, nil)
+		var body map[string]any
+		_ = json.NewDecoder(response.Body).Decode(&body)
+		_ = response.Body.Close()
+		if response.StatusCode != http.StatusOK || body["ignored"] != true {
+			t.Fatalf("%s could reach the scanner: HTTP %d %+v", event, response.StatusCode, body)
+		}
+	}
+
 	rArrDeny := postJSON(t, hookClient, ts.URL+"/api/v1/servers/"+srv2ID+"/webhooks/arr?api_key="+scopedKeyResp.APIKey, map[string]any{"eventType": "Download"}, nil)
 	_ = rArrDeny.Body.Close()
 	if rArrDeny.StatusCode != 403 {
@@ -850,5 +879,84 @@ func TestMultiServerRBAC(t *testing.T) {
 			t.Fatalf("export %s failed: err=%v status=%v", ep, err, re)
 		}
 		_ = re.Body.Close()
+	}
+
+	// 12. Global preferences (/api/preferences), Download Clients CRUD/test, Rclone test, and dynamic CSP via /api/admin/security-settings
+	putWithCSFR := func(url string, payload any) *http.Response {
+		b, _ := json.Marshal(payload)
+		req, _ := http.NewRequest(http.MethodPut, url, bytes.NewReader(b))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Requested-With", "sweeparr")
+		resp, err := adminClient.Do(req)
+		if err != nil {
+			t.Fatalf("PUT %s: %v", url, err)
+		}
+		return resp
+	}
+
+	rPrefPut := putWithCSFR(ts.URL+"/api/preferences", map[string]any{
+		"number_locale":     "de-DE",
+		"datetime_locale":   "de-DE",
+		"time_format":       "24h",
+		"default_page_size": 100,
+	})
+	_ = rPrefPut.Body.Close()
+	if rPrefPut.StatusCode != 200 {
+		t.Fatalf("expected 200 PUT /api/preferences, got %d", rPrefPut.StatusCode)
+	}
+	rPrefGet, err := adminClient.Get(ts.URL + "/api/preferences")
+	if err != nil || rPrefGet.StatusCode != 200 {
+		t.Fatalf("expected 200 GET /api/preferences, got %v %d", err, rPrefGet.StatusCode)
+	}
+	var prefBody struct {
+		Preferences config.DisplayPreferences `json:"preferences"`
+	}
+	_ = json.NewDecoder(rPrefGet.Body).Decode(&prefBody)
+	_ = rPrefGet.Body.Close()
+	if prefBody.Preferences.NumberLocale != "de-DE" || prefBody.Preferences.DefaultPageSize != 100 {
+		t.Fatalf("unexpected preferences: %+v", prefBody.Preferences)
+	}
+
+	// Download clients CRUD works via dedicated endpoint even with Transfers disabled
+	rDLPut := putWithCSFR(ts.URL+"/api/servers/default/download-clients", map[string]any{
+		"clients": []map[string]any{{
+			"name":       "qbit-main",
+			"kind":       "qbittorrent",
+			"url":        "http://127.0.0.1:8080",
+			"username":   "admin",
+			"password":   "super-secret",
+			"ssl_verify": false,
+		}},
+	})
+	_ = rDLPut.Body.Close()
+	if rDLPut.StatusCode != 200 {
+		t.Fatalf("expected 200 PUT /download-clients, got %d", rDLPut.StatusCode)
+	}
+	rDLGet, _ := adminClient.Get(ts.URL + "/api/servers/default/download-clients")
+	var dlBody struct {
+		Clients []config.DownloadClient `json:"clients"`
+	}
+	_ = json.NewDecoder(rDLGet.Body).Decode(&dlBody)
+	_ = rDLGet.Body.Close()
+	if len(dlBody.Clients) != 1 || dlBody.Clients[0].Password != "" || !dlBody.Clients[0].HasPassword {
+		t.Fatalf("unexpected download clients GET payload: %+v", dlBody.Clients)
+	}
+
+	// Dynamic CSP update via PUT /api/admin/security-settings
+	rSecPut := putWithCSFR(ts.URL+"/api/admin/security-settings", map[string]any{
+		"external_proxy_auth_origins": []string{"https://auth.example.test"},
+		"session_ip_binding":          false,
+		"session_ttl_hours":           48,
+		"update_check_enabled":        false,
+	})
+	_ = rSecPut.Body.Close()
+	if rSecPut.StatusCode != 200 {
+		t.Fatalf("expected 200 PUT /api/admin/security-settings, got %d", rSecPut.StatusCode)
+	}
+	rHealth, _ := adminClient.Get(ts.URL + "/healthz")
+	_ = rHealth.Body.Close()
+	csp := rHealth.Header.Get("Content-Security-Policy")
+	if !strings.Contains(csp, "https://auth.example.test") {
+		t.Fatalf("expected dynamic CSP to include external proxy origin, got: %s", csp)
 	}
 }

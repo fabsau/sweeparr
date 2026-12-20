@@ -34,6 +34,7 @@ type ActivityRow struct {
 }
 
 type ActivityQuery struct {
+	ItemKey                                                            string
 	ActiveItem                                                         string
 	History                                                            bool
 	Search, Title, Actor, Status, Operation, Library, Capability, Sort string
@@ -62,11 +63,13 @@ func activitySQL(serverID string, q ActivityQuery) (string, []any, string) {
  h.detail,h.bytes,h.finished_at AS time,0 AS next_at,0 AS priority,h.duration_ms,h.queued_by AS actor,h.added_caps_json AS added_caps,h.missing_caps_json AS missing_caps,
  (h.status IN ('retry','exhausted','incomplete') AND EXISTS(SELECT 1 FROM items i WHERE i.server_id=h.server_id AND i.item_key=h.item_key AND i.skipped=0)) AS can_retry
  FROM scan_history h WHERE h.server_id=?`
-		transferWhere = "status IN ('uploaded','failed') AND history_hidden=0"
+		transferWhere = "status IN ('uploaded','failed','no_transfer') AND history_hidden=0"
 	}
 	transfer := `SELECT 'transfer:'||id,kind,id,item_key,title,library,'' AS kind,'' AS grandparent_title,'' AS parent_title,0 AS parent_index,0 AS item_index,
  CASE status WHEN 'waiting_scan' THEN 'waiting' WHEN 'uploading' THEN 'active' WHEN 'uploaded' THEN 'complete' WHEN 'failed' THEN 'failed' ELSE status END,
- error,bytes,CASE WHEN finished_at>0 THEN finished_at ELSE created_at END,next_at,0,0,'system','[]','[]',(scan_verified=1 AND status IN ('retry','failed'))
+ CASE WHEN status='waiting_scan' THEN COALESCE((SELECT NULLIF(last_error,'') FROM items i WHERE i.server_id=upload_jobs.server_id AND i.item_key=upload_jobs.item_key),error) ELSE error END,
+ bytes,CASE WHEN finished_at>0 THEN finished_at ELSE created_at END,next_at,0,0,'system','[]',
+ CASE WHEN status='waiting_scan' THEN COALESCE((SELECT missing_json FROM items i WHERE i.server_id=upload_jobs.server_id AND i.item_key=upload_jobs.item_key),'[]') ELSE '[]' END,(scan_verified=1 AND status IN ('retry','failed'))
  FROM upload_jobs WHERE server_id=? AND ` + transferWhere
 	base := "WITH operations AS (" + analysis + " UNION ALL " + transfer + ") "
 	clauses := []string{"1=1"}
@@ -75,6 +78,10 @@ func activitySQL(serverID string, q ActivityQuery) (string, []any, string) {
 		args = append([]any{q.ActiveItem}, args...)
 	}
 	appendUploadLibraries(&clauses, &args, q.Libraries)
+	if q.ItemKey != "" {
+		clauses = append(clauses, "item_key=?")
+		args = append(args, q.ItemKey)
+	}
 	for _, token := range strings.Fields(q.Search) {
 		clauses = append(clauses, "instr(LOWER(title||' '||grandparent_title||' '||library||' '||operation||' '||detail),LOWER(?))>0")
 		args = append(args, token)
@@ -191,7 +198,7 @@ func (d *DB) ClearActivityHistory(serverID string) error {
 	if _, err = tx.Exec("DELETE FROM scan_history WHERE server_id=?", serverID); err != nil {
 		return err
 	}
-	if _, err = tx.Exec("UPDATE upload_jobs SET history_hidden=1 WHERE server_id=? AND history_hidden=0 AND status IN ('uploaded','failed')", serverID); err != nil {
+	if _, err = tx.Exec("UPDATE upload_jobs SET history_hidden=1 WHERE server_id=? AND history_hidden=0 AND status IN ('uploaded','failed','no_transfer')", serverID); err != nil {
 		return err
 	}
 	return tx.Commit()

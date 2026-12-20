@@ -30,7 +30,7 @@ if [ "$TARGET_UID" -eq 0 ] || [ "$TARGET_GID" -eq 0 ]; then
   exit 1
 fi
 
-STATE_DIR="${SWEEPARR_STATE_DIR:-/state}"
+DATA_DIR="${SWEEPARR_DATA_DIR:-/data}"
 DEMO_MODE="${SWEEPARR_DEMO_MODE:-}"
 for arg in "$@"; do
   case "$arg" in -demo|--demo|-demo=true|--demo=true) DEMO_MODE=true ;; esac
@@ -38,10 +38,10 @@ done
 case "$DEMO_MODE" in
   1|[Tt][Rr][Uu][Ee]) exec su-exec "${TARGET_UID}:${TARGET_GID}" /app/sweeparr "$@" ;;
 esac
-if [ -d "$STATE_DIR" ]; then
-  CUR_OWNER="$(stat -c '%u:%g' "$STATE_DIR" 2>/dev/null || true)"
+if [ -d "$DATA_DIR" ]; then
+  CUR_OWNER="$(stat -c '%u:%g' "$DATA_DIR" 2>/dev/null || true)"
   if [ "$CUR_OWNER" != "${TARGET_UID}:${TARGET_GID}" ]; then
-    chown -R "${TARGET_UID}:${TARGET_GID}" "$STATE_DIR" 2>/dev/null || true
+    chown -R "${TARGET_UID}:${TARGET_GID}" "$DATA_DIR" 2>/dev/null || true
   fi
 fi
 

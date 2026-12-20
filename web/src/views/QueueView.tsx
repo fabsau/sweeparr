@@ -243,6 +243,7 @@ function ActivityRecords({
                 "config",
                 "auth",
                 "upload",
+                "arr",
               ].map((value) => ({ value, label: t(`logs.cat.${value}`) })),
               category,
               setCategory,

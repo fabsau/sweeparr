@@ -68,9 +68,8 @@ type Service struct {
 	db           *db.DB
 	cfg          config.EnvConfig
 	wa           *webauthn.WebAuthn
-	oidcSettings config.EnvConfig
+	oidcSettings OIDCConfig
 	oidcEnabled  bool
-	oidcManaged  bool
 	oidcVer      *oidc.IDTokenVerifier
 	oauthCfg     *oauth2.Config
 
@@ -106,13 +105,7 @@ func NewService(database *db.DB, cfg config.EnvConfig) (*Service, error) {
 	if err := s.initAuthenticationPolicy(); err != nil {
 		return nil, fmt.Errorf("authentication policy: %w", err)
 	}
-	s.oidcManaged = cfg.ConfigManaged || cfg.OIDCEnabled()
-	if cfg.OIDCEnabled() && !cfg.DemoMode {
-		s.oidcSettings, s.oidcEnabled = cfg, true
-		if err := s.applyOIDCConfig(cfg, true, nil); err != nil {
-			slog.Warn("failed to initialize OIDC provider", "error", err)
-		}
-	} else if !cfg.DemoMode && !cfg.ConfigManaged {
+	if !cfg.DemoMode {
 		s.loadStoredOIDC()
 	}
 
@@ -464,7 +457,7 @@ func (s *Service) ConfirmTOTPEnroll(u *db.User, name, code string) (*db.UserMFA,
 	}
 	delete(s.pendingTOTP, u.ID)
 	s.mu.Unlock()
-	enc, err := crypto.Encrypt(s.cfg.MasterKey, secret)
+	enc, err := crypto.EncryptSecret(s.cfg.MasterKey, crypto.DomainTOTP, "user:"+u.ID+":totp", secret)
 	if err != nil {
 		return nil, err
 	}
@@ -496,7 +489,7 @@ func (s *Service) VerifyTOTPCode(u *db.User, code string) bool {
 	mfas, err := s.db.ListUserMFA(u.ID)
 	if err == nil {
 		for _, m := range mfas {
-			secret, err := crypto.Decrypt(s.cfg.MasterKey, m.SecretEnc)
+			secret, err := crypto.DecryptSecret(s.cfg.MasterKey, crypto.DomainTOTP, "user:"+u.ID+":totp", m.SecretEnc)
 			if err != nil {
 				continue
 			}

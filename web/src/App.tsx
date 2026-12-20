@@ -1,19 +1,19 @@
 import { LoadingState } from "./components/LoadingState";
 import { DemoResetButton } from "./components/DemoResetButton";
-import { enableInstalledApp } from "./pwa";
-import { Component, Suspense, lazy, useCallback, useEffect, useState, type MouseEvent, type ReactNode } from "react";
+import { InstallApp } from "./components/InstallApp";
+import { Component, Suspense, lazy, useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Activity,
-  Monitor, Server, ScanLine, Webhook, SlidersHorizontal, ArrowRightLeft, Shield,
+  Plug, ScanLine, SlidersHorizontal, ArrowRightLeft, Shield,
   BookOpen,
   Home,
-  Info,
   Layers,
   LogOut,
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
+  Radar,
   Settings,
   User as UserIcon,
   WifiOff,
@@ -39,22 +39,39 @@ import { AuthGate } from "./components/AuthGate";
 import { LanguageMenu, ServerMenu, ThemeMenu } from "./components/Controls";
 import { ConfirmModal, StreamsModal, SyncModal } from "./components/Modals";
 import { type Lang } from "./i18n";
-import type { AuthStatus, ServerStatus, ServerSummary, VersionInfo, SettingsCategory } from "./types";
+import type { AuthStatus, DisplayPreferences, ServerStatus, ServerSummary, VersionInfo } from "./types";
 const AccessView = lazy(() => import("./views/AccessView").then((module) => ({ default: module.AccessView })));
 const AccountView = lazy(() => import("./views/AccountView").then((module) => ({ default: module.AccountView })));
 const ApiDocsView = lazy(() => import("./views/ApiDocsView").then((module) => ({ default: module.ApiDocsView })));
 const OverviewView = lazy(() => import("./views/OverviewView").then((module) => ({ default: module.OverviewView })));
 const QueueView = lazy(() => import("./views/QueueView").then((module) => ({ default: module.QueueView })));
+const ArrView = lazy(() => import("./views/ArrView").then((module) => ({ default: module.ArrView })));
+const ArrSettingsView = lazy(() => import("./views/ArrSettingsView").then((module) => ({ default: module.ArrSettingsView })));
 const TransferSettingsView = lazy(() => import("./views/TransferSettingsView").then((module) => ({ default: module.TransferSettingsView })));
+const ConnectionsSettingsView = lazy(() => import("./views/ConnectionsSettingsView").then((module) => ({ default: module.ConnectionsSettingsView })));
 const SettingsView = lazy(() => import("./views/SettingsView").then((module) => ({ default: module.SettingsView })));
 
-type View = "overview" | "queue" | "settings" | "transfer-settings" | "access" | "account" | "docs";
+type View =
+  | "overview"
+  | "queue"
+  | "arr"
+  | "settings"
+  | "connections-settings"
+  | "arr-settings"
+  | "transfer-settings"
+  | "access"
+  | "account"
+  | "docs";
 export type ActivityTab = "queue" | "history" | "blocklist" | "logs";
+export type ArrTab = "missing" | "upgrades" | "cleaner" | "history";
 
 const VIEW_PATHS: Record<View, string> = {
   overview: "/overview",
   queue: "/activity/queue",
-  settings: "/settings",
+  arr: "/arr/missing",
+  settings: "/settings/general",
+  "connections-settings": "/settings/connections",
+  "arr-settings": "/settings/arr",
   "transfer-settings": "/settings/transfers",
   access: "/settings/access",
   account: "/account",
@@ -62,22 +79,37 @@ const VIEW_PATHS: Record<View, string> = {
 };
 
 function viewFromPathname(pathname: string): View {
-  const seg = pathname.replace(/^\/+|\/+$/g, "").split("/")[0]?.toLowerCase() || "";
+  const parts = pathname.replace(/^\/+|\/+$/g, "").split("/");
+  const seg = parts[0]?.toLowerCase() || "";
+  const section = parts[1]?.toLowerCase() || "";
   if (seg === "activity") return "queue";
-  const section = pathname.replace(/^\/+|\/+$/g, "").split("/")[1];
-  if (seg === "settings" && section === "transfers") return "transfer-settings";
-  if (seg === "settings" && section === "access") return "access";
-  if (seg === "queue" || seg === "settings" || seg === "access" || seg === "account" || seg === "docs" || seg === "overview") {
+  if (seg === "arr") return "arr";
+  if (seg === "settings") {
+    if (section === "connections" || section === "servers") return "connections-settings";
+    if (section === "arr") return "arr-settings";
+    if (section === "transfers") return "transfer-settings";
+    if (section === "access") return "access";
+    return "settings";
+  }
+  if (seg === "queue" || seg === "access" || seg === "account" || seg === "docs" || seg === "overview") {
     return seg;
   }
   return "overview";
 }
 
-const SETTINGS_ICONS = {display:Monitor,servers:Server,scanner:ScanLine,webhooks:Webhook,system:SlidersHorizontal};
-const SETTINGS_CATEGORIES: SettingsCategory[] = ["display", "servers", "scanner", "webhooks", "system"];
-function settingsCategoryFromPathname(pathname:string):SettingsCategory {
-  const section=pathname.split("/")[2] as SettingsCategory;
-  return SETTINGS_CATEGORIES.includes(section) ? section : "scanner";
+function arrTabFromPathname(pathname: string): ArrTab {
+  const parts = pathname.replace(/^\/+|\/+$/g, "").split("/");
+  const sub = (parts[0]?.toLowerCase() === "arr" ? parts[1] : "")?.toLowerCase() || "";
+  if (sub === "missing" || sub === "upgrades" || sub === "cleaner" || sub === "history") {
+    return sub;
+  }
+  return "missing";
+}
+
+function settingsCategoryFromPathname(pathname: string): "general" | "scanner" {
+  const section = (pathname.replace(/^\/+|\/+$/g, "").split("/")[1] || "").toLowerCase();
+  if (section === "scanner" || section === "webhooks") return "scanner";
+  return "general";
 }
 
 function activityTabFromPathname(pathname: string): ActivityTab {
@@ -92,11 +124,21 @@ function activityTabFromPathname(pathname: string): ActivityTab {
 const VIEW_TITLE_KEYS: Record<View, string> = {
   overview: "nav.overview",
   queue: "nav.queue",
+  arr: "nav.arr",
+  "connections-settings": "settings.category.connections",
+  "arr-settings": "arr.settings.heading",
   "transfer-settings": "transfers.heading",
   settings: "nav.settings",
   access: "nav.access",
   account: "nav.account",
   docs: "nav.docs",
+};
+
+const DEFAULT_PREFS: DisplayPreferences = {
+  number_locale: "en-US",
+  datetime_locale: "de-DE",
+  time_format: "24h",
+  default_page_size: 50,
 };
 
 class ErrorBoundary extends Component<{ children: ReactNode }, { err: string }> {
@@ -134,10 +176,11 @@ function AppInner() {
   const { t, i18n } = useTranslation();
   const lang = ((i18n.resolvedLanguage || i18n.language || "en").slice(0, 2) as Lang) || "en";
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
-  useEffect(() => {
-    if (authStatus?.authenticated) enableInstalledApp();
-  }, [authStatus?.authenticated]);
-  const [settingsCategory,setSettingsCategory] = useState<SettingsCategory>(()=>settingsCategoryFromPathname(window.location.pathname));
+  const settingsTabsRef = useRef<HTMLElement | null>(null);
+  const [settingsCategory, setSettingsCategory] = useState<"general" | "scanner">(() =>
+    settingsCategoryFromPathname(window.location.pathname),
+  );
+  const [displayPrefs, setDisplayPrefs] = useState<DisplayPreferences>(DEFAULT_PREFS);
   const [loadError, setLoadError] = useState("");
   const [isOnline, setIsOnline] = useState(() => (typeof navigator !== "undefined" ? navigator.onLine : true));
   const [servers, setServers] = useState<ServerSummary[]>([]);
@@ -155,6 +198,9 @@ function AppInner() {
   );
   const [activityTab, setActivityTab] = useState<ActivityTab>(() =>
     typeof window !== "undefined" ? activityTabFromPathname(window.location.pathname) : "queue"
+  );
+  const [arrTab, setArrTab] = useState<ArrTab>(() =>
+    typeof window !== "undefined" ? arrTabFromPathname(window.location.pathname) : "missing"
   );
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [versionInfo, setVersionInfo] = useState<VersionInfo | null>(null);
@@ -208,6 +254,23 @@ function AppInner() {
           : "info";
     setToasts((cur) => [...cur.slice(-3), { id, message: msg, tone: explicitTone || inferredTone }]);
   }
+
+  useEffect(() => {
+    if (!["settings", "connections-settings", "arr-settings", "transfer-settings", "access"].includes(view)) return;
+    const nav = settingsTabsRef.current;
+    if (!nav || nav.scrollWidth <= nav.clientWidth) return;
+    const active = nav.querySelector<HTMLElement>(".tab-btn.active");
+    if (!active) return;
+    const target = Math.max(
+      0,
+      Math.min(
+        nav.scrollWidth - nav.clientWidth,
+        active.offsetLeft - (nav.clientWidth - active.offsetWidth) / 2,
+      ),
+    );
+    const reduced = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    nav.scrollTo?.({ left: target, behavior: reduced ? "auto" : "smooth" });
+  }, [view, settingsCategory]);
 
   useEffect(() => {
     const resetAt = authStatus?.demo_credentials?.reset_at;
@@ -277,6 +340,7 @@ function AppInner() {
       setView(viewFromPathname(window.location.pathname));
       setSettingsCategory(settingsCategoryFromPathname(window.location.pathname));
       setActivityTab(activityTabFromPathname(window.location.pathname));
+      setArrTab(arrTabFromPathname(window.location.pathname));
     };
     const onOnline = () => setIsOnline(true);
     const onOffline = () => setIsOnline(false);
@@ -321,10 +385,12 @@ function AppInner() {
   }, [authStatus?.authenticated, authStatus?.user?.role]);
 
   useEffect(() => {
-    window.scrollTo(0, 0);
+    window.scrollTo({ top: 0, left: 0, behavior: "instant" as ScrollBehavior });
+    document.documentElement.scrollTop = 0;
+    document.body.scrollTop = 0;
     const main = document.getElementById("main-content");
     if (main) main.scrollTop = 0;
-  }, [view]);
+  }, [view, arrTab, activityTab, settingsCategory]);
 
   function handleActivityTabChange(tab: ActivityTab) {
     setActivityTab(tab);
@@ -334,13 +400,29 @@ function AppInner() {
     }
   }
 
+  function handleArrTabChange(tab: ArrTab) {
+    setArrTab(tab);
+    const targetPath = `/arr/${tab}`;
+    if (window.location.pathname !== targetPath) {
+      window.history.replaceState({ view: "arr", tab }, "", targetPath);
+    }
+  }
+
+  function navigateToArr(tab: ArrTab) {
+    setArrTab(tab);
+    setHasUnsavedChanges(false);
+    setMobileMenuOpen(false);
+    setView("arr");
+    window.history.pushState({ view: "arr", tab }, "", `/arr/${tab}`);
+  }
+
   function navigateToActivity(tab:"queue"|"history",operation="",status="") {
     setActivityTab(tab);setHasUnsavedChanges(false);setMobileMenuOpen(false);setView("queue");
     const query=new URLSearchParams();if(operation)query.set("operation",operation);if(status)query.set("status",status);
     window.history.pushState({view:"queue",tab},"",`/activity/${tab}${query.size?`?${query}`:""}`);
   }
 
-  function navigateTo(next: View, e?: MouseEvent, category?: SettingsCategory) {
+  function navigateTo(next: View, e?: MouseEvent, category?: "general" | "scanner") {
     if (e) {
       if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
       e.preventDefault();
@@ -348,15 +430,23 @@ function AppInner() {
     if (next === view) {
       if (next === "settings" && category) {
         setSettingsCategory(category);
-        window.history.pushState({view:next},"",`/settings/${category}`);
+        window.history.pushState({ view: next }, "", `/settings/${category}`);
       }
       return;
     }
     const commit = () => {
       setHasUnsavedChanges(false);
       setMobileMenuOpen(false);
-      setView(next); if(category) setSettingsCategory(category);
-      const targetPath = next === "queue" ? `/activity/${activityTab}` : next === "settings" ? `/settings/${category || settingsCategory}` : VIEW_PATHS[next];
+      setView(next);
+      if (category) setSettingsCategory(category);
+      const targetPath =
+        next === "queue"
+          ? `/activity/${activityTab}`
+          : next === "arr"
+            ? `/arr/${arrTab}`
+            : next === "settings"
+              ? `/settings/${category || settingsCategory}`
+              : VIEW_PATHS[next];
       if (window.location.pathname !== targetPath) {
         window.history.pushState({ view: next }, "", targetPath);
       }
@@ -394,7 +484,17 @@ function AppInner() {
     }
   }
 
+  async function refreshPreferences() {
+    try {
+      const res = await api<{ preferences: DisplayPreferences }>("/api/preferences");
+      if (res?.preferences) setDisplayPrefs(res.preferences);
+    } catch {
+      // keep default prefs if unavailable
+    }
+  }
+
   async function refreshServers() {
+    void refreshPreferences();
     const res = await api<{ servers: ServerSummary[] }>("/api/servers");
     const list = res.servers || [];
     setServers(list);
@@ -565,16 +665,16 @@ function AppInner() {
   }
 
   const localeFmt = createLocaleFormatter(
-    status?.config.number_locale,
-    status?.config.datetime_locale,
-    status?.config.time_format
+    displayPrefs.number_locale,
+    displayPrefs.datetime_locale,
+    displayPrefs.time_format,
   );
 
   return (
     <LocaleFormatProvider
-      numberLocale={status?.config.number_locale}
-      dateLocale={status?.config.datetime_locale}
-      timeFormat={status?.config.time_format}
+      numberLocale={displayPrefs.number_locale}
+      dateLocale={displayPrefs.datetime_locale}
+      timeFormat={displayPrefs.time_format}
     >
       <div className="app-layout">
         <a href="#main-content" className="skip-link">
@@ -699,11 +799,21 @@ function AppInner() {
             {(!sidebarCollapsed || mobileMenuOpen) && <span>{t("nav.queue")}</span>}
           </a>
           <a
+            href={`/arr/${arrTab}`}
+            className={`nav-item ${view === "arr" ? "active" : ""}`}
+            aria-label={t("nav.arr")}
+            aria-current={view === "arr" ? "page" : undefined}
+            onClick={(e) => navigateTo("arr", e)}
+          >
+            <Radar size={17} strokeWidth={1.5} aria-hidden="true" />
+            {(!sidebarCollapsed || mobileMenuOpen) && <span>{t("nav.arr")}</span>}
+          </a>
+          <a
             href={VIEW_PATHS.settings}
-            className={`nav-item ${["settings", "transfer-settings", "access"].includes(view) ? "active" : ""}`}
+            className={`nav-item ${["settings", "connections-settings", "arr-settings", "transfer-settings", "access"].includes(view) ? "active" : ""}`}
             aria-label={t("nav.settings")}
-            aria-current={["settings", "transfer-settings", "access"].includes(view) ? "page" : undefined}
-            onClick={(e) => navigateTo("settings", e)}
+            aria-current={["settings", "connections-settings", "arr-settings", "transfer-settings", "access"].includes(view) ? "page" : undefined}
+            onClick={(e) => navigateTo("settings", e, "general")}
           >
             <Settings size={17} strokeWidth={1.5} aria-hidden="true" />
             {(!sidebarCollapsed || mobileMenuOpen) && <span>{t("nav.settings")}</span>}
@@ -711,6 +821,7 @@ function AppInner() {
         </nav>
 
         <div className="sidebar-foot">
+          <InstallApp showText={!sidebarCollapsed || mobileMenuOpen} />
           <a
             href={VIEW_PATHS.docs}
             className={`nav-item ${view === "docs" ? "active" : ""}`}
@@ -785,29 +896,96 @@ function AppInner() {
           </header>
         )}
 
-        {serversLoaded && servers.length === 0 && (view === "overview" || view === "queue" || view === "settings") && (
-          <div className="card" role="status" style={{ padding: 20 }}>
-            <h3 style={{ marginTop: 0 }}>{t("error.no_servers")}</h3>
-            {view === "settings" && isAdmin && <div className="modal-actions"><AddPlexServer user={authStatus.user} demo={Boolean(authStatus.demo_credentials)} enabled={true} onAdded={async () => { await refreshServers(); }} /></div>}
-          </div>
-        )}
-        {["settings", "transfer-settings", "access"].includes(view) && (
-          <nav className="tab-bar settings-tabs" aria-label={t("nav.settings")}>
-            {SETTINGS_CATEGORIES.map((category)=><a key={category} className={`tab-btn ${view === "settings" && settingsCategory === category ? "active" : ""}`}
-              href={`/settings/${category}`} aria-current={view === "settings" && settingsCategory === category ? "page" : undefined}
-              onClick={(event)=>navigateTo("settings",event,category)}>{(() => {const Icon=SETTINGS_ICONS[category];return <Icon size={15} aria-hidden="true" />;})()}{t(`settings.category.${category}`)}</a>)}
-            {([["transfer-settings","transfers.heading"],["access","nav.access"]] as const).map(([target,key])=><a key={target}
-              className={`tab-btn ${view === target ? "active" : ""}`} href={VIEW_PATHS[target]} aria-current={view === target ? "page" : undefined}
-              onClick={(event)=>navigateTo(target,event)}>{target==="access" ? <Shield size={15} aria-hidden="true" /> : <ArrowRightLeft size={15} aria-hidden="true" />}{t(key)}</a>)}
+        {serversLoaded &&
+          servers.length === 0 &&
+          (view === "overview" ||
+            view === "queue" ||
+            view === "arr" ||
+            view === "arr-settings" ||
+            view === "transfer-settings" ||
+            (view === "settings" && settingsCategory === "scanner")) && (
+            <div className="card" role="status" style={{ padding: 20 }}>
+              <h3 style={{ marginTop: 0 }}>{t("error.no_servers")}</h3>
+              {isAdmin && (
+                <div className="modal-actions">
+                  <AddPlexServer
+                    user={authStatus.user}
+                    demo={Boolean(authStatus.demo_credentials)}
+                    enabled={true}
+                    onAdded={async () => {
+                      await refreshServers();
+                    }}
+                  />
+                </div>
+              )}
+            </div>
+          )}
+        {["settings", "connections-settings", "arr-settings", "transfer-settings", "access"].includes(view) && (
+          <nav ref={settingsTabsRef} className="tab-bar settings-tabs" aria-label={t("nav.settings")}>
+            <a
+              className={`tab-btn ${view === "settings" && settingsCategory === "general" ? "active" : ""}`}
+              href="/settings/general"
+              aria-current={view === "settings" && settingsCategory === "general" ? "page" : undefined}
+              onClick={(event) => navigateTo("settings", event, "general")}
+            >
+              <SlidersHorizontal size={15} aria-hidden="true" />
+              {t("settings.category.general")}
+            </a>
+            <a
+              className={`tab-btn ${view === "connections-settings" ? "active" : ""}`}
+              href={VIEW_PATHS["connections-settings"]}
+              aria-current={view === "connections-settings" ? "page" : undefined}
+              onClick={(event) => navigateTo("connections-settings", event)}
+            >
+              <Plug size={15} aria-hidden="true" />
+              {t("settings.category.connections")}
+            </a>
+            <a
+              className={`tab-btn ${view === "settings" && settingsCategory === "scanner" ? "active" : ""}`}
+              href="/settings/scanner"
+              aria-current={view === "settings" && settingsCategory === "scanner" ? "page" : undefined}
+              onClick={(event) => navigateTo("settings", event, "scanner")}
+            >
+              <ScanLine size={15} aria-hidden="true" />
+              {t("settings.category.scanner")}
+            </a>
+            <a
+              className={`tab-btn ${view === "arr-settings" ? "active" : ""}`}
+              href={VIEW_PATHS["arr-settings"]}
+              aria-current={view === "arr-settings" ? "page" : undefined}
+              onClick={(event) => navigateTo("arr-settings", event)}
+            >
+              <Radar size={15} aria-hidden="true" />
+              {t("arr.settings.heading")}
+            </a>
+            <a
+              className={`tab-btn ${view === "transfer-settings" ? "active" : ""}`}
+              href={VIEW_PATHS["transfer-settings"]}
+              aria-current={view === "transfer-settings" ? "page" : undefined}
+              onClick={(event) => navigateTo("transfer-settings", event)}
+            >
+              <ArrowRightLeft size={15} aria-hidden="true" />
+              {t("transfers.heading")}
+            </a>
+            <a
+              className={`tab-btn ${view === "access" ? "active" : ""}`}
+              href={VIEW_PATHS.access}
+              aria-current={view === "access" ? "page" : undefined}
+              onClick={(event) => navigateTo("access", event)}
+            >
+              <Shield size={15} aria-hidden="true" />
+              {t("nav.access")}
+            </a>
           </nav>
         )}
-        {!status && servers.length > 0 && (view === "overview" || view === "settings") && <LoadingState />}
+        {!status && servers.length > 0 && (view === "overview" || (view === "settings" && settingsCategory === "scanner")) && <LoadingState />}
         <Suspense fallback={<LoadingState />}>
           {view === "overview" && status && (
             <OverviewView
               key={serverId}
               serverId={serverId}
               status={status}
+              displayPrefs={displayPrefs}
               canScan={canScan}
               onOpenSync={() => setSyncOpen(true)}
               onConfirmSkip={openConfirmSkip}
@@ -815,8 +993,37 @@ function AppInner() {
               onConfirmInterrupt={openConfirmInterrupt}
               onConfirmScanLib={openConfirmScanLib}
               onNavigateActivity={navigateToActivity}
+              onNavigateArr={navigateToArr}
               canManage={isAdmin}
               onRefreshStatus={() => void refreshStatus()}
+              toast={toast}
+            />
+          )}
+          {view === "arr" && serverId && (
+            <ArrView
+              key={serverId}
+              serverId={serverId}
+              libraries={status?.libraries || []}
+              arrState={status?.arr}
+              version={status?.version || 0}
+              canScan={canScan}
+              activeTab={arrTab}
+              onTabChange={handleArrTabChange}
+              onOpenSettings={isAdmin ? () => navigateTo("arr-settings") : undefined}
+              onRefreshStatus={() => void refreshStatus()}
+              toast={toast}
+            />
+          )}
+          {view === "arr-settings" && (
+            <ArrSettingsView
+              key={serverId}
+              serverId={serverId}
+              libraries={status?.libraries || []}
+              isAdmin={isAdmin}
+              user={authStatus.user}
+              onDirtyChange={setHasUnsavedChanges}
+              onOpenConnections={() => navigateTo("connections-settings")}
+              onSaved={() => void refreshStatus()}
               toast={toast}
             />
           )}
@@ -838,24 +1045,27 @@ function AppInner() {
             />
           )}
           {view === "transfer-settings" && (
-            <TransferSettingsView accountRevision={status?.uploads?.accounts_version ?? 0} user={authStatus.user} key={serverId} serverId={serverId} isAdmin={isAdmin} onDirtyChange={setHasUnsavedChanges} toast={toast} />
-          )}
-          {view === "settings" && status && (
-            <SettingsView
-              category={settingsCategory}
+            <TransferSettingsView
+              accountRevision={status?.uploads?.accounts_version ?? 0}
               user={authStatus.user}
               key={serverId}
+              serverId={serverId}
+              isAdmin={isAdmin}
+              onDirtyChange={setHasUnsavedChanges}
+              onOpenConnections={() => navigateTo("connections-settings")}
+              toast={toast}
+            />
+          )}
+          {view === "connections-settings" && (
+            <ConnectionsSettingsView
+              key={serverId || "no-server"}
               serverId={serverId}
               servers={servers}
               status={status}
               isAdmin={isAdmin}
-              demo={Boolean(authStatus.demo_credentials)}
               canScan={canScan}
-              themeMode={themeMode}
-              accentColor={accentColor}
-              onThemeModeChange={updateThemeMode}
-              onAccentColorChange={updateAccentColor}
-              onDirtyChange={setHasUnsavedChanges}
+              demo={Boolean(authStatus.demo_credentials)}
+              user={authStatus.user}
               onSelectServer={(id) => {
                 selectServer(id);
                 toast("Switched active server");
@@ -864,7 +1074,30 @@ function AppInner() {
                 await refreshServers();
                 await refreshStatus();
               }}
-              onOpenSync={() => setSyncOpen(true)}
+              onDirtyChange={setHasUnsavedChanges}
+              toast={toast}
+            />
+          )}
+          {view === "settings" && (settingsCategory === "general" || status) && (
+            <SettingsView
+              category={settingsCategory}
+              user={authStatus.user}
+              key={serverId || "general"}
+              serverId={serverId}
+              status={status}
+              displayPrefs={displayPrefs}
+              isAdmin={isAdmin}
+              canScan={canScan}
+              themeMode={themeMode}
+              accentColor={accentColor}
+              onThemeModeChange={updateThemeMode}
+              onAccentColorChange={updateAccentColor}
+              onDisplayPrefsSaved={setDisplayPrefs}
+              onDirtyChange={setHasUnsavedChanges}
+              onServersChanged={async () => {
+                await refreshServers();
+                await refreshStatus();
+              }}
               toast={toast}
             />
           )}

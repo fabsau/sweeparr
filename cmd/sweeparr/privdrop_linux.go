@@ -23,8 +23,8 @@ func firstNonEmptyEnv(keys ...string) string {
 
 // dropPrivilegesIfConfigured checks SWEEPARR_UID/PUID and SWEEPARR_GID/PGID.
 // When the process starts as root (UID 0) or a different UID/GID and target IDs are configured,
-// it ensures stateDir ownership and drops process GID, supplemental groups, and UID across all OS threads.
-func dropPrivilegesIfConfigured(stateDir string) error {
+// it ensures dataDir ownership and drops process GID, supplemental groups, and UID across all OS threads.
+func dropPrivilegesIfConfigured(dataDir string) error {
 	curUID := os.Getuid()
 	curGID := os.Getgid()
 
@@ -51,12 +51,12 @@ func dropPrivilegesIfConfigured(stateDir string) error {
 		targetGID = g
 	}
 
-	if curUID == 0 && stateDir != "" {
-		_ = os.MkdirAll(stateDir, 0o700)
-		_ = os.Chown(stateDir, targetUID, targetGID)
-		if entries, err := os.ReadDir(stateDir); err == nil {
+	if curUID == 0 && dataDir != "" {
+		_ = os.MkdirAll(dataDir, 0o700)
+		_ = os.Chown(dataDir, targetUID, targetGID)
+		if entries, err := os.ReadDir(dataDir); err == nil {
 			for _, e := range entries {
-				_ = os.Chown(filepath.Join(stateDir, e.Name()), targetUID, targetGID)
+				_ = os.Chown(filepath.Join(dataDir, e.Name()), targetUID, targetGID)
 			}
 		}
 	}

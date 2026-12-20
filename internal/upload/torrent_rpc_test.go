@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/fabsau/sweeparr/internal/config"
@@ -63,11 +61,7 @@ func TestTransmissionLimits(t *testing.T) {
 				_ = json.NewEncoder(w).Encode(res)
 			}))
 			defer server.Close()
-			filename := filepath.Join(t.TempDir(), "password")
-			if err := os.WriteFile(filename, []byte("example-secret"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			client := config.DownloadClient{Kind: "transmission", URL: server.URL, SecretFile: filename}
+			client := config.DownloadClient{Kind: "transmission", URL: server.URL, Password: "example-secret"}
 			for _, target := range []int64{7000, 12000, 0} {
 				if err := SetDownloadLimit(t.Context(), client, "upload", target); err != nil {
 					t.Fatal(err)

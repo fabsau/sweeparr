@@ -85,6 +85,7 @@ func parseItemQuery(r *http.Request) db.ItemQuery {
 		Search:     config.SanitizeText(q.Get("search"), 256),
 		Library:    config.SanitizeText(q.Get("library"), 256),
 		Status:     config.SanitizeText(q.Get("status"), 64),
+		ArrStatus:  config.SanitizeText(q.Get("arr_status"), 128),
 		Cap:        config.SanitizeText(q.Get("capability"), 64),
 		Sort:       config.SanitizeText(q.Get("sort"), 64),
 		Page:       page,
@@ -217,17 +218,27 @@ func (l *ipRateLimiter) Middleware(next http.Handler) http.Handler {
 	})
 }
 
-func configuredSecurityHeaders(origins []string) func(http.Handler) http.Handler {
-	// Only exact validated origins are allowed for proxy auth redirects. Executable
-	// resources remain local; this does not accept arbitrary CSP directives.
+func formatCSPExtraOrigins(origins []string) string {
 	extra := ""
+	seen := map[string]bool{}
 	for _, raw := range origins {
-		if origin, err := config.ValidateOrigin(raw); err == nil {
+		if origin, err := config.ValidateOrigin(raw); err == nil && !seen[origin] {
+			seen[origin] = true
 			extra += " " + origin
 		}
 	}
+	return extra
+}
+
+func configuredSecurityHeaders(originsFn func() []string) func(http.Handler) http.Handler {
+	// Only exact validated origins are allowed for proxy/OIDC auth redirects.
+	// Executable resources remain local; this does not accept arbitrary CSP directives.
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			extra := ""
+			if originsFn != nil {
+				extra = formatCSPExtraOrigins(originsFn())
+			}
 			h := w.Header()
 			h.Set("X-Content-Type-Options", "nosniff")
 			h.Set("X-Frame-Options", "DENY")
@@ -247,7 +258,6 @@ func configuredSecurityHeaders(origins []string) func(http.Handler) http.Handler
 			next.ServeHTTP(w, r)
 		})
 	}
-
 }
 
 var reSafeHostHeader = regexp.MustCompile(`^([a-zA-Z0-9.-]+|\[[0-9a-fA-F:]+\])(:[0-9]{1,5})?$`)

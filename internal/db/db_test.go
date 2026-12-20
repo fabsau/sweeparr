@@ -316,3 +316,19 @@ func TestConcurrentInitialSetupCreatesOnlyOneAdministrator(t *testing.T) {
 		t.Fatalf("initial setup created %d users (%d successful requests): %v", count, successes, err)
 	}
 }
+
+func TestBurstAggregationPreservesActorAndCounts(t *testing.T) {
+	d := openTestDB(t)
+	for _, who := range []string{"a", "b", "a"} {
+		d.AddEventUser("srv1", "warning", "scan", who, "unavailable")
+	}
+	rows, err := d.ListEvents("srv1", "warning", "scan", "unavailable", 20)
+	if err != nil || len(rows) != 2 {
+		t.Fatal(rows, err)
+	}
+	for _, r := range rows {
+		if r.Username == "a" && r.Message != "unavailable (×2)" {
+			t.Fatal(r)
+		}
+	}
+}

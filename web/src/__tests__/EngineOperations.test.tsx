@@ -341,3 +341,92 @@ describe("engine overview hierarchy", () => {
     ).toBeInTheDocument();
   });
 });
+
+describe("arr automation panel", () => {
+  it("renders Arr Automation panel counters and dispatches hunt action", async () => {
+    const props = callbacks();
+    const onNavigateArr = vi.fn();
+    const withArr = {
+      ...status,
+      arr: {
+        enabled: true,
+        paused: false,
+        syncing: false,
+        hunting: false,
+        cleaning: false,
+        hunter_enabled: true,
+        cleaner_enabled: true,
+        last_sync_at: 1,
+        last_hunt_missing_at: 0,
+        last_hunt_cutoff_at: 0,
+        last_cleaner_at: 0,
+        counts: { total: 12, present: 8, missing: 4, cutoff_met: 5, cutoff_unmet: 3, in_queue: 1, strikes: 2, queue_total: 2, actions: 1 },
+        instances: [{ name: "Radarr", kind: "radarr", library: "Movies", enabled: true, connected: true, version: "5.14.0" }],
+      },
+    } as unknown as ServerStatus;
+    render(
+      <EngineOperations
+        {...props}
+        onNavigateArr={onNavigateArr}
+        status={withArr}
+        serverId="test"
+        canScan
+        canManage={false}
+        elapsed=""
+        pauseCountdown=""
+      />,
+    );
+    expect(screen.getByText("arr.panel.title")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "2 arr.metric.strikes" }));
+    expect(onNavigateArr).toHaveBeenCalledWith("cleaner");
+    fireEvent.click(screen.getByRole("button", { name: "arr.panel.actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "arr.action.hunt_missing" }));
+    await waitFor(() =>
+      expect(serverApi).toHaveBeenCalledWith("test", "/arr/hunt", "POST", { mode: "missing" }),
+    );
+  });
+
+  it("shows waiting analysis slot provider and reason without marking it running", () => {
+    const props = callbacks();
+    const waitingStatus = {
+      ...status,
+      daemon: {
+        ...status.daemon,
+        state: "scanning",
+        detail: "Accepted by Plex; awaiting activity appearance",
+        analysis_slot: {
+          operation_id: "op-1",
+          provider: "mpg",
+          capability: "previews",
+          subject_kind: "item",
+          subject_key: "Movies:1",
+          item_key: "Movies:1",
+          library: "Movies",
+          attempt: 1,
+          lifecycle: "submitted",
+          queue_reason: "webhook",
+          external_job_id: "mpg-42",
+        },
+      },
+    } as unknown as ServerStatus;
+    render(
+      <EngineOperations
+        {...props}
+        status={waitingStatus}
+        serverId="test"
+        canScan={false}
+        canManage={false}
+        elapsed=""
+        pauseCountdown=""
+      />,
+    );
+    const [analysisPanel] = screen.getAllByRole("region");
+    expect(within(analysisPanel).getAllByText("operation.status.waiting").length).toBeGreaterThanOrEqual(1);
+    expect(within(analysisPanel).getByText("operation.no_active")).toBeInTheDocument();
+    expect(within(analysisPanel).queryByText("operation.status.active")).not.toBeInTheDocument();
+    expect(within(analysisPanel).getByText("previews")).toBeInTheDocument();
+    expect(within(analysisPanel).getByText("Movies:1")).toBeInTheDocument();
+    expect(within(analysisPanel).getByText("webhook")).toBeInTheDocument();
+    expect(within(analysisPanel).getByText("mpg-42")).toBeInTheDocument();
+  });
+});

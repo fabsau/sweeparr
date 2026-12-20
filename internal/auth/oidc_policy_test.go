@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
-	"github.com/fabsau/sweeparr/internal/config"
 	"github.com/fabsau/sweeparr/internal/db"
 	jose "github.com/go-jose/go-jose/v4"
 	"golang.org/x/oauth2"
@@ -57,7 +56,7 @@ func TestOIDCRequiredFactorsAndFreshProviderVerification(t *testing.T) {
 	defer provider.Close()
 	svc.oidcVer = oidc.NewVerifier(provider.URL, oidc.NewRemoteKeySet(context.Background(), provider.URL+"/jwks"), &oidc.Config{ClientID: "client", SupportedSigningAlgs: []string{"ES256"}})
 	svc.oauthCfg = &oauth2.Config{ClientID: "client", ClientSecret: "secret", RedirectURL: "http://localhost/api/auth/oidc/callback", Endpoint: oauth2.Endpoint{AuthURL: provider.URL + "/authorize", TokenURL: provider.URL + "/token"}}
-	svc.oidcSettings = config.EnvConfig{OIDCIssuer: provider.URL, OIDCClientID: "client"}
+	svc.oidcSettings = OIDCConfig{Issuer: provider.URL, ClientID: "client"}
 	user := &db.User{ID: "sso", Username: "sso", Role: "viewer", OIDCIssuer: provider.URL, OIDCSubject: "subject"}
 	if err := database.CreateUser(*user); err != nil {
 		t.Fatal(err)

@@ -1,11 +1,12 @@
 {
   "name": "Sweeparr",
   "short_name": "Sweeparr",
-  "description": "Self-hosted media and audio capability scanner and priority queue orchestrator.",
+  "description": "Manage Plex media analysis, transfers and activity from your self-hosted dashboard.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0b0e14",
-  "theme_color": "#0b0e14",
+  "prefer_related_applications": false,
+  "background_color": "#141415",
+  "theme_color": "#141415",
   "lang": "en",
   "icons": [
     {

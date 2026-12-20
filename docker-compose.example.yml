@@ -22,31 +22,20 @@ services:
       TZ: "UTC"
       PUID: "1000"
       PGID: "1000"
+      SWEEPARR_DATA_DIR: "/data"
       SWEEPARR_PORT: "8080"
-      SWEEPARR_STATE_DIR: "/state"
-      # Option A (IaC): Mount config.yaml below and point to it here.
-      SWEEPARR_CONFIG_FILE: "/config/config.yaml"
-
-      # Option B (UI-managed, no config.yaml needed): Comment out SWEEPARR_CONFIG_FILE
-      # and the config.yaml volume, then configure via env vars instead:
-      # SWEEPARR_PUBLIC_URL: "https://sweeparr.example.com"  # auto-derives WebAuthn rp_id & rp_origins
-      # PLEX_URL: "https://plex.internal:32400"
-      # PLEX_TOKEN_FILE: "/run/secrets/plex_token"           # or PLEX_TOKEN: "YOUR_PLEX_TOKEN" (less secure)
-      # PLEX_SSL_VERIFY: "true"
-      # SWEEPARR_MASTER_KEY_FILE: "/run/secrets/sweeparr_master_key"  # or auto-generated in /state if omitted
-      # SWEEPARR_ADMIN_USER: "admin"                         # optional; otherwise use the first-run Web UI wizard
-      # SWEEPARR_ADMIN_PASSWORD_FILE: "/run/secrets/sweeparr_admin_password"  # or SWEEPARR_ADMIN_PASSWORD: "..."
+      SWEEPARR_MASTER_KEY_FILE: "/run/secrets/sweeparr_master_key"
+      # Or pass inline instead of Docker secret:
+      # SWEEPARR_MASTER_KEY: "<64-char-hex-key>"
+      # Public origin behind HTTPS reverse proxy (auto-derives WebAuthn RP ID, origins, DirectHTTP & OIDC callback URL):
+      SWEEPARR_PUBLIC_URL: "https://sweeparr.example.com"
+      SWEEPARR_TRUSTED_PROXIES: "172.16.0.0/12"
 
     volumes:
-      - ./state:/state
-      - ./config.yaml:/config/config.yaml:ro
-      # Optional: read-only media mount ONLY if you enable hold_modified_files
-      # - /srv/media:/media:ro
+      - ./data:/data
 
     secrets:
       - sweeparr_master_key
-      - sweeparr_admin_password
-      - plex_token
 
     # Expose only on localhost (or omit ports entirely and put behind your reverse proxy)
     ports:
@@ -66,10 +55,6 @@ services:
 secrets:
   sweeparr_master_key:
     file: ./secrets/sweeparr_master_key.txt       # openssl rand -hex 32
-  sweeparr_admin_password:
-    file: ./secrets/sweeparr_admin_password.txt   # >= 10 chars
-  plex_token:
-    file: ./secrets/plex_token.txt                # X-Plex-Token
 
 networks:
   media_internal:

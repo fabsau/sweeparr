@@ -5,10 +5,11 @@ import { InfoPopover } from "../components/Controls";
 import {
   EngineOperations,
   type ActivityDestination,
+  type ArrDestination,
 } from "../components/EngineOperations";
 import { CAP_DEFS, MediaExplorer } from "../components/MediaExplorer";
 import { useLocaleFormat } from "../utils/format";
-import type { CapStat, ServerStatus } from "../types";
+import type { CapStat, DisplayPreferences, ServerStatus } from "../types";
 
 function CapBreakdown({
   capStats,
@@ -68,6 +69,7 @@ function CapBreakdown({
 export function OverviewView({
   serverId,
   status,
+  displayPrefs,
   canScan,
   canManage,
   onOpenSync,
@@ -76,11 +78,13 @@ export function OverviewView({
   onConfirmInterrupt,
   onConfirmScanLib,
   onNavigateActivity,
+  onNavigateArr,
   onRefreshStatus,
   toast,
 }: {
   serverId: string;
   status: ServerStatus;
+  displayPrefs: DisplayPreferences;
   canScan: boolean;
   canManage: boolean;
   onOpenSync: () => void;
@@ -89,6 +93,7 @@ export function OverviewView({
   onConfirmInterrupt: () => void;
   onConfirmScanLib: (lib: string) => void;
   onNavigateActivity: ActivityDestination;
+  onNavigateArr: ArrDestination;
   onRefreshStatus: () => void;
   toast: (msg: string) => void;
 }) {
@@ -163,6 +168,7 @@ export function OverviewView({
             onInterrupt={onConfirmInterrupt}
             onSync={onOpenSync}
             onNavigate={onNavigateActivity}
+            onNavigateArr={onNavigateArr}
             onRefresh={onRefreshStatus}
             toast={toast}
           />
@@ -292,9 +298,9 @@ export function OverviewView({
         libraries={libraries}
         libraryCapabilities={status.config.library_capabilities}
         catalogVersion={status.catalog_version}
-        defaultPageSize={status.config.default_page_size || 50}
-        dateLocale={status.config.datetime_locale || "de-DE"}
-        timeFormat={status.config.time_format || "24h"}
+        defaultPageSize={displayPrefs.default_page_size || 50}
+        dateLocale={displayPrefs.datetime_locale || "de-DE"}
+        timeFormat={displayPrefs.time_format || "24h"}
         canScan={canScan}
         explorerRef={explorerRef}
         statusFilters={statusFilters}

@@ -13,16 +13,9 @@ import (
 	"github.com/fabsau/sweeparr/internal/config"
 )
 
-func clientSecret(filename string) (string, error) {
-	file, err := config.ReadBoundedRegularFile(filename, config.MaxSecretFileBytes)
-	if err != nil {
-		return "", errors.New("client credential file could not be read")
-	}
-	secret, err := config.ValidateSecretValue(string(file), "client credential")
-	if err != nil || secret == "" {
-		return "", errors.New("client credential is invalid")
-	}
-	return secret, nil
+// TestDownloadClient verifies connectivity and credentials against a download client.
+func TestDownloadClient(ctx context.Context, client config.DownloadClient) (int64, error) {
+	return DownloadLimit(ctx, client, "download")
 }
 
 func clientRequest(ctx context.Context, method, endpoint, bearer string, body url.Values) ([]byte, error) {
@@ -56,9 +49,9 @@ func downloadLimit(raw string) (int64, error) {
 }
 
 func DownloadLimit(ctx context.Context, client config.DownloadClient, direction string) (int64, error) {
-	secret, err := clientSecret(client.SecretFile)
+	secret, err := config.ValidateSecretValue(client.Password, "download client credential")
 	if err != nil {
-		return 0, err
+		return 0, errors.New("client credential is missing or invalid")
 	}
 	switch client.Kind {
 	case "qbittorrent":
@@ -101,9 +94,9 @@ func DownloadLimit(ctx context.Context, client config.DownloadClient, direction 
 }
 
 func SetDownloadLimit(ctx context.Context, client config.DownloadClient, direction string, bytesPerSecond int64) error {
-	secret, err := clientSecret(client.SecretFile)
+	secret, err := config.ValidateSecretValue(client.Password, "download client credential")
 	if err != nil {
-		return err
+		return errors.New("client credential is missing or invalid")
 	}
 	switch client.Kind {
 	case "qbittorrent":

@@ -87,6 +87,12 @@ func (w *ServerWorker) performUploadMaintenance(ctx context.Context, cfg *config
 	if task == nil || task.Kind != job.Kind || !strings.HasPrefix(job.Identity, maintenanceFingerprint(task)+":") || w.getCfgSnapshot().DryRun {
 		return errSourceChanged
 	}
+	if task.Kind == "move" {
+		current := findMaintenance(cfg, task.Name)
+		if current == nil || maintenanceFingerprint(current) != maintenanceFingerprint(task) {
+			return fmt.Errorf("%w: move configuration changed; queue the current task", errTransferIntervention)
+		}
+	}
 	client, err := upload.NewClient(cfg)
 	if err != nil {
 		return err
@@ -98,11 +104,6 @@ func (w *ServerWorker) performUploadMaintenance(ctx context.Context, cfg *config
 		return nil
 	}
 	rate := w.activeStreamLimits(cfg).UploadKiBps
-	if len(cfg.StreamLimits) != 0 {
-		if err := w.reconcileRcloneBandwidth(ctx, client, cfg, rate, false); err != nil {
-			return err
-		}
-	}
 	execution := job.Execution
 	if execution == nil {
 		execution = &db.UploadExecution{}
@@ -116,13 +117,29 @@ func (w *ServerWorker) performUploadMaintenance(ctx context.Context, cfg *config
 			if err != nil {
 				return err
 			}
-			execution.Files, execution.Planned = files, true
+			eligible := files[:0]
+			for _, file := range files {
+				if task.AllowUnanalyzedMedia || !isPrimaryMediaFile(file.Path) {
+					eligible = append(eligible, file)
+				}
+			}
+			execution.Files, execution.Planned = eligible, true
 			if err := w.db.SaveUploadExecution(w.rec.ID, job.ID, execution); err != nil {
 				return err
 			}
 		}
+		if execution.Next < len(execution.Files) {
+			if len(cfg.StreamLimits) != 0 {
+				if err := w.reconcileRcloneBandwidth(ctx, client, cfg, rate, false); err != nil {
+					return err
+				}
+			}
+		}
 		for execution.Next < len(execution.Files) {
 			file := execution.Files[execution.Next]
+			if !task.AllowUnanalyzedMedia && isPrimaryMediaFile(file.Path) {
+				return fmt.Errorf("%w: saved maintenance plan contains media; use a verified upload mapping", errTransferIntervention)
+			}
 			group := fmt.Sprintf("%s-mover-%x", w.uploadJobGroup(job), sha256.Sum256([]byte(file.Path)))
 			err := w.runAccountMaintenance(ctx, client, cfg, job, execution, *task, 0, group, rate, func(target config.UploadRemote, remoteGroup string) (upload.Job, error) {
 				unchanged, err := client.MoveSourceUnchanged(ctx, task.Source, file)
@@ -144,6 +161,11 @@ func (w *ServerWorker) performUploadMaintenance(ctx context.Context, cfg *config
 			}
 		}
 		return nil
+	}
+	if len(cfg.StreamLimits) != 0 {
+		if err := w.reconcileRcloneBandwidth(ctx, client, cfg, rate, false); err != nil {
+			return err
+		}
 	}
 	for execution.Target < len(task.Targets) {
 		group := fmt.Sprintf("%s-maintenance-%d", w.uploadJobGroup(job), execution.Target)

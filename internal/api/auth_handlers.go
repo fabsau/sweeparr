@@ -20,6 +20,54 @@ import (
 	"github.com/fabsau/sweeparr/internal/engine"
 )
 
+func readExternalProxyAuthOrigins(database *db.DB) []string {
+	if database == nil {
+		return nil
+	}
+	raw := database.GetAppSetting("external_proxy_auth_origins")
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var parsed []string
+	if json.Unmarshal([]byte(raw), &parsed) != nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	out := make([]string, 0, len(parsed))
+	for _, entry := range parsed {
+		origin, err := config.ValidateOrigin(entry)
+		if err != nil || seen[origin] {
+			continue
+		}
+		seen[origin] = true
+		out = append(out, origin)
+	}
+	return out
+}
+
+func getDisplayPreferences(database *db.DB) config.DisplayPreferences {
+	prefs := config.DefaultDisplayPreferences()
+	if database == nil {
+		return prefs
+	}
+	if raw := strings.TrimSpace(database.GetAppSetting("display_preferences")); raw != "" {
+		_ = json.Unmarshal([]byte(raw), &prefs)
+	}
+	return config.SanitizeDisplayPreferences(prefs)
+}
+
+func saveDisplayPreferences(database *db.DB, prefs config.DisplayPreferences) (config.DisplayPreferences, error) {
+	clean := config.SanitizeDisplayPreferences(prefs)
+	b, err := json.Marshal(clean)
+	if err != nil {
+		return clean, err
+	}
+	if err := database.SetAppSetting("display_preferences", string(b)); err != nil {
+		return clean, err
+	}
+	return clean, nil
+}
+
 func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mgr *engine.Manager, authLimiter *ipRateLimiter) {
 	// --- Public Auth Endpoints ---
 	r.Get("/api/auth/status", func(w http.ResponseWriter, r *http.Request) {
@@ -47,12 +95,13 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 
 	r.With(authLimiter.Middleware).Post("/api/auth/setup", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			Username       string `json:"username"`
-			Password       string `json:"password"`
-			DisplayName    string `json:"display_name"`
-			NumberLocale   string `json:"number_locale"`
-			DateTimeLocale string `json:"datetime_locale"`
-			TimeFormat     string `json:"time_format"`
+			Username        string `json:"username"`
+			Password        string `json:"password"`
+			DisplayName     string `json:"display_name"`
+			NumberLocale    string `json:"number_locale"`
+			DateTimeLocale  string `json:"datetime_locale"`
+			TimeFormat      string `json:"time_format"`
+			DefaultPageSize int    `json:"default_page_size"`
 		}
 		if !decodeJSON(w, r, &req) {
 			return
@@ -72,22 +121,21 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		if req.NumberLocale != "" || req.DateTimeLocale != "" || req.TimeFormat != "" {
-			for _, s := range mgr.ListServers() {
-				if wkr := mgr.GetWorker(s.ID); wkr != nil {
-					cfg := config.DefaultScannerConfig()
-					if req.NumberLocale != "" {
-						cfg.NumberLocale = req.NumberLocale
-					}
-					if req.DateTimeLocale != "" {
-						cfg.DateTimeLocale = req.DateTimeLocale
-					}
-					if req.TimeFormat != "" {
-						cfg.TimeFormat = req.TimeFormat
-					}
-					wkr.UpdateConfig(cfg, false)
-				}
+		if req.NumberLocale != "" || req.DateTimeLocale != "" || req.TimeFormat != "" || req.DefaultPageSize > 0 {
+			prefs := getDisplayPreferences(database)
+			if req.NumberLocale != "" {
+				prefs.NumberLocale = req.NumberLocale
 			}
+			if req.DateTimeLocale != "" {
+				prefs.DateTimeLocale = req.DateTimeLocale
+			}
+			if req.TimeFormat != "" {
+				prefs.TimeFormat = req.TimeFormat
+			}
+			if req.DefaultPageSize > 0 {
+				prefs.DefaultPageSize = req.DefaultPageSize
+			}
+			_, _ = saveDisplayPreferences(database, prefs)
 		}
 		authSvc.SetSessionCookie(w, r, tok, false)
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "user": u})
@@ -690,10 +738,29 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 		})
 	})
 
+	r.With(authSvc.RequireSessionOrAPIKey("read")).Get("/api/preferences", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{"preferences": getDisplayPreferences(database)})
+	})
+
 	// --- Admin User & Server Management ---
 	r.Group(func(r chi.Router) {
 		r.Use(authSvc.RequireSessionOrAPIKey("admin"))
 		r.Use(authSvc.RequireSecurityVerification)
+
+		r.Put("/api/preferences", func(w http.ResponseWriter, r *http.Request) {
+			me := auth.UserFromContext(r.Context())
+			var req config.DisplayPreferences
+			if !decodeJSON(w, r, &req) {
+				return
+			}
+			saved, err := saveDisplayPreferences(database, req)
+			if err != nil {
+				writeErr(w, http.StatusInternalServerError, "Could not save preferences")
+				return
+			}
+			database.AddEventUser("", "info", "config", me.Username, "Updated display preferences")
+			writeJSON(w, http.StatusOK, map[string]any{"preferences": saved})
+		})
 
 		r.Get("/api/admin/authentication-policy", func(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, authSvc.AuthenticationPolicy())
@@ -1010,24 +1077,37 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 		})
 
 		r.Get("/api/admin/security-settings", func(w http.ResponseWriter, r *http.Request) {
+			env := authSvc.Env()
+			oidcRedirect := resolvePublicBaseURL(r, env) + "/api/auth/oidc/callback"
+			if oidcCfg := authSvc.GetOIDCSettings(); oidcCfg.RedirectURL != "" {
+				oidcRedirect = oidcCfg.RedirectURL
+			}
 			writeJSON(w, http.StatusOK, map[string]any{
-				"trusted_proxies":      authSvc.Env().TrustedProxies,
-				"proxy_auth_origins":   authSvc.Env().ProxyAuthOrigins,
-				"direct_http":          authSvc.Env().DirectHTTP,
-				"session_ip_binding":   authSvc.IsSessionIPBindingEnabled(),
-				"session_ttl_hours":    int(authSvc.SessionTTL().Hours()),
-				"update_check_enabled": isUpdateCheckEnabled(database),
-				"debug_logging":        config.DebugLoggingEnabled(),
+				"data_dir":                    env.DataDir,
+				"master_key_source":           env.MasterKeySource,
+				"public_url":                  env.PublicURL,
+				"rp_id":                       env.RPID,
+				"rp_origins":                  env.RPOrigins,
+				"direct_http":                 env.DirectHTTP,
+				"trusted_proxies":             env.TrustedProxies,
+				"external_proxy_auth_origins": readExternalProxyAuthOrigins(database),
+				"derived_oidc_origin":         authSvc.OIDCIssuerOrigin(),
+				"derived_oidc_redirect_url":   oidcRedirect,
+				"session_ip_binding":          authSvc.IsSessionIPBindingEnabled(),
+				"session_ttl_hours":           int(authSvc.SessionTTL().Hours()),
+				"update_check_enabled":        isUpdateCheckEnabled(database),
+				"debug_logging":               config.DebugLoggingEnabled(),
 			})
 		})
 
 		r.Put("/api/admin/security-settings", func(w http.ResponseWriter, r *http.Request) {
 			me := auth.UserFromContext(r.Context())
 			var req struct {
-				SessionIPBinding   bool  `json:"session_ip_binding"`
-				SessionTTLHours    *int  `json:"session_ttl_hours"`
-				UpdateCheckEnabled bool  `json:"update_check_enabled"`
-				DebugLogging       *bool `json:"debug_logging"`
+				ExternalProxyAuthOrigins *[]string `json:"external_proxy_auth_origins"`
+				SessionIPBinding         bool      `json:"session_ip_binding"`
+				SessionTTLHours          *int      `json:"session_ttl_hours"`
+				UpdateCheckEnabled       bool      `json:"update_check_enabled"`
+				DebugLogging             *bool     `json:"debug_logging"`
 			}
 			if !decodeJSON(w, r, &req) {
 				return
@@ -1035,6 +1115,27 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 			settings := map[string]string{
 				"session_ip_binding":   strconv.FormatBool(req.SessionIPBinding),
 				"update_check_enabled": strconv.FormatBool(req.UpdateCheckEnabled),
+			}
+			if req.ExternalProxyAuthOrigins != nil {
+				seen := map[string]bool{}
+				cleaned := make([]string, 0, len(*req.ExternalProxyAuthOrigins))
+				for _, raw := range *req.ExternalProxyAuthOrigins {
+					trimmed := strings.TrimSpace(raw)
+					if trimmed == "" {
+						continue
+					}
+					origin, err := config.ValidateOrigin(trimmed)
+					if err != nil {
+						writeErr(w, http.StatusBadRequest, "Invalid external proxy auth origin: "+err.Error())
+						return
+					}
+					if !seen[origin] {
+						seen[origin] = true
+						cleaned = append(cleaned, origin)
+					}
+				}
+				rawOrigins, _ := json.Marshal(cleaned)
+				settings["external_proxy_auth_origins"] = string(rawOrigins)
 			}
 			if req.SessionTTLHours != nil {
 				if *req.SessionTTLHours < 1 || *req.SessionTTLHours > 8760 {
@@ -1055,12 +1156,22 @@ func registerAuthRoutes(r chi.Router, database *db.DB, authSvc *auth.Service, mg
 			}
 			clearUpdateCache()
 			database.AddEventUser("", "info", "config", me.Username, "Updated security settings")
+			env := authSvc.Env()
 			writeJSON(w, http.StatusOK, map[string]any{
-				"ok":                   true,
-				"session_ip_binding":   req.SessionIPBinding,
-				"session_ttl_hours":    int(authSvc.SessionTTL().Hours()),
-				"update_check_enabled": isUpdateCheckEnabled(database),
-				"debug_logging":        config.DebugLoggingEnabled(),
+				"ok":                          true,
+				"data_dir":                    env.DataDir,
+				"master_key_source":           env.MasterKeySource,
+				"public_url":                  env.PublicURL,
+				"rp_id":                       env.RPID,
+				"rp_origins":                  env.RPOrigins,
+				"direct_http":                 env.DirectHTTP,
+				"trusted_proxies":             env.TrustedProxies,
+				"external_proxy_auth_origins": readExternalProxyAuthOrigins(database),
+				"derived_oidc_origin":         authSvc.OIDCIssuerOrigin(),
+				"session_ip_binding":          req.SessionIPBinding,
+				"session_ttl_hours":           int(authSvc.SessionTTL().Hours()),
+				"update_check_enabled":        isUpdateCheckEnabled(database),
+				"debug_logging":               config.DebugLoggingEnabled(),
 			})
 		})
 

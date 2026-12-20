@@ -1,4 +1,5 @@
 import { LoadingState } from "./LoadingState";
+import { ArrAvailabilityBadge, ArrScoreBadge } from "./ArrScoreBadge";
 import { MediaTransferStatus } from "./MediaTransferStatus";
 import { OperationStatus } from "./OperationStatus";
 import { withFeedback } from "../utils/actions";
@@ -152,6 +153,7 @@ export function MediaExplorer({
         search?: string;
         libFilters?: string[];
         capFilters?: string[];
+        arrFilters?: string[];
         sort?: string;
         pageSize?: number;
       };
@@ -168,6 +170,9 @@ export function MediaExplorer({
   const [capFilters, setCapFilters] = useState<string[]>(
     initialStored.capFilters || [],
   );
+  const [arrFilters, setArrFilters] = useState<string[]>(
+    initialStored.arrFilters || [],
+  );
   const [addedSince, setAddedSince] = useState("");
   const [sort, setSort] = useState(initialStored.sort || "season_first");
   const [page, setPage] = useState(1);
@@ -179,12 +184,12 @@ export function MediaExplorer({
     try {
       sessionStorage.setItem(
         storageKey,
-        JSON.stringify({ search, libFilters, capFilters, sort, pageSize }),
+        JSON.stringify({ search, libFilters, capFilters, arrFilters, sort, pageSize }),
       );
     } catch {
       // ignore storage errors
     }
-  }, [storageKey, search, libFilters, capFilters, sort, pageSize]);
+  }, [storageKey, search, libFilters, capFilters, arrFilters, sort, pageSize]);
   const [items, setItems] = useState<MediaItem[]>([]);
   const [groups, setGroups] = useState<GroupRow[]>([]);
   const [total, setTotal] = useState(0);
@@ -193,6 +198,7 @@ export function MediaExplorer({
   const statusParam = statusFilters.join(",");
   const libParam = libFilters.join(",");
   const capParam = capFilters.join(",");
+  const arrParam = arrFilters.join(",");
 
   const sortedCapDefs = [...CAP_DEFS].sort((a, b) =>
     t(a.labelKey).localeCompare(t(b.labelKey)),
@@ -209,6 +215,7 @@ export function MediaExplorer({
     const p = new URLSearchParams({
       search: debouncedSearch,
       status: statusParam,
+      arr_status: arrParam,
       library: libParam,
       capability: capParam,
       added_since: addedSince,
@@ -249,6 +256,7 @@ export function MediaExplorer({
     viewMode,
     debouncedSearch,
     statusParam,
+    arrParam,
     libParam,
     capParam,
     sort,
@@ -264,6 +272,7 @@ export function MediaExplorer({
       format,
       search,
       status: statusParam,
+      arr_status: arrParam,
       library: libParam,
       capability: capParam,
       added_since: addedSince,
@@ -305,6 +314,7 @@ export function MediaExplorer({
   const matchParams = new URLSearchParams({
     search: debouncedSearch,
     status: statusParam,
+    arr_status: arrParam,
     library: libParam,
     capability: capParam,
     added_since: addedSince,
@@ -423,6 +433,18 @@ export function MediaExplorer({
     capFilters,
     setCapFilters,
   );
+  const arrFilter = filter(
+    [
+      { value: "present", label: t("arr.status.present") },
+      { value: "missing", label: t("arr.status.missing") },
+      { value: "downloading", label: t("arr.status.downloading") },
+      { value: "cutoff_met", label: t("arr.cutoff.met") },
+      { value: "cutoff_unmet", label: t("arr.cutoff.unmet") },
+      { value: "unlinked", label: t("arr.score.unlinked") },
+    ],
+    arrFilters,
+    setArrFilters,
+  );
   const groupLayout = useTableLayout("catalog-groups", [
     titleColumn,
     {
@@ -456,6 +478,22 @@ export function MediaExplorer({
       mobile: true,
       sort: sortBy("status"),
       filter: statusFilter,
+    },
+    {
+      id: "availability",
+      label: t("arr.col.availability"),
+      width: 120,
+      tablet: true,
+      sort: sortBy("cutoff"),
+      filter: arrFilter,
+    },
+    {
+      id: "cf_score",
+      label: t("arr.col.score_cutoff"),
+      width: 155,
+      tablet: true,
+      sort: sortBy("score", "desc"),
+      filter: arrFilter,
     },
     {
       id: "capability",
@@ -534,6 +572,7 @@ export function MediaExplorer({
               Boolean(addedSince) ||
               libFilters.length > 0 ||
               statusFilters.length > 0 ||
+              arrFilters.length > 0 ||
               capFilters.length > 0 ||
               columnText.active ||
               search !== "" ||
@@ -544,6 +583,7 @@ export function MediaExplorer({
               columnText.clear();
               setLibFilters([]);
               setStatusFilters([]);
+              setArrFilters([]);
               setCapFilters([]);
               setSort("season_first");
               setPage(1);
@@ -617,6 +657,13 @@ export function MediaExplorer({
                         <td key="progress" className="tabular-nums">
                           {fmtNum(g.complete)} / {fmtNum(g.total)} (
                           {fmtNum(g.remaining)} {t("cap.left")})
+                          {g.arr && (
+                            <div className="operation-status-detail" style={{ marginTop: 4 }}>
+                              <span className={`badge ${g.arr.unmet > 0 ? "st-paused" : "st-complete"}`}>
+                                {fmtNum(g.arr.cutoff_met)}/{fmtNum(g.arr.present)} {t("arr.cutoff.met")}
+                              </span>
+                            </div>
+                          )}
                           {g.transfer && <MediaTransferStatus state={g.transfer} serverId={serverId} canScan={canScan} onChanged={()=>{void loadExplorer();onRefreshStatus();}}/>}
                         </td>
                       ),
@@ -859,6 +906,21 @@ export function MediaExplorer({
                                 </div>
                               )}
                             </div>
+                          </td>
+                        ),
+                        availability: (
+                          <td key="availability">
+                            <ArrAvailabilityBadge
+                              hasFile={it.arr ? it.arr.has_file : true}
+                              inQueue={it.arr?.in_queue}
+                              monitored={it.arr?.monitored}
+                              linked={Boolean(it.arr)}
+                            />
+                          </td>
+                        ),
+                        cf_score: (
+                          <td key="cf_score">
+                            <ArrScoreBadge info={it.arr} />
                           </td>
                         ),
                         capability: (
