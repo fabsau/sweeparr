@@ -5,7 +5,7 @@ import { serverApi } from "../api";
 import { Checkbox, InfoPopover } from "./Controls";
 import type { LibrarySummary, PathMapping, PreviewProviderConfig } from "../types";
 
-const MPG_CAPABILITIES = ["previews", "chapters", "intro", "credits", "loudness"] as const;
+const MPG_CAPABILITIES = ["previews", "intro", "credits", "loudness"] as const;
 
 function defaultConfig(): PreviewProviderConfig {
   return {
@@ -44,11 +44,13 @@ export function PreviewProviderCard({
   const [testing, setTesting] = useState(false);
   const [error, setError] = useState("");
   const [testResult, setTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [supportedCaps, setSupportedCaps] = useState<string[] | null>(null);
 
   useEffect(() => {
     if (!isAdmin || !serverId) return;
     let active = true;
     setTestResult(null);
+    setSupportedCaps(null);
     setError("");
     void serverApi<{ settings: PreviewProviderConfig }>(serverId, "/preview-provider")
       .then((res) => {
@@ -108,14 +110,23 @@ export function PreviewProviderCard({
   async function runTest() {
     setTesting(true);
     setTestResult(null);
+    setSupportedCaps(null);
     setError("");
     try {
-      const res = await serverApi<{ ok: boolean; error?: string; servers?: { id: string; name: string }[] }>(
+      const res = await serverApi<{
+        ok: boolean;
+        error?: string;
+        servers?: { id: string; name: string; supported_capabilities?: string[] }[];
+      }>(
         serverId,
         "/preview-provider/test",
         "POST",
         draft,
       );
+      const matched = res.servers?.find((s) => s.id === draft.server_id);
+      if (matched?.supported_capabilities) {
+        setSupportedCaps(matched.supported_capabilities);
+      }
       if (!res.ok) {
         setTestResult({ ok: false, msg: res.error || t("preview_provider.test_failed") });
       } else {
@@ -233,17 +244,23 @@ export function PreviewProviderCard({
           </label>
 
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-            <span className="small">{t("preview_provider.capabilities")}</span>
+            <div className="field-label-row">
+              <span className="small">{t("preview_provider.capabilities")}</span>
+              <InfoPopover title={t("preview_provider.capabilities")} text={t("preview_provider.capabilities_tip")} />
+            </div>
             <div className="action-group" style={{ gap: 12, flexWrap: "wrap" }}>
-              {MPG_CAPABILITIES.map((cap) => (
-                <Checkbox
-                  key={cap}
-                  checked={(draft.capabilities || ["previews"]).includes(cap)}
-                  disabled={saving}
-                  label={t(`cap.${cap}`)}
-                  onChange={() => toggleCapability(cap)}
-                />
-              ))}
+              {MPG_CAPABILITIES.map((cap) => {
+                const unsupported = supportedCaps !== null && !supportedCaps.includes(cap);
+                return (
+                  <Checkbox
+                    key={cap}
+                    checked={(draft.capabilities || ["previews"]).includes(cap)}
+                    disabled={saving || (unsupported && !(draft.capabilities || ["previews"]).includes(cap))}
+                    label={t(`cap.${cap}`)}
+                    onChange={() => toggleCapability(cap)}
+                  />
+                );
+              })}
             </div>
           </div>
 
