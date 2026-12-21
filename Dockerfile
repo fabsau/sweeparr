@@ -1,6 +1,6 @@
-# syntax=docker/dockerfile:1
+# syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 
-FROM --platform=$BUILDPLATFORM node:26-alpine AS web-build
+FROM --platform=$BUILDPLATFORM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS web-build
 WORKDIR /src/web
 COPY --link web/package.json web/package-lock.json web/.npmrc ./
 RUN --mount=type=cache,target=/root/.npm \
@@ -8,7 +8,7 @@ RUN --mount=type=cache,target=/root/.npm \
 COPY --link web/ ./
 RUN npm run build
 
-FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS go-build
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS go-build
 ARG TARGETOS
 ARG TARGETARCH
 ARG VERSION=0.9.5-dev
@@ -32,7 +32,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 FROM scratch AS binary-check
 COPY --from=go-build /out/sweeparr /sweeparr
 
-FROM alpine:3.24
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 ARG VERSION=0.9.5-dev
 ARG COMMIT=""
 ARG BUILD_DATE=""
