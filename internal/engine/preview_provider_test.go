@@ -40,7 +40,7 @@ func newFakeMPG(t *testing.T, serverID string) *fakeMPG {
 			http.Error(w, "offline", http.StatusServiceUnavailable)
 			return
 		}
-		if r.Header.Get("Auth-Token") != "secret-mpg-tok" {
+		if r.Header.Get("X-Auth-Token") != "secret-mpg-tok" {
 			http.Error(w, "unauthorized secret-mpg-tok", http.StatusUnauthorized)
 			return
 		}
@@ -67,7 +67,7 @@ func newFakeMPG(t *testing.T, serverID string) *fakeMPG {
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			id := "mpg-loud-1"
 			fps, _ := body["file_paths"].([]any)
-			j := map[string]any{"id": id, "status": "waiting_retry", "server_id": body["server_id"], "file_paths": fps}
+			j := map[string]any{"id": id, "kind": "loudness", "status": "waiting_retry", "server_id": body["server_id"], "file_paths": fps, "progress": map[string]any{"percent": 0, "cpu_fallback_files": 0}}
 			f.mu.Lock()
 			f.jobs[id] = j
 			f.mu.Unlock()
@@ -86,7 +86,7 @@ func newFakeMPG(t *testing.T, serverID string) *fakeMPG {
 			}
 			f.mu.Lock()
 			f.lastMarkerFP = paths
-			j := map[string]any{"id": id, "status": "pending", "server_id": body["server_id"], "file_paths": fps}
+			j := map[string]any{"id": id, "kind": "markers", "status": "pending", "server_id": body["server_id"], "file_paths": fps, "progress": map[string]any{"percent": 0, "cpu_fallback_files": 0}}
 			f.jobs[id] = j
 			f.mu.Unlock()
 			_ = json.NewEncoder(w).Encode(j)
@@ -99,7 +99,7 @@ func newFakeMPG(t *testing.T, serverID string) *fakeMPG {
 			}
 			id := "mpg-job-1"
 			fps, _ := body["file_paths"].([]any)
-			j := map[string]any{"id": id, "status": "pending", "server_id": body["server_id"], "file_paths": fps}
+			j := map[string]any{"id": id, "kind": "previews", "status": "pending", "server_id": body["server_id"], "config": map[string]any{"webhook_paths": fps}, "progress": map[string]any{"percent": 9, "cpu_fallback_files": 0}}
 			f.mu.Lock()
 			f.jobs[id] = j
 			f.mu.Unlock()
@@ -379,12 +379,20 @@ func TestMPGLostResponseReconcilesByPath(t *testing.T) {
 	_ = d.UpsertItems(w.rec.ID, []db.MediaItem{item})
 	// Simulate restart with submitted reservation whose ExternalJobID was lost on timeout.
 	fake.mu.Lock()
-	fake.jobs["recovered-99"] = map[string]any{"id": "recovered-99", "status": "running", "server_id": "flix-1", "file_paths": []string{video}}
+	fake.jobs["recovered-99"] = map[string]any{
+		"id":         "recovered-99",
+		"kind":       "previews",
+		"status":     "running",
+		"server_id":  "flix-1",
+		"created_at": time.Now().UTC().Format(time.RFC3339),
+		"progress":   map[string]any{"percent": 9, "cpu_fallback_files": 0},
+		"config":     map[string]any{"webhook_paths": []string{video}},
+	}
 	fake.mu.Unlock()
 	_, _, _ = d.ReserveAnalysisSlot(db.AnalysisReservation{
 		ServerID: w.rec.ID, OperationID: "op-lost", Provider: config.PreviewProviderMPG, Capability: "previews",
 		SubjectKind: "item", SubjectKey: item.Key, ItemKey: item.Key, RatingKey: item.RatingKey, Library: item.Library,
-		FilePath: video, Lifecycle: "submitted", StartDeadlineAt: time.Now().Unix() + 30,
+		FilePath: video, Lifecycle: "submitted", SubmittedAt: time.Now().Unix(), StartDeadlineAt: time.Now().Unix() + 30,
 	})
 	w.reconcileReservation(t.Context(), cfg)
 	res, _ := d.GetAnalysisReservation(w.rec.ID)
@@ -424,8 +432,9 @@ func TestMPGChaptersIntroSeasonAndCreditsOffload(t *testing.T) {
 	w, d := newTestWorker(t, ad, cfg)
 	w.seasonQuietWindow = 0
 	w.verifyGrace = 0
-	// Native Plex disabled for chapters/intro/credits must NOT drop MPG-offloaded capabilities.
-	_ = d.SetLibraryDisabledCaps(w.rec.ID, "Series", []string{"chapters", "intro", "credits"})
+	// Native Plex disabled for intro/credits must NOT drop MPG-offloaded capabilities.
+	// Chapters remain enabled in native Plex (never offloaded to MPG).
+	_ = d.SetLibraryDisabledCaps(w.rec.ID, "Series", []string{"intro", "credits"})
 	_ = d.UpsertItems(w.rec.ID, []db.MediaItem{ep1, ep2})
 
 	// 1. Season intro dispatched to POST /api/markers/jobs with BOTH season episode file_paths.
@@ -459,19 +468,22 @@ func TestMPGChaptersIntroSeasonAndCreditsOffload(t *testing.T) {
 	ad.setMissing("1", []string{"chapters"})
 	w.reconcileReservation(t.Context(), cfg)
 
-	// 3. Next capability is chapters via POST /api/jobs/manual.
+	// 3. Chapters must NOT fall through to MPG manual preview job; stays in Plex.
+	cfg.PreviewProvider.Capabilities = []string{"previews", "intro", "credits"}
 	w.processItem(&ep1, cfg)
-	if fake.submitCount.Load() != 1 || ad.callCount() != 0 {
-		t.Fatalf("expected 1 MPG manual job for chapters, manual=%d plex=%d", fake.submitCount.Load(), ad.callCount())
+	if fake.submitCount.Load() != 0 || ad.callCount() != 1 {
+		t.Fatalf("chapters must stay in Plex and never fall through to MPG manual previews: manual=%d plex=%d", fake.submitCount.Load(), ad.callCount())
 	}
-	fake.mu.Lock()
-	fake.jobs["mpg-job-1"]["status"] = "completed"
-	fake.mu.Unlock()
 	ad.setMissing("1", nil)
-	w.reconcileReservation(t.Context(), cfg)
+	resCh, _ := d.GetAnalysisReservation(w.rec.ID)
+	if resCh != nil {
+		resCh.StartDeadlineAt = time.Now().Unix() - 1
+		_ = d.UpdateAnalysisReservation(*resCh)
+		w.reconcileReservation(t.Context(), cfg)
+	}
 	got1, _ := d.GetItem(w.rec.ID, ep1.Key)
 	if got1.Status != "complete" {
-		t.Fatalf("expected ep1 complete after MPG intro+credits+chapters verified in Plex, got %+v", got1)
+		t.Fatalf("expected ep1 complete after MPG intro+credits and native chapters verified in Plex, got %+v", got1)
 	}
 
 	// 4. Loudness offload via POST /api/loudness/jobs handling waiting_retry -> completed_with_warnings -> verified.
@@ -482,8 +494,8 @@ func TestMPGChaptersIntroSeasonAndCreditsOffload(t *testing.T) {
 	ad.setMissing("1", []string{"loudness"})
 	_ = d.UpsertItems(w.rec.ID, []db.MediaItem{ep1})
 	w.processItem(&ep1, cfg)
-	if fake.loudCount.Load() != 1 || ad.callCount() != 0 {
-		t.Fatalf("expected 1 MPG loudness job, loud=%d plex=%d", fake.loudCount.Load(), ad.callCount())
+	if fake.loudCount.Load() != 1 || ad.callCount() != 1 {
+		t.Fatalf("expected 1 MPG loudness job and no extra plex calls, loud=%d plex=%d", fake.loudCount.Load(), ad.callCount())
 	}
 	w.reconcileReservation(t.Context(), cfg)
 	res, _ := d.GetAnalysisReservation(w.rec.ID)
@@ -498,5 +510,173 @@ func TestMPGChaptersIntroSeasonAndCreditsOffload(t *testing.T) {
 	got1, _ = d.GetItem(w.rec.ID, ep1.Key)
 	if got1.Status != "complete" {
 		t.Fatalf("expected ep1 complete after completed_with_warnings verified in Plex, got %+v", got1)
+	}
+}
+
+func TestMPGDecodeErrorDoesNotDoubleSubmitAndAmbiguousStaysUnresolved(t *testing.T) {
+	fake := newFakeMPG(t, "flix-1")
+	cfg, video := mpgTestSetup(t, fake.server.URL)
+	item := db.MediaItem{
+		Key: "Movies:1", RatingKey: "1", Library: "Movies", Kind: "movie", Title: "Movie",
+		Status: "pending", Missing: []string{"previews"},
+		FileParts: []db.MediaFilePart{{Path: video, Key: "p1", Size: 10}},
+	}
+	ad := newCoordAdapter(item)
+	w, d := newTestWorker(t, ad, cfg)
+	w.startDeadline = 30 * time.Second
+	_ = d.UpsertItems(w.rec.ID, []db.MediaItem{item})
+
+	// Simulate MPG accepting POST /api/jobs/manual (creating a running job) but
+	// returning an unreadable 200 OK body. Sweeparr must hold the slot and never
+	// submit a second job.
+	fake.onSubmit = func(rw http.ResponseWriter, _ *http.Request, body map[string]any) bool {
+		fake.mu.Lock()
+		fake.jobs["running-after-decode-err"] = map[string]any{
+			"id":         "running-after-decode-err",
+			"kind":       "previews",
+			"status":     "running",
+			"server_id":  body["server_id"],
+			"created_at": time.Now().UTC().Format(time.RFC3339),
+			"config":     map[string]any{"webhook_paths": body["file_paths"]},
+		}
+		fake.mu.Unlock()
+		rw.WriteHeader(http.StatusOK)
+		_, _ = rw.Write([]byte(`{"unexpected": true}`))
+		return true
+	}
+	w.processItem(&item, cfg)
+	if fake.submitCount.Load() != 1 {
+		t.Fatalf("expected 1 POST attempt, got %d", fake.submitCount.Load())
+	}
+	res, _ := d.GetAnalysisReservation(w.rec.ID)
+	if res == nil || res.Lifecycle != "submitted" || res.ExternalJobID != "" {
+		t.Fatalf("expected held submitted reservation after decode error, got %+v", res)
+	}
+	// Attempting to process again must NOT submit a second job.
+	w.processItem(&item, cfg)
+	if fake.submitCount.Load() != 1 {
+		t.Fatalf("must never double-submit after decode error, got %d submits", fake.submitCount.Load())
+	}
+	// Reconcile attaches to running-after-decode-err by path.
+	w.reconcileReservation(t.Context(), cfg)
+	res, _ = d.GetAnalysisReservation(w.rec.ID)
+	if res == nil || res.ExternalJobID != "running-after-decode-err" || res.Lifecycle != "running" {
+		t.Fatalf("expected reconcile to attach to running-after-decode-err, got %+v", res)
+	}
+	_ = d.ReleaseAnalysisReservation(w.rec.ID, res.OperationID)
+
+	// Ambiguous match (two distinct fresh jobs for same file/server/kind) must remain unresolved.
+	fake.mu.Lock()
+	fake.jobs["dup-a"] = map[string]any{"id": "dup-a", "kind": "previews", "status": "running", "server_id": "flix-1", "created_at": time.Now().UTC().Format(time.RFC3339), "config": map[string]any{"webhook_paths": []string{video}}}
+	fake.jobs["dup-b"] = map[string]any{"id": "dup-b", "kind": "previews", "status": "running", "server_id": "flix-1", "created_at": time.Now().UTC().Format(time.RFC3339), "config": map[string]any{"webhook_paths": []string{video}}}
+	delete(fake.jobs, "running-after-decode-err")
+	fake.mu.Unlock()
+	_, _, _ = d.ReserveAnalysisSlot(db.AnalysisReservation{
+		ServerID: w.rec.ID, OperationID: "op-ambig", Provider: config.PreviewProviderMPG, Capability: "previews",
+		SubjectKind: "item", SubjectKey: item.Key, ItemKey: item.Key, RatingKey: item.RatingKey, Library: item.Library,
+		FilePath: video, Lifecycle: "submitted", SubmittedAt: time.Now().Unix(), StartDeadlineAt: time.Now().Unix() + 30,
+	})
+	w.reconcileReservation(t.Context(), cfg)
+	res, _ = d.GetAnalysisReservation(w.rec.ID)
+	if res == nil || res.ExternalJobID != "" || !strings.Contains(res.Detail, "Ambiguous") {
+		t.Fatalf("ambiguous match must remain unresolved, got %+v", res)
+	}
+}
+
+func TestMPGPublishedBIFDelayedVerificationAcrossHoursAndRestart(t *testing.T) {
+	fake := newFakeMPG(t, "flix-1")
+	cfg, video := mpgTestSetup(t, fake.server.URL)
+	item := db.MediaItem{
+		Key: "Movies:1", RatingKey: "1", Library: "Movies", Kind: "movie", Title: "Movie",
+		Status: "pending", Missing: []string{"previews"},
+		FileParts: []db.MediaFilePart{{Path: video, Key: "p1", Size: 10}},
+	}
+	ad := newCoordAdapter(item)
+	w, d := newTestWorker(t, ad, cfg)
+	w.verifyGrace = 0
+	w.startDeadline = 0
+	_ = d.UpsertItems(w.rec.ID, []db.MediaItem{item})
+
+	// 1. Submit previews to MPG and complete job while Plex still lacks indexes=sd.
+	w.processItem(&item, cfg)
+	if fake.submitCount.Load() != 1 {
+		t.Fatalf("expected 1 MPG submit, got %d", fake.submitCount.Load())
+	}
+	fake.mu.Lock()
+	fake.jobs["mpg-job-1"]["status"] = "completed"
+	fake.mu.Unlock()
+	w.reconcileReservation(t.Context(), cfg)
+
+	// Heavy slot must be released, item must NOT be complete (upload gate preserved),
+	// and published-but-unverified state must be persisted.
+	if res, _ := d.GetAnalysisReservation(w.rec.ID); res != nil {
+		t.Fatalf("expected heavy slot released while waiting for Plex publication, got %+v", res)
+	}
+	got, _ := d.GetItem(w.rec.ID, item.Key)
+	if got.Status == "complete" || !strings.Contains(got.LastError, "awaiting_publication:") {
+		t.Fatalf("expected pending awaiting_publication state, got %+v", got)
+	}
+
+	// 2. Simulate restart (new ServerWorker on same DB) and hours elapsed.
+	w2 := newServerWorker(d, w.rec, ad)
+	w2.verifyGrace = 0
+	w2.startDeadline = 0
+	// Next pass schedules at most ONE targeted Plex Analyze ("metadata") and ZERO extra MPG jobs.
+	w2.processItem(got, cfg)
+	if fake.submitCount.Load() != 1 {
+		t.Fatalf("must not start a second MPG job for published artifact, submits=%d", fake.submitCount.Load())
+	}
+	if trig := ad.triggerNames(); len(trig) != 1 || trig[0] != "1:metadata" {
+		t.Fatalf("expected single targeted Plex analyze (metadata), got %v", trig)
+	}
+	// Plex still hasn't recognized BIF after Analyze -> slot released, stays awaiting_publication.
+	if res, _ := d.GetAnalysisReservation(w.rec.ID); res != nil {
+		res.StartDeadlineAt = time.Now().Unix() - 1
+		_ = d.UpdateAnalysisReservation(*res)
+		w2.reconcileReservation(t.Context(), cfg)
+	}
+	if res, _ := d.GetAnalysisReservation(w.rec.ID); res != nil {
+		t.Fatalf("expected slot released after targeted analyze, got %+v", res)
+	}
+
+	// 3. Simulate hours passing and another restart: still must NOT run Analyze again
+	// and must NOT submit a second MPG job.
+	w3 := newServerWorker(d, w.rec, ad)
+	got, _ = d.GetItem(w.rec.ID, item.Key)
+	w3.processItem(got, cfg)
+	if fake.submitCount.Load() != 1 || ad.callCount() != 1 {
+		t.Fatalf("subsequent rechecks must not repeat MPG or Analyze: mpg=%d plex=%d", fake.submitCount.Load(), ad.callCount())
+	}
+
+	// 4. Maintenance window completes and Plex now exposes indexes=sd.
+	ad.setMissing("1", nil)
+	got, _ = d.GetItem(w.rec.ID, item.Key)
+	w3.processItem(got, cfg)
+	got, _ = d.GetItem(w.rec.ID, item.Key)
+	if got.Status != "complete" || len(got.Missing) != 0 {
+		t.Fatalf("expected item complete once Plex publishes indexes=sd, got %+v", got)
+	}
+	if fake.submitCount.Load() != 1 {
+		t.Fatalf("expected total MPG submits=1 across entire lifecycle, got %d", fake.submitCount.Load())
+	}
+}
+
+func TestMPGCapabilityValidationPerServer(t *testing.T) {
+	fake := newFakeMPG(t, "saunaflix")
+	cfg, _ := mpgTestSetup(t, fake.server.URL)
+	cfg.PreviewProvider.ServerID = "saunaflix"
+	cfg.PreviewProvider.Capabilities = []string{"previews"}
+	ad := newCoordAdapter()
+	w, _ := newTestWorker(t, ad, cfg)
+
+	// Previews-only worker accepts previews.
+	if _, err := w.TestPreviewProvider(t.Context(), *cfg.PreviewProvider); err != nil {
+		t.Fatalf("expected previews-only config to pass validation, got %v", err)
+	}
+	// Previews-only worker rejects markers/loudness.
+	bad := *cfg.PreviewProvider
+	bad.Capabilities = []string{"previews", "intro", "credits", "loudness"}
+	if _, err := w.TestPreviewProvider(t.Context(), bad); err == nil || !strings.Contains(err.Error(), "does not support") {
+		t.Fatalf("expected unsupported capabilities error on previews-only worker, got %v", err)
 	}
 }

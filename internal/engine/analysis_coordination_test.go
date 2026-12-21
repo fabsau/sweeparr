@@ -638,3 +638,64 @@ func TestAcceptanceMetricsSummary(t *testing.T) {
 	ratePerHour := float64(verified) / elapsed.Hours()
 	t.Logf("ACCEPTANCE_METRICS ops_per_season=%d max_concurrency=%d verified_files=%d elapsed_ms=%d verified_per_hour=%.0f unresolved=%v", ops, maxConc, verified, elapsed.Milliseconds(), ratePerHour, unresolved)
 }
+
+func TestNeverStartedNotLabelledNoMatchIncludingPreviewsAndUnchangedSeason(t *testing.T) {
+	cfg := config.DefaultScannerConfig()
+	cfg.LibraryCapabilities = map[string][]string{"Movies": {"previews"}, "Series": {"intro"}}
+	cfg.MaxAttempts = 1
+
+	mov := db.MediaItem{
+		Key: "Movies:10", RatingKey: "10", Library: "Movies", Kind: "movie", Title: "No BIF Movie",
+		Status: "pending", Missing: []string{"previews"},
+		FileParts: []db.MediaFilePart{{Path: "/media/movie.mkv", Key: "p10", Size: 1024}},
+	}
+	ep1 := makeEpisode("Series", "21", "Silent Show", 1, 1, "s1", "intro")
+	ep2 := makeEpisode("Series", "22", "Silent Show", 1, 2, "s1", "intro")
+	ad := newCoordAdapter(mov, ep1, ep2)
+	w, d := newTestWorker(t, ad, cfg)
+	w.seasonQuietWindow = 0
+	w.startDeadline = 0
+	w.verifyGrace = 0
+	if err := d.UpsertItems(w.rec.ID, []db.MediaItem{mov, ep1, ep2}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Previews request accepted by Plex with NO observed activity before start deadline -> never_started, NEVER no_match.
+	w.processItem(&mov, cfg)
+	res, _ := d.GetAnalysisReservation(w.rec.ID)
+	res.StartDeadlineAt = time.Now().Unix() - 1
+	_ = d.UpdateAnalysisReservation(*res)
+	w.reconcileReservation(t.Context(), cfg)
+	gotMov, _ := d.GetItem(w.rec.ID, mov.Key)
+	if !slices.Contains(gotMov.Missing, "previews") || gotMov.LastError == "" || gotMov.LastError[:14] != "never_started:" {
+		t.Fatalf("expected never_started for unobserved previews, got %+v", gotMov)
+	}
+
+	// 2. Previews request where activity WAS observed and completed, yet BIF still absent -> failed, NEVER no_match.
+	_, _ = d.ResetRetries(w.rec.ID, []string{mov.Key})
+	w.processItem(&mov, cfg)
+	ad.setActivities(media.ActivityInfo{UUID: "bif-1", Type: "media.generate.bif", Subtitle: mov.Title})
+	w.reconcileReservation(t.Context(), cfg)
+	ad.setActivities()
+	w.reconcileReservation(t.Context(), cfg)
+	w.reconcileReservation(t.Context(), cfg)
+	gotMov, _ = d.GetItem(w.rec.ID, mov.Key)
+	if len(gotMov.LastError) < 7 || gotMov.LastError[:7] != "failed:" {
+		t.Fatalf("expected failed (never no_match) for missing previews after observed activity, got %+v", gotMov)
+	}
+
+	// 3. Unchanged season with NO observed intro activity -> never_started (bounded by MaxAttempts), NEVER no_match.
+	w.processItem(&ep1, cfg)
+	res, _ = d.GetAnalysisReservation(w.rec.ID)
+	res.StartDeadlineAt = time.Now().Unix() - 1
+	_ = d.UpdateAnalysisReservation(*res)
+	w.reconcileReservation(t.Context(), cfg)
+	gotEp1, _ := d.GetItem(w.rec.ID, ep1.Key)
+	if gotEp1.Status != "exhausted" || len(gotEp1.LastError) < 14 || gotEp1.LastError[:14] != "never_started:" {
+		t.Fatalf("expected unchanged season with no activity to be never_started (not no_match), got %+v", gotEp1)
+	}
+	batch, _ := d.GetSeasonBatch(w.rec.ID, "Series", "s1")
+	if batch == nil || !batch.Exhausted || len(batch.LastError) < 14 || batch.LastError[:14] != "never_started:" {
+		t.Fatalf("expected season batch LastError never_started, got %+v", batch)
+	}
+}

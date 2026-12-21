@@ -157,7 +157,7 @@ func (w *ServerWorker) evaluateSeasonIntro(current *db.MediaItem, cfg config.Sca
 	}
 
 	if batch.Exhausted && batch.ExhaustedFingerprint == fp {
-		reason := "no_match: intro detection produced no match for unchanged season"
+		reason := "exhausted: intro attempts reached limit for unchanged season"
 		if batch.LastError != "" {
 			reason = batch.LastError
 		}

@@ -35,9 +35,15 @@ func (d *DB) ReconcileVersion(server string, j UploadJob) error {
 }
 
 type CapabilityAttempt struct {
-	Attempts  int    `json:"attempts"`
-	Requested int64  `json:"requested"`
-	Error     string `json:"error,omitempty"`
+	Attempts           int    `json:"attempts"`
+	Requested          int64  `json:"requested"`
+	Error              string `json:"error,omitempty"`
+	PublishedAt        int64  `json:"published_at,omitempty"`
+	PublishedJobID     string `json:"published_job_id,omitempty"`
+	PublishedPartKey   string `json:"published_part_key,omitempty"`
+	PublishedFilePath  string `json:"published_file_path,omitempty"`
+	PublishedIdentity  string `json:"published_identity,omitempty"`
+	AnalyzeAttemptedAt int64  `json:"analyze_attempted_at,omitempty"`
 }
 type AnalysisProgress struct {
 	Version string                       `json:"version"`

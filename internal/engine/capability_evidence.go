@@ -2,6 +2,7 @@ package engine
 
 import (
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/fabsau/sweeparr/internal/config"
@@ -45,10 +46,16 @@ func (w *ServerWorker) recordEvidence(j db.UploadJob, item db.MediaItem, cfg con
 		case slices.Contains(omitted, cap):
 			r.State = "optional"
 		case slices.Contains(missing, cap):
+			errText := strings.TrimSpace(a.Error)
+			if errText == "" {
+				errText = strings.TrimSpace(current.LastError)
+			}
 			switch {
-			case a.Error != "" && (len(a.Error) >= 8 && a.Error[:8] == "no_match"):
-				r.State = "no_match"
-			case current.Status == "exhausted" && (cap == "intro" && item.SeasonKey != ""):
+			case a.PublishedAt > 0 || strings.HasPrefix(errText, "awaiting_publication:"):
+				r.State = "awaiting_publication"
+			case strings.HasPrefix(errText, "never_started:"):
+				r.State = "never_started"
+			case capabilitySupportsNoMatch(cap) && strings.HasPrefix(errText, "no_match:"):
 				r.State = "no_match"
 			case current.Status == "exhausted" || a.Error != "":
 				r.State = "failed"
@@ -64,7 +71,7 @@ func (w *ServerWorker) recordEvidence(j db.UploadJob, item db.MediaItem, cfg con
 		if r.State == "verified" {
 			r.Verified = inspected
 		}
-		if r.State == "awaiting" || r.State == "processing" || r.State == "missing" || r.State == "failed" || r.State == "unknown" || r.State == "no_match" {
+		if r.State == "awaiting" || r.State == "awaiting_publication" || r.State == "never_started" || r.State == "processing" || r.State == "missing" || r.State == "failed" || r.State == "unknown" || r.State == "no_match" {
 			r.Next = current.NextRetryAt
 			if current.Status == "exhausted" {
 				r.Next = time.Now().Unix() + 6*3600

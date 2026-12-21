@@ -88,6 +88,7 @@ func (w *ServerWorker) requestMissing(ctx context.Context, item, current *db.Med
 	// Deterministic serial selection: intro (coordinated per season) -> credits
 	// (per item) -> remaining capabilities serially.
 	selected := ""
+	selectedPublishedAnalyze := false
 	earliest := int64(0)
 	deferReason := ""
 	var seasonDecision seasonIntroDecision
@@ -136,6 +137,35 @@ func (w *ServerWorker) requestMissing(ctx context.Context, item, current *db.Med
 		}
 
 		a := p.Caps[cap]
+		if cap == "previews" && a.PublishedAt > 0 {
+			if !publishedArtifactValid(current, a) {
+				// File or part changed since publication: clear stale pending artifact
+				// so a fresh generation can run cleanly.
+				a.PublishedAt = 0
+				a.PublishedJobID = ""
+				a.PublishedPartKey = ""
+				a.PublishedFilePath = ""
+				a.PublishedIdentity = ""
+				a.AnalyzeAttemptedAt = 0
+				a.Error = ""
+				p.Caps[cap] = a
+				_ = w.db.SaveAnalysisProgress(w.rec.ID, item.Key, p)
+			} else if a.AnalyzeAttemptedAt > 0 {
+				// Already ran at most one targeted Plex Analyze; keep waiting for
+				// scheduled Plex publication without starting a duplicate MPG job.
+				due := now.Unix() + 900
+				if earliest == 0 || due < earliest {
+					earliest = due
+					deferReason = "awaiting_publication: MPG published previews; awaiting scheduled Plex maintenance recheck"
+				}
+				continue
+			} else {
+				// Schedule at most one targeted Plex Analyze under the server-wide slot.
+				selected = cap
+				selectedPublishedAnalyze = true
+				break
+			}
+		}
 		if a.Requested > 0 {
 			due := a.Requested + int64(min(cfg.RetryMaxSeconds, max(120, cfg.RetryInitialSeconds)*(1<<max(0, min(a.Attempts-1, 6)))))
 			if due > now.Unix() {
@@ -233,7 +263,19 @@ func (w *ServerWorker) requestMissing(ctx context.Context, item, current *db.Med
 	a := p.Caps[selected]
 	nextAttempt := a.Attempts + 1
 	provider := "plex"
-	if cfg.PreviewProvider.EnabledForCapability(current.Library, selected) {
+	if selectedPublishedAnalyze {
+		subjectKind = "mpg_publication_analyze"
+		if a.PublishedPartKey != "" {
+			partKey = a.PublishedPartKey
+		}
+		if a.PublishedFilePath != "" {
+			filePath = a.PublishedFilePath
+		}
+		if a.PublishedIdentity != "" {
+			fileIdentity = a.PublishedIdentity
+		}
+		nextAttempt = max(1, a.Attempts)
+	} else if cfg.PreviewProvider.EnabledForCapability(current.Library, selected) {
 		provider = config.PreviewProviderMPG
 	}
 	res := db.AnalysisReservation{
@@ -279,6 +321,9 @@ func (w *ServerWorker) requestMissing(ctx context.Context, item, current *db.Med
 	target := *current
 	target.Missing = []string{selected}
 	triggers := triggersForItem(&target, cfg)
+	if selectedPublishedAnalyze {
+		triggers = []string{"metadata"}
+	}
 	if len(triggers) == 0 {
 		_ = w.db.ReleaseAnalysisReservation(w.rec.ID, opID)
 		a.Attempts = nextAttempt
@@ -292,9 +337,14 @@ func (w *ServerWorker) requestMissing(ctx context.Context, item, current *db.Med
 	}
 
 	// Persist attempt checkpoints BEFORE making the network call.
-	a.Attempts = nextAttempt
-	a.Requested = now.Unix()
-	a.Error = ""
+	if selectedPublishedAnalyze {
+		a.AnalyzeAttemptedAt = now.Unix()
+		a.Error = "awaiting_publication: running targeted Plex analyze for published previews"
+	} else {
+		a.Attempts = nextAttempt
+		a.Requested = now.Unix()
+		a.Error = ""
+	}
 	p.Caps[selected] = a
 	if err := w.db.SaveAnalysisProgress(w.rec.ID, item.Key, p); err != nil {
 		_ = w.db.ReleaseAnalysisReservation(w.rec.ID, opID)
@@ -344,6 +394,9 @@ func (w *ServerWorker) requestMissing(ctx context.Context, item, current *db.Med
 		res.Detail = fmt.Sprintf("Plex %s HTTP %d, awaiting verification", selected, status)
 		_ = w.db.UpdateAnalysisReservation(res)
 		detail = fmt.Sprintf("Plex %s HTTP %d in %s, awaiting verification", selected, status, time.Since(now).Round(time.Millisecond))
+		if selectedPublishedAnalyze && w.tryCompleteReservation(ctx, cfg, &res) {
+			return
+		}
 	} else if errors.Is(requestErr, context.DeadlineExceeded) {
 		// Timeout after send: Plex may have accepted the request. Keep the slot
 		// held and reconcile before allowing any resubmission.

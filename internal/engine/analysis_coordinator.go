@@ -14,6 +14,15 @@ import (
 	"github.com/fabsau/sweeparr/internal/media"
 )
 
+func capabilitySupportsNoMatch(capName string) bool {
+	switch capName {
+	case "intro", "credits", "ads":
+		return true
+	default:
+		return false
+	}
+}
+
 func newOperationID(capability, ratingKey string) string {
 	var b [6]byte
 	_, _ = rand.Read(b[:])
@@ -172,7 +181,11 @@ func (w *ServerWorker) reconcileReservation(ctx context.Context, cfg config.Scan
 			_ = w.db.UpdateAnalysisReservation(*res)
 			return
 		}
-		w.finishPlexReservation(ctx, cfg, res, "")
+		if res.SubjectKind == "mpg_publication_analyze" {
+			w.finishPublishedAnalyzeReservation(ctx, cfg, res)
+			return
+		}
+		w.finishPlexReservation(ctx, cfg, res, "never_started: Plex accepted "+res.Capability+" request but no matching activity was observed before start deadline")
 	case "running":
 		res.Lifecycle = "verifying"
 		res.Detail = "Activity ended; verifying Plex metadata"
@@ -201,10 +214,18 @@ func (w *ServerWorker) reconcileReservation(ctx context.Context, cfg config.Scan
 			since = res.UpdatedAt
 		}
 		if now-since >= int64(w.verifyGrace/time.Second) {
+			if res.SubjectKind == "mpg_publication_analyze" {
+				w.finishPublishedAnalyzeReservation(ctx, cfg, res)
+				return
+			}
 			w.finishPlexReservation(ctx, cfg, res, "")
 		}
 	default:
-		w.finishPlexReservation(ctx, cfg, res, "")
+		if res.SubjectKind == "mpg_publication_analyze" {
+			w.finishPublishedAnalyzeReservation(ctx, cfg, res)
+			return
+		}
+		w.finishPlexReservation(ctx, cfg, res, "never_started: unexpected reservation lifecycle "+res.Lifecycle)
 	}
 }
 
@@ -285,9 +306,18 @@ func (w *ServerWorker) finishPlexReservation(ctx context.Context, cfg config.Sca
 	}
 
 	// Capability is still missing after Plex finished or deadline expired.
-	detail := "no_match: " + res.Capability + " not present after Plex run"
-	if forceErr != "" {
+	// Only report confirmed no_match for marker capabilities where a matching
+	// Plex activity was actually observed and completed cleanly.
+	var detail string
+	switch {
+	case forceErr != "":
 		detail = forceErr
+	case res.StartedAt == 0:
+		detail = "never_started: " + res.Capability + " had no observed Plex activity"
+	case capabilitySupportsNoMatch(res.Capability):
+		detail = "no_match: " + res.Capability + " not present after observed Plex run"
+	default:
+		detail = "failed: " + res.Capability + " not present after Plex activity completed"
 	}
 	a.Error = detail
 	if p.Caps == nil {
@@ -313,6 +343,12 @@ func (w *ServerWorker) finishSeasonIntroReservation(ctx context.Context, cfg con
 	if err != nil {
 		return
 	}
+	missingDetail := "no_match: intro not present after observed season analysis"
+	if forceErr != "" {
+		missingDetail = forceErr
+	} else if res.StartedAt == 0 {
+		missingDetail = "never_started: intro had no observed season activity"
+	}
 	anyMissingIntro := false
 	for _, m := range members {
 		inspectCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -326,7 +362,7 @@ func (w *ServerWorker) finishSeasonIntroReservation(ctx context.Context, cfg con
 		_ = w.db.UpsertItems(w.rec.ID, []db.MediaItem{*updated})
 		if slices.Contains(updated.Missing, "intro") {
 			anyMissingIntro = true
-			_ = w.db.MarkItemResult(w.rec.ID, updated.Key, "pending", m.Attempts, now+60, "no_match: intro not present after season analysis", updated.Missing)
+			_ = w.db.MarkItemResult(w.rec.ID, updated.Key, "pending", m.Attempts, now+60, missingDetail, updated.Missing)
 		} else {
 			status := "complete"
 			detail := ""
@@ -362,6 +398,8 @@ func (w *ServerWorker) finishSeasonIntroReservation(ctx context.Context, cfg con
 		batch.NextRetryAt = 0
 		if forceErr != "" {
 			batch.LastError = forceErr
+		} else if res.StartedAt == 0 {
+			batch.LastError = "never_started: intro had no observed activity for unchanged season"
 		} else {
 			batch.LastError = "no_match: intro detection produced no match for unchanged season"
 		}
@@ -374,9 +412,7 @@ func (w *ServerWorker) finishSeasonIntroReservation(ctx context.Context, cfg con
 	} else {
 		backoff := int64(min(cfg.RetryMaxSeconds, max(120, cfg.RetryInitialSeconds)*(1<<max(0, min(batch.Attempts-1, 6)))))
 		batch.NextRetryAt = now + backoff
-		if forceErr != "" {
-			batch.LastError = forceErr
-		}
+		batch.LastError = missingDetail
 	}
 	_ = w.db.UpsertSeasonBatch(*batch)
 }
