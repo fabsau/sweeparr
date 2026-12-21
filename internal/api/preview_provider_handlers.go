@@ -65,7 +65,7 @@ func registerPreviewProviderRoutes(r chi.Router, authSvc *auth.Service, mgr *eng
 			}
 			servers, err := wk.TestPreviewProvider(r.Context(), candidate)
 			if err != nil {
-				writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+				writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error(), "servers": servers})
 				return
 			}
 			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "servers": servers})

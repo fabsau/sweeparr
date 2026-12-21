@@ -330,7 +330,21 @@ func (m plexMetadata) toMediaItem(library string) db.MediaItem {
 			adsOK = true
 		}
 	}
-	chapOK := m.ChapterSource != "" || len(m.Chapter) > 0
+	// Distinguish chapter boundaries from generated chapter thumbnails:
+	// when Plex expands Chapter entries, require thumb/filter evidence on each
+	// chapter rather than treating bare chapter boundaries as verified thumbnails.
+	chapOK := false
+	if len(m.Chapter) > 0 {
+		chapOK = true
+		for _, ch := range m.Chapter {
+			if strings.TrimSpace(string(ch.Thumb)) == "" && strings.TrimSpace(string(ch.Filter)) == "" {
+				chapOK = false
+				break
+			}
+		}
+	} else if m.ChapterSource != "" {
+		chapOK = true
+	}
 	var missing []string
 	if !loudOK {
 		missing = append(missing, "loudness")

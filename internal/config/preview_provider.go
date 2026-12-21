@@ -13,7 +13,8 @@ const (
 )
 
 // AllMPGCapabilities lists the capabilities that can be offloaded to Media Preview Generator.
-var AllMPGCapabilities = []string{"previews", "chapters", "intro", "credits", "loudness"}
+// Chapters are intentionally excluded: MPG does not create chapter boundaries.
+var AllMPGCapabilities = []string{"previews", "intro", "credits", "loudness"}
 
 // PreviewProviderConfig configures an optional per-server Media Preview Generator
 // integration. The default provider is "plex" (disabled / native Plex generation).

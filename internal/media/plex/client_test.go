@@ -220,3 +220,31 @@ func TestMultiPartDeepAnalysisRequiresAllVideoParts(t *testing.T) {
 		t.Fatalf("expected scoped deep_analysis evidence, got %+v", item.VersionMissing)
 	}
 }
+
+func TestChapterBoundariesVsThumbnails(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/metadata/10") {
+			// Chapter boundaries without thumb or filter must still report chapters missing.
+			_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[{"ratingKey":"10","type":"movie","Chapter":[{"id":1},{"id":2}],"Media":[{"Part":[{"key":"p1","file":"a.mkv","size":10}]}]}]}}`))
+			return
+		}
+		// Chapters with thumb evidence satisfy chapters.
+		_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[{"ratingKey":"11","type":"movie","Chapter":[{"id":1,"thumb":"/library/media/11/chapterImages/1"},{"id":2,"thumb":"/library/media/11/chapterImages/2"}],"Media":[{"Part":[{"key":"p1","file":"b.mkv","size":10}]}]}]}}`))
+	}))
+	defer server.Close()
+	c := plex.NewClient(server.URL, "test", true)
+	boundariesOnly, err := c.InspectItem(t.Context(), "10", "Movies")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(boundariesOnly.Missing, "chapters") {
+		t.Fatalf("chapter boundaries without thumbnails must still require chapter thumbnails, got missing=%v", boundariesOnly.Missing)
+	}
+	withThumbs, err := c.InspectItem(t.Context(), "11", "Movies")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(withThumbs.Missing, "chapters") {
+		t.Fatalf("chapters with thumb paths should be satisfied, got missing=%v", withThumbs.Missing)
+	}
+}

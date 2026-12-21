@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/fabsau/sweeparr/internal/config"
@@ -99,7 +100,26 @@ func (w *ServerWorker) TestPreviewProvider(ctx context.Context, candidate config
 		return nil, err
 	}
 	client := mpg.NewClient(candidate.URL, candidate.Token, candidate.SSLVerify)
-	return client.TestConnection(ctx, candidate.ServerID)
+	servers, err := client.TestConnection(ctx, candidate.ServerID)
+	if err != nil {
+		return servers, err
+	}
+	for _, s := range servers {
+		if s.ID != candidate.ServerID {
+			continue
+		}
+		var unsupported []string
+		for _, capName := range candidate.Capabilities {
+			if !slices.Contains(s.SupportedCapabilities, capName) {
+				unsupported = append(unsupported, capName)
+			}
+		}
+		if len(unsupported) > 0 {
+			return servers, fmt.Errorf("MPG server %q does not support selected capabilities: %s (supported: %s)", s.ID, strings.Join(unsupported, ", "), strings.Join(s.SupportedCapabilities, ", "))
+		}
+		break
+	}
+	return servers, nil
 }
 
 func (w *ServerWorker) mpgClientFor(pp *config.PreviewProviderConfig) *mpg.Client {
