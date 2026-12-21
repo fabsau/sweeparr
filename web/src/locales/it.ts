@@ -1298,6 +1298,7 @@ export const it: Record<string, string> = {
   "preview_provider.ssl_verify": "Verifica certificati TLS",
   "preview_provider.server_id": "ID server",
   "preview_provider.media_root": "Radice media",
+  "preview_provider.capabilities": "Funzionalità delegate",
   "preview_provider.path_mappings": "Mappature percorsi",
   "preview_provider.add_mapping": "Aggiungi mappatura",
   "preview_provider.mpg_path_placeholder": "/media/percorso (nel provider)",

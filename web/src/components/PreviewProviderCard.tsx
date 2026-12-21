@@ -5,6 +5,8 @@ import { serverApi } from "../api";
 import { Checkbox, InfoPopover } from "./Controls";
 import type { LibrarySummary, PathMapping, PreviewProviderConfig } from "../types";
 
+const MPG_CAPABILITIES = ["previews", "chapters", "intro", "credits", "loudness"] as const;
+
 function defaultConfig(): PreviewProviderConfig {
   return {
     provider: "plex",
@@ -14,6 +16,7 @@ function defaultConfig(): PreviewProviderConfig {
     ssl_verify: true,
     server_id: "",
     media_root: "",
+    capabilities: ["previews"],
     path_mappings: [],
     excluded_libraries: [],
   };
@@ -54,6 +57,7 @@ export function PreviewProviderCard({
           ...defaultConfig(),
           ...res.settings,
           token: "",
+          capabilities: res.settings.capabilities?.length ? res.settings.capabilities : ["previews"],
           path_mappings: res.settings.path_mappings || [],
           excluded_libraries: res.settings.excluded_libraries || [],
         };
@@ -78,6 +82,15 @@ export function PreviewProviderCard({
       ...prev,
       path_mappings: prev.path_mappings.map((m, i) => (i === idx ? { ...m, ...patch } : m)),
     }));
+  };
+
+  const toggleCapability = (cap: string) => {
+    setDraft((prev) => {
+      const current = prev.capabilities || ["previews"];
+      const has = current.includes(cap);
+      const next = has ? current.filter((c) => c !== cap) : [...current, cap];
+      return { ...prev, capabilities: next.length ? next : ["previews"] };
+    });
   };
 
   const toggleExcluded = (lib: string) => {
@@ -130,6 +143,7 @@ export function PreviewProviderCard({
         ...defaultConfig(),
         ...res.settings,
         token: "",
+        capabilities: res.settings.capabilities?.length ? res.settings.capabilities : ["previews"],
         path_mappings: res.settings.path_mappings || [],
         excluded_libraries: res.settings.excluded_libraries || [],
       };
@@ -217,6 +231,21 @@ export function PreviewProviderCard({
               onChange={(e) => setDraft((prev) => ({ ...prev, media_root: e.target.value }))}
             />
           </label>
+
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <span className="small">{t("preview_provider.capabilities")}</span>
+            <div className="action-group" style={{ gap: 12, flexWrap: "wrap" }}>
+              {MPG_CAPABILITIES.map((cap) => (
+                <Checkbox
+                  key={cap}
+                  checked={(draft.capabilities || ["previews"]).includes(cap)}
+                  disabled={saving}
+                  label={t(`cap.${cap}`)}
+                  onChange={() => toggleCapability(cap)}
+                />
+              ))}
+            </div>
+          </div>
 
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
             <div className="section-head-row">

@@ -886,17 +886,16 @@ func evaluateItemStatus(it db.MediaItem, cfg config.ScannerConfig, disabledCaps 
 		}
 	}
 	disabledSet := map[string]bool{}
-	externalPreviews := cfg.PreviewProvider.EnabledForLibrary(it.Library)
 	if cfg.RespectPlexLibrarySettings {
 		for _, dc := range disabledCaps {
-			if dc == "previews" && externalPreviews {
+			if cfg.PreviewProvider.EnabledForCapability(it.Library, dc) {
 				continue
 			}
 			disabledSet[dc] = true
 			delete(wanted, dc)
 		}
 		for capName, mode := range capModes {
-			if capName == "previews" && externalPreviews {
+			if cfg.PreviewProvider.EnabledForCapability(it.Library, capName) {
 				continue
 			}
 			if mode == "disabled" {

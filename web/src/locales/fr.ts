@@ -1298,6 +1298,7 @@ export const fr: Record<string, string> = {
   "preview_provider.ssl_verify": "Vérifier les certificats TLS",
   "preview_provider.server_id": "ID du serveur",
   "preview_provider.media_root": "Racine média",
+  "preview_provider.capabilities": "Fonctions déléguées",
   "preview_provider.path_mappings": "Mappages de chemins",
   "preview_provider.add_mapping": "Ajouter un mappage",
   "preview_provider.mpg_path_placeholder": "/media/chemin (dans le fournisseur)",

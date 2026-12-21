@@ -496,6 +496,7 @@ export interface PreviewProviderConfig {
   ssl_verify: boolean;
   server_id: string;
   media_root: string;
+  capabilities?: string[];
   path_mappings: PathMapping[];
   excluded_libraries: string[];
 }

@@ -1298,6 +1298,7 @@ export const es: Record<string, string> = {
   "preview_provider.ssl_verify": "Verificar certificados TLS",
   "preview_provider.server_id": "ID del servidor",
   "preview_provider.media_root": "Raíz de medios",
+  "preview_provider.capabilities": "Funciones delegadas",
   "preview_provider.path_mappings": "Asignaciones de rutas",
   "preview_provider.add_mapping": "Añadir asignación",
   "preview_provider.mpg_path_placeholder": "/media/ruta (en el proveedor)",

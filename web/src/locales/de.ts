@@ -1298,6 +1298,7 @@ export const de: Record<string, string> = {
   "preview_provider.ssl_verify": "TLS-Zertifikate prüfen",
   "preview_provider.server_id": "Server-ID",
   "preview_provider.media_root": "Medien-Stammverzeichnis",
+  "preview_provider.capabilities": "Ausgelagerte Funktionen",
   "preview_provider.path_mappings": "Pfadzuordnungen",
   "preview_provider.add_mapping": "Zuordnung hinzufügen",
   "preview_provider.mpg_path_placeholder": "/media/pfad (im Anbieter)",

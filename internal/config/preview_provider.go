@@ -12,8 +12,11 @@ const (
 	PreviewProviderMPG  = "mpg"
 )
 
-// PreviewProviderConfig configures an optional per-server preview thumbnail
-// generator. The default provider is "plex" (disabled / native Plex generation).
+// AllMPGCapabilities lists the capabilities that can be offloaded to Media Preview Generator.
+var AllMPGCapabilities = []string{"previews", "chapters", "intro", "credits", "loudness"}
+
+// PreviewProviderConfig configures an optional per-server Media Preview Generator
+// integration. The default provider is "plex" (disabled / native Plex generation).
 type PreviewProviderConfig struct {
 	Provider          string        `json:"provider"`
 	URL               string        `json:"url"`
@@ -22,6 +25,7 @@ type PreviewProviderConfig struct {
 	SSLVerify         bool          `json:"ssl_verify"`
 	ServerID          string        `json:"server_id"`
 	MediaRoot         string        `json:"media_root"`
+	Capabilities      []string      `json:"capabilities"`
 	PathMappings      []PathMapping `json:"path_mappings"`
 	ExcludedLibraries []string      `json:"excluded_libraries"`
 }
@@ -30,6 +34,7 @@ func DefaultPreviewProviderConfig() PreviewProviderConfig {
 	return PreviewProviderConfig{
 		Provider:          PreviewProviderPlex,
 		SSLVerify:         true,
+		Capabilities:      []string{"previews"},
 		PathMappings:      []PathMapping{},
 		ExcludedLibraries: []string{},
 	}
@@ -51,6 +56,17 @@ func (c *PreviewProviderConfig) EnabledForLibrary(library string) bool {
 	return true
 }
 
+func (c *PreviewProviderConfig) EnabledForCapability(library, capability string) bool {
+	if !c.EnabledForLibrary(library) {
+		return false
+	}
+	caps := c.Capabilities
+	if len(caps) == 0 {
+		return capability == "previews"
+	}
+	return slices.Contains(caps, capability)
+}
+
 func (c *PreviewProviderConfig) Validate() error {
 	if c == nil {
 		return nil
@@ -65,6 +81,19 @@ func (c *PreviewProviderConfig) Validate() error {
 	c.ServerID = SanitizeText(c.ServerID, 128)
 	c.MediaRoot = strings.TrimSpace(c.MediaRoot)
 	c.ExcludedLibraries = SanitizeStringSlice(c.ExcludedLibraries, 256, 256)
+	var cleanCaps []string
+	seenCaps := map[string]bool{}
+	for _, rawCap := range c.Capabilities {
+		capName := strings.ToLower(strings.TrimSpace(rawCap))
+		if slices.Contains(AllMPGCapabilities, capName) && !seenCaps[capName] {
+			seenCaps[capName] = true
+			cleanCaps = append(cleanCaps, capName)
+		}
+	}
+	if len(cleanCaps) == 0 {
+		cleanCaps = []string{"previews"}
+	}
+	c.Capabilities = cleanCaps
 	cleanMaps := make([]PathMapping, 0, len(c.PathMappings))
 	for _, pm := range c.PathMappings {
 		rem := strings.TrimRight(SanitizeText(pm.Remote, 512), "/")

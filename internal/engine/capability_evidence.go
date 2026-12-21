@@ -40,7 +40,7 @@ func (w *ServerWorker) recordEvidence(j db.UploadJob, item db.MediaItem, cfg con
 			r.State = "unknown"
 		case cap == "chapters" && chapterless || cap == "intro" && item.Kind != "episode" || cap == "ads" && !item.IsDVR || cap == "sonic" && item.Kind != "track" || item.Kind == "track" && cap != "loudness" && cap != "sonic":
 			r.State = "inapplicable"
-		case cfg.RespectPlexLibrarySettings && !(cap == "previews" && cfg.PreviewProvider.EnabledForLibrary(item.Library)) && (slices.Contains(disabled, cap) || modes[cap] == "disabled" || modes[cap] == "recorded_only" && !item.IsDVR):
+		case cfg.RespectPlexLibrarySettings && !cfg.PreviewProvider.EnabledForCapability(item.Library, cap) && (slices.Contains(disabled, cap) || modes[cap] == "disabled" || modes[cap] == "recorded_only" && !item.IsDVR):
 			r.State = "unsupported"
 		case slices.Contains(omitted, cap):
 			r.State = "optional"

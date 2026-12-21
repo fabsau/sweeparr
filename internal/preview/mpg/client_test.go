@@ -90,3 +90,38 @@ func TestMPGClientContractAndSecretRedaction(t *testing.T) {
 		t.Fatalf("redirect leaked token=%v err=%v", leaked, err)
 	}
 }
+
+func TestMPGClientEdgeCasesNumericIDsDeclinedAttemptsAndLoudness(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/markers/jobs":
+			_ = json.NewEncoder(w).Encode(map[string]any{"job_id": nil, "reason": "markers disabled on server"})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/loudness/jobs":
+			_ = json.NewEncoder(w).Encode(map[string]any{"job_id": 42, "status": "pending", "retry_not_before": "2026-12-21T03:00:00Z"})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/jobs/42":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 42, "status": "running", "paused_by_schedule": true})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/jobs/42/attempts":
+			_ = json.NewEncoder(w).Encode(map[string]any{"attempts": []map[string]any{{"id": 42, "status": "failed"}, {"id": 43, "status": "completed_with_warnings"}}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := mpg.NewClient(srv.URL, "tok", false)
+	if _, err := c.SubmitMarkerJob(t.Context(), []string{"/media/a.mkv"}, "flix"); err == nil || !strings.Contains(err.Error(), "markers disabled") {
+		t.Fatalf("expected declined reason error for null job_id, got %v", err)
+	}
+	j, err := c.SubmitLoudnessJob(t.Context(), []string{"/media/a.mkv"}, "flix")
+	if err != nil || j.ID != "42" || j.NormalizedStatus() != "waiting_retry" {
+		t.Fatalf("expected numeric job_id 42 + waiting_retry, got %+v err=%v", j, err)
+	}
+	j2, err := c.GetJob(t.Context(), "42")
+	if err != nil || j2.ID != "42" || j2.NormalizedStatus() != "paused" {
+		t.Fatalf("expected paused_by_schedule to normalize to paused, got %+v err=%v", j2, err)
+	}
+	attempts, err := c.GetJobAttempts(t.Context(), "42")
+	if err != nil || len(attempts) != 2 || attempts[1].ID != "43" || attempts[1].NormalizedStatus() != "completed_with_warnings" {
+		t.Fatalf("expected attempts retry chain, got %+v err=%v", attempts, err)
+	}
+}

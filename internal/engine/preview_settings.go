@@ -19,6 +19,10 @@ func clonePreviewProviderConfig(src *config.PreviewProviderConfig) config.Previe
 		return config.DefaultPreviewProviderConfig()
 	}
 	cp := *src
+	cp.Capabilities = append([]string(nil), src.Capabilities...)
+	if len(cp.Capabilities) == 0 {
+		cp.Capabilities = []string{"previews"}
+	}
 	cp.PathMappings = append([]config.PathMapping(nil), src.PathMappings...)
 	cp.ExcludedLibraries = append([]string(nil), src.ExcludedLibraries...)
 	return cp

@@ -198,8 +198,8 @@ func (w *ServerWorker) requestMissing(ctx context.Context, item, current *db.Med
 		mpgBusy, mpgErr := w.checkExternalPreviewBusy(mpgCtx, cfg)
 		mpgCancel()
 		if mpgErr != nil {
-			if selected == "previews" && cfg.PreviewProvider.EnabledForLibrary(current.Library) {
-				w.recordMPGError(item, current, p, mpgErr.Error(), started, added)
+			if cfg.PreviewProvider.EnabledForCapability(current.Library, selected) {
+				w.recordMPGError(item, current, selected, p, mpgErr.Error(), started, added)
 				return
 			}
 			w.deferWithoutAttempt(item, current, "Waiting: "+mpgErr.Error(), 15, added, started)
@@ -233,7 +233,7 @@ func (w *ServerWorker) requestMissing(ctx context.Context, item, current *db.Med
 	a := p.Caps[selected]
 	nextAttempt := a.Attempts + 1
 	provider := "plex"
-	if selected == "previews" && cfg.PreviewProvider.EnabledForLibrary(current.Library) {
+	if cfg.PreviewProvider.EnabledForCapability(current.Library, selected) {
 		provider = config.PreviewProviderMPG
 	}
 	res := db.AnalysisReservation{
@@ -272,7 +272,7 @@ func (w *ServerWorker) requestMissing(ctx context.Context, item, current *db.Med
 	}
 
 	if provider == config.PreviewProviderMPG {
-		w.dispatchMPGPreview(ctx, item, current, cfg, jobs, res, p, started, added)
+		w.dispatchMPGJob(ctx, item, current, cfg, jobs, res, p, seasonDecision, started, added)
 		return
 	}
 

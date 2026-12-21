@@ -18,15 +18,18 @@ import (
 )
 
 type fakeMPG struct {
-	mu          sync.Mutex
-	server      *httptest.Server
-	jobs        map[string]map[string]any
-	submitCount atomic.Int32
-	listCalls   atomic.Int32
-	activeJobs  []map[string]any
-	cancelled   []string
-	onSubmit    func(w http.ResponseWriter, r *http.Request, body map[string]any) bool
-	offline     atomic.Bool
+	mu           sync.Mutex
+	server       *httptest.Server
+	jobs         map[string]map[string]any
+	submitCount  atomic.Int32
+	markerCount  atomic.Int32
+	loudCount    atomic.Int32
+	lastMarkerFP []string
+	listCalls    atomic.Int32
+	activeJobs   []map[string]any
+	cancelled    []string
+	onSubmit     func(w http.ResponseWriter, r *http.Request, body map[string]any) bool
+	offline      atomic.Bool
 }
 
 func newFakeMPG(t *testing.T, serverID string) *fakeMPG {
@@ -58,6 +61,35 @@ func newFakeMPG(t *testing.T, serverID string) *fakeMPG {
 			}
 			f.mu.Unlock()
 			_ = json.NewEncoder(w).Encode(map[string]any{"jobs": list})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/loudness/jobs":
+			f.loudCount.Add(1)
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			id := "mpg-loud-1"
+			fps, _ := body["file_paths"].([]any)
+			j := map[string]any{"id": id, "status": "waiting_retry", "server_id": body["server_id"], "file_paths": fps}
+			f.mu.Lock()
+			f.jobs[id] = j
+			f.mu.Unlock()
+			_ = json.NewEncoder(w).Encode(j)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/markers/jobs":
+			f.markerCount.Add(1)
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			id := "mpg-marker-1"
+			fps, _ := body["file_paths"].([]any)
+			var paths []string
+			for _, p := range fps {
+				if s, ok := p.(string); ok {
+					paths = append(paths, s)
+				}
+			}
+			f.mu.Lock()
+			f.lastMarkerFP = paths
+			j := map[string]any{"id": id, "status": "pending", "server_id": body["server_id"], "file_paths": fps}
+			f.jobs[id] = j
+			f.mu.Unlock()
+			_ = json.NewEncoder(w).Encode(j)
 		case r.Method == http.MethodPost && r.URL.Path == "/api/jobs/manual":
 			f.submitCount.Add(1)
 			var body map[string]any
@@ -361,5 +393,110 @@ func TestMPGLostResponseReconcilesByPath(t *testing.T) {
 	}
 	if fake.submitCount.Load() != 0 || fake.listCalls.Load() == 0 {
 		t.Fatalf("must reconcile instead of double-submitting: submits=%d lists=%d", fake.submitCount.Load(), fake.listCalls.Load())
+	}
+}
+
+func TestMPGChaptersIntroSeasonAndCreditsOffload(t *testing.T) {
+	fake := newFakeMPG(t, "flix-1")
+	cfg, _ := mpgTestSetup(t, fake.server.URL)
+	root := cfg.PreviewProvider.MediaRoot
+	cfg.LibraryCapabilities = map[string][]string{"Series": {"intro", "credits", "chapters", "previews"}}
+	cfg.PreviewProvider.Capabilities = []string{"previews", "chapters", "intro", "credits"}
+
+	ep1Path := filepath.Join(root, "S01E01.mkv")
+	ep2Path := filepath.Join(root, "S01E02.mkv")
+	_ = os.WriteFile(ep1Path, []byte("episode-1"), 0600)
+	_ = os.WriteFile(ep2Path, []byte("episode-2"), 0600)
+
+	ep1 := db.MediaItem{
+		Key: "Series:1", RatingKey: "1", Library: "Series", Kind: "episode", Title: "Ep 1",
+		SeasonKey: "s1", ParentIndex: 1, ItemIndex: 1, Status: "pending",
+		Missing:   []string{"intro", "credits", "chapters"},
+		FileParts: []db.MediaFilePart{{Path: ep1Path, Key: "p1", Size: 9}},
+	}
+	ep2 := db.MediaItem{
+		Key: "Series:2", RatingKey: "2", Library: "Series", Kind: "episode", Title: "Ep 2",
+		SeasonKey: "s1", ParentIndex: 1, ItemIndex: 2, Status: "pending",
+		Missing:   []string{"intro", "credits"},
+		FileParts: []db.MediaFilePart{{Path: ep2Path, Key: "p2", Size: 9}},
+	}
+	ad := newCoordAdapter(ep1, ep2)
+	w, d := newTestWorker(t, ad, cfg)
+	w.seasonQuietWindow = 0
+	w.verifyGrace = 0
+	// Native Plex disabled for chapters/intro/credits must NOT drop MPG-offloaded capabilities.
+	_ = d.SetLibraryDisabledCaps(w.rec.ID, "Series", []string{"chapters", "intro", "credits"})
+	_ = d.UpsertItems(w.rec.ID, []db.MediaItem{ep1, ep2})
+
+	// 1. Season intro dispatched to POST /api/markers/jobs with BOTH season episode file_paths.
+	w.processItem(&ep1, cfg)
+	if fake.markerCount.Load() != 1 || ad.callCount() != 0 {
+		t.Fatalf("expected 1 MPG marker job for season intro, markers=%d plex=%d", fake.markerCount.Load(), ad.callCount())
+	}
+	fake.mu.Lock()
+	gotPaths := slices.Clone(fake.lastMarkerFP)
+	fake.jobs["mpg-marker-1"]["status"] = "completed"
+	fake.mu.Unlock()
+	if len(gotPaths) != 2 {
+		t.Fatalf("expected both season episode paths sent to /api/markers/jobs, got %v", gotPaths)
+	}
+	ad.setMissing("1", []string{"credits", "chapters"})
+	ad.setMissing("2", []string{"credits"})
+	w.reconcileReservation(t.Context(), cfg)
+
+	// 2. Next capability is individual credits via POST /api/markers/jobs (1 file path).
+	w.processItem(&ep1, cfg)
+	if fake.markerCount.Load() != 2 || ad.callCount() != 0 {
+		t.Fatalf("expected 2nd MPG marker job for credits, markers=%d plex=%d", fake.markerCount.Load(), ad.callCount())
+	}
+	fake.mu.Lock()
+	creditPaths := slices.Clone(fake.lastMarkerFP)
+	fake.jobs["mpg-marker-1"]["status"] = "completed"
+	fake.mu.Unlock()
+	if len(creditPaths) != 1 || creditPaths[0] != ep1Path {
+		t.Fatalf("expected single ep1 path for credits marker job, got %v", creditPaths)
+	}
+	ad.setMissing("1", []string{"chapters"})
+	w.reconcileReservation(t.Context(), cfg)
+
+	// 3. Next capability is chapters via POST /api/jobs/manual.
+	w.processItem(&ep1, cfg)
+	if fake.submitCount.Load() != 1 || ad.callCount() != 0 {
+		t.Fatalf("expected 1 MPG manual job for chapters, manual=%d plex=%d", fake.submitCount.Load(), ad.callCount())
+	}
+	fake.mu.Lock()
+	fake.jobs["mpg-job-1"]["status"] = "completed"
+	fake.mu.Unlock()
+	ad.setMissing("1", nil)
+	w.reconcileReservation(t.Context(), cfg)
+	got1, _ := d.GetItem(w.rec.ID, ep1.Key)
+	if got1.Status != "complete" {
+		t.Fatalf("expected ep1 complete after MPG intro+credits+chapters verified in Plex, got %+v", got1)
+	}
+
+	// 4. Loudness offload via POST /api/loudness/jobs handling waiting_retry -> completed_with_warnings -> verified.
+	cfg.LibraryCapabilities["Series"] = append(cfg.LibraryCapabilities["Series"], "loudness")
+	cfg.PreviewProvider.Capabilities = append(cfg.PreviewProvider.Capabilities, "loudness")
+	ep1.Missing = []string{"loudness"}
+	ep1.Status = "pending"
+	ad.setMissing("1", []string{"loudness"})
+	_ = d.UpsertItems(w.rec.ID, []db.MediaItem{ep1})
+	w.processItem(&ep1, cfg)
+	if fake.loudCount.Load() != 1 || ad.callCount() != 0 {
+		t.Fatalf("expected 1 MPG loudness job, loud=%d plex=%d", fake.loudCount.Load(), ad.callCount())
+	}
+	w.reconcileReservation(t.Context(), cfg)
+	res, _ := d.GetAnalysisReservation(w.rec.ID)
+	if res == nil || res.Lifecycle != "retrying" {
+		t.Fatalf("expected waiting_retry to hold slot in retrying lifecycle, got %+v", res)
+	}
+	fake.mu.Lock()
+	fake.jobs["mpg-loud-1"]["status"] = "completed_with_warnings"
+	fake.mu.Unlock()
+	ad.setMissing("1", nil)
+	w.reconcileReservation(t.Context(), cfg)
+	got1, _ = d.GetItem(w.rec.ID, ep1.Key)
+	if got1.Status != "complete" {
+		t.Fatalf("expected ep1 complete after completed_with_warnings verified in Plex, got %+v", got1)
 	}
 }

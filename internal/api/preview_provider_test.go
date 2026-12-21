@@ -106,8 +106,12 @@ func TestPreviewProviderRoutesAuthRedactionAndDemo(t *testing.T) {
 	}
 	defer mgr2.StopAll()
 	mpgSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/servers" {
+		switch r.URL.Path {
+		case "/api/servers":
 			_ = json.NewEncoder(w).Encode(map[string]any{"servers": []map[string]any{{"id": "flix", "name": "FLIX", "type": "plex"}}})
+			return
+		case "/api/jobs":
+			_ = json.NewEncoder(w).Encode(map[string]any{"jobs": []any{}})
 			return
 		}
 		http.NotFound(w, r)
