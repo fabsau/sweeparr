@@ -5,16 +5,24 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/fabsau/sweeparr/internal/config"
 )
+
+// ErrResponseDecode wraps JSON decoding errors on HTTP 2xx responses so callers
+// know the server may have already accepted a mutating request (e.g. POST job)
+// and must reconcile instead of blindly resubmitting.
+var ErrResponseDecode = errors.New("mpg response decode error")
 
 // flexString unmarshals JSON strings, numbers, or null into a Go string so
 // integer or UUID job/server IDs both parse cleanly.
@@ -38,28 +46,105 @@ func (f *flexString) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+// JobProgress decodes either a legacy numeric percentage or the structured
+// progress object returned by Media Preview Generator 5.x.
+type JobProgress struct {
+	Percent          float64 `json:"percent,omitempty"`
+	CPUFallbackFiles int     `json:"cpu_fallback_files,omitempty"`
+	Processed        int     `json:"processed,omitempty"`
+	Total            int     `json:"total,omitempty"`
+	Succeeded        int     `json:"succeeded,omitempty"`
+	Failed           int     `json:"failed,omitempty"`
+	Skipped          int     `json:"skipped,omitempty"`
+}
+
+func (p *JobProgress) UnmarshalJSON(b []byte) error {
+	trimmed := bytes.TrimSpace(b)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		*p = JobProgress{}
+		return nil
+	}
+	if trimmed[0] == '{' {
+		type alias JobProgress
+		var obj alias
+		if err := json.Unmarshal(trimmed, &obj); err != nil {
+			return err
+		}
+		*p = JobProgress(obj)
+		return nil
+	}
+	var pct float64
+	if err := json.Unmarshal(trimmed, &pct); err != nil {
+		return err
+	}
+	*p = JobProgress{Percent: pct}
+	return nil
+}
+
+// JobConfig holds nested job configuration fields returned by MPG 5.x
+// (such as config.webhook_paths on manual preview jobs).
+type JobConfig struct {
+	WebhookPaths []string   `json:"webhook_paths,omitempty"`
+	FilePaths    []string   `json:"file_paths,omitempty"`
+	FilePath     string     `json:"file_path,omitempty"`
+	ServerID     flexString `json:"server_id,omitempty"`
+}
+
+// JobFile represents an individual file outcome within an MPG job.
+type JobFile struct {
+	Path        string `json:"path,omitempty"`
+	FilePath    string `json:"file_path,omitempty"`
+	Status      string `json:"status,omitempty"`
+	Outcome     string `json:"outcome,omitempty"`
+	Error       string `json:"error,omitempty"`
+	Message     string `json:"message,omitempty"`
+	CPUFallback bool   `json:"cpu_fallback,omitempty"`
+}
+
+func (f JobFile) EffectivePath() string {
+	if p := strings.TrimSpace(f.FilePath); p != "" {
+		return p
+	}
+	return strings.TrimSpace(f.Path)
+}
+
+func (f JobFile) NormalizedStatus() string {
+	st := strings.ToLower(strings.TrimSpace(f.Status))
+	if st == "" {
+		st = strings.ToLower(strings.TrimSpace(f.Outcome))
+	}
+	return st
+}
+
 // Job represents a job record from the Media Preview Generator API.
 type Job struct {
-	ID               string     `json:"id"`
-	RawID            flexString `json:"-"`
-	JobID            flexString `json:"job_id,omitempty"`
-	JobType          string     `json:"job_type,omitempty"`
-	Status           string     `json:"status"`
-	FilePath         string     `json:"file_path,omitempty"`
-	FilePaths        []string   `json:"file_paths,omitempty"`
-	ServerID         flexString `json:"server_id,omitempty"`
-	Error            string     `json:"error,omitempty"`
-	Message          string     `json:"message,omitempty"`
-	Reason           string     `json:"reason,omitempty"`
-	RetryJobID       flexString `json:"retry_job_id,omitempty"`
-	NextRetryJob     flexString `json:"next_retry_job_id,omitempty"`
-	ParentJobID      flexString `json:"parent_job_id,omitempty"`
-	RetryNotBefore   string     `json:"retry_not_before,omitempty"`
-	Attempt          int        `json:"attempt,omitempty"`
-	Progress         float64    `json:"progress,omitempty"`
-	Paused           bool       `json:"paused,omitempty"`
-	PausedBySchedule bool       `json:"paused_by_schedule,omitempty"`
-	AlreadyQueued    bool       `json:"already_queued,omitempty"`
+	ID               string      `json:"id"`
+	RawID            flexString  `json:"-"`
+	JobID            flexString  `json:"job_id,omitempty"`
+	Kind             string      `json:"kind,omitempty"`
+	JobType          string      `json:"job_type,omitempty"`
+	Status           string      `json:"status"`
+	FilePath         string      `json:"file_path,omitempty"`
+	FilePaths        []string    `json:"file_paths,omitempty"`
+	Config           *JobConfig  `json:"config,omitempty"`
+	Files            []JobFile   `json:"files,omitempty"`
+	ServerID         flexString  `json:"server_id,omitempty"`
+	Error            string      `json:"error,omitempty"`
+	Message          string      `json:"message,omitempty"`
+	Reason           string      `json:"reason,omitempty"`
+	RetryJobID       flexString  `json:"retry_job_id,omitempty"`
+	NextRetryJob     flexString  `json:"next_retry_job_id,omitempty"`
+	ParentJobID      flexString  `json:"parent_job_id,omitempty"`
+	RetryNotBefore   string      `json:"retry_not_before,omitempty"`
+	CreatedAt        string      `json:"created_at,omitempty"`
+	StartedAt        string      `json:"started_at,omitempty"`
+	CompletedAt      string      `json:"completed_at,omitempty"`
+	UpdatedAt        string      `json:"updated_at,omitempty"`
+	Attempt          int         `json:"attempt,omitempty"`
+	Progress         JobProgress `json:"progress,omitempty"`
+	Paused           bool        `json:"paused,omitempty"`
+	PausedBySchedule bool        `json:"paused_by_schedule,omitempty"`
+	AlreadyQueued    bool        `json:"already_queued,omitempty"`
 }
 
 func (j *Job) UnmarshalJSON(data []byte) error {
@@ -86,6 +171,44 @@ func (j Job) NextJobID() string {
 	return strings.TrimSpace(string(j.RetryJobID))
 }
 
+func (j Job) EffectiveServerID() string {
+	if s := strings.TrimSpace(string(j.ServerID)); s != "" {
+		return s
+	}
+	if j.Config != nil {
+		return strings.TrimSpace(string(j.Config.ServerID))
+	}
+	return ""
+}
+
+func (j Job) EffectiveKind() string {
+	if k := strings.ToLower(strings.TrimSpace(j.Kind)); k != "" {
+		return k
+	}
+	return strings.ToLower(strings.TrimSpace(j.JobType))
+}
+
+func (j Job) MatchesCapability(capability string) bool {
+	capName := strings.ToLower(strings.TrimSpace(capability))
+	if capName == "" {
+		return true
+	}
+	k := j.EffectiveKind()
+	if k == "" {
+		return false
+	}
+	switch capName {
+	case "previews":
+		return k == "previews" || k == "preview" || k == "manual" || k == "bif" || k == "video_previews"
+	case "intro", "credits":
+		return k == "markers" || k == "marker" || k == "intro" || k == "credits"
+	case "loudness":
+		return k == "loudness" || k == "audio_loudness"
+	default:
+		return k == capName
+	}
+}
+
 func (j Job) NormalizedStatus() string {
 	if j.Paused || j.PausedBySchedule {
 		return "paused"
@@ -97,25 +220,114 @@ func (j Job) NormalizedStatus() string {
 	return st
 }
 
-func (j Job) MatchesPath(target string) bool {
-	if j.FilePath == target {
+func (j Job) IsTerminal() bool {
+	switch j.NormalizedStatus() {
+	case "completed", "completed_with_warnings", "complete", "done", "succeeded", "failed", "cancelled":
 		return true
+	default:
+		return false
 	}
+}
+
+func (j Job) AllPaths() []string {
+	var out []string
+	add := func(p string) {
+		p = strings.TrimSpace(p)
+		if p != "" && !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	add(j.FilePath)
 	for _, p := range j.FilePaths {
-		if p == target {
+		add(p)
+	}
+	if j.Config != nil {
+		add(j.Config.FilePath)
+		for _, p := range j.Config.FilePaths {
+			add(p)
+		}
+		for _, p := range j.Config.WebhookPaths {
+			add(p)
+		}
+	}
+	for _, f := range j.Files {
+		add(f.EffectivePath())
+	}
+	return out
+}
+
+func samePath(a, b string) bool {
+	a = strings.TrimSpace(a)
+	b = strings.TrimSpace(b)
+	if a == "" || b == "" {
+		return false
+	}
+	return a == b || filepath.Clean(a) == filepath.Clean(b)
+}
+
+func (j Job) MatchesPath(target string) bool {
+	for _, p := range j.AllPaths() {
+		if samePath(p, target) {
 			return true
 		}
 	}
 	return false
 }
 
+func parseMPGTime(raw string) (time.Time, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return time.Time{}, false
+	}
+	layouts := []string{
+		time.RFC3339Nano,
+		time.RFC3339,
+		"2006-01-02T15:04:05",
+		"2006-01-02 15:04:05",
+	}
+	for _, layout := range layouts {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t.UTC(), true
+		}
+	}
+	return time.Time{}, false
+}
+
+// Timestamp returns the earliest known creation/start timestamp for window matching,
+// falling back to updated/completed timestamps when earlier ones are omitted.
+func (j Job) Timestamp() (time.Time, bool) {
+	for _, raw := range []string{j.CreatedAt, j.StartedAt, j.UpdatedAt, j.CompletedAt} {
+		if t, ok := parseMPGTime(raw); ok {
+			return t, true
+		}
+	}
+	return time.Time{}, false
+}
+
+// JobMatchFilter constrains lost-response job recovery strictly to the exact
+// server, file path, operation capability, and submission time window.
+type JobMatchFilter struct {
+	FilePath   string
+	ServerID   string
+	Capability string
+	NotBefore  time.Time
+	NotAfter   time.Time
+}
+
 // ServerInfo summarizes a configured media server returned by GET /api/servers.
 type ServerInfo struct {
-	ID      string     `json:"id"`
-	RawID   flexString `json:"-"`
-	Name    string     `json:"name"`
-	Type    string     `json:"type"`
-	Enabled *bool      `json:"enabled,omitempty"`
+	ID                    string     `json:"id"`
+	RawID                 flexString `json:"-"`
+	Name                  string     `json:"name"`
+	Type                  string     `json:"type"`
+	Enabled               *bool      `json:"enabled,omitempty"`
+	PreviewsEnabled       *bool      `json:"previews_enabled,omitempty"`
+	MarkersEnabled        *bool      `json:"markers_enabled,omitempty"`
+	LoudnessEnabled       *bool      `json:"loudness_enabled,omitempty"`
+	HasPlexDB             *bool      `json:"has_plex_db,omitempty"`
+	PlexDBPath            string     `json:"plex_db_path,omitempty"`
+	Capabilities          []string   `json:"capabilities,omitempty"`
+	SupportedCapabilities []string   `json:"supported_capabilities,omitempty"`
 }
 
 func (s *ServerInfo) UnmarshalJSON(data []byte) error {
@@ -129,10 +341,60 @@ func (s *ServerInfo) UnmarshalJSON(data []byte) error {
 	}
 	*s = ServerInfo(raw.alias)
 	s.ID = strings.TrimSpace(string(raw.ID))
+	s.SupportedCapabilities = s.ComputeSupportedCapabilities()
 	return nil
 }
 
-// Client talks to the Media Preview Generator REST API using Auth-Token auth.
+// ComputeSupportedCapabilities derives the Sweeparr capabilities supported by
+// this MPG server. Video previews are supported by default; markers (intro/credits)
+// and loudness require explicit server support (e.g. Plex DB mount / feature flags).
+func (s ServerInfo) ComputeSupportedCapabilities() []string {
+	if s.Enabled != nil && !*s.Enabled {
+		return nil
+	}
+	caps := make([]string, 0, 4)
+	add := func(c string) {
+		if !slices.Contains(caps, c) {
+			caps = append(caps, c)
+		}
+	}
+	if s.PreviewsEnabled == nil || *s.PreviewsEnabled {
+		add("previews")
+	}
+	hasDB := (s.HasPlexDB != nil && *s.HasPlexDB) || strings.TrimSpace(s.PlexDBPath) != ""
+	for _, rawCap := range s.Capabilities {
+		switch strings.ToLower(strings.TrimSpace(rawCap)) {
+		case "previews", "preview", "bif":
+			add("previews")
+		case "markers", "marker":
+			add("intro")
+			add("credits")
+		case "intro", "intros":
+			add("intro")
+		case "credits":
+			add("credits")
+		case "loudness":
+			add("loudness")
+		}
+	}
+	if s.MarkersEnabled != nil && *s.MarkersEnabled {
+		add("intro")
+		add("credits")
+	}
+	if s.LoudnessEnabled != nil && *s.LoudnessEnabled {
+		add("loudness")
+	}
+	// If Plex DB is explicitly configured and no explicit false flags were set,
+	// keep markers/loudness only when explicitly advertised or enabled.
+	if hasDB && s.MarkersEnabled == nil && s.LoudnessEnabled == nil && len(s.Capabilities) == 0 {
+		add("intro")
+		add("credits")
+		add("loudness")
+	}
+	return caps
+}
+
+// Client talks to the Media Preview Generator REST API using X-Auth-Token auth.
 type Client struct {
 	baseURL string
 	token   string
@@ -170,6 +432,13 @@ func (c *Client) sanitizeErr(err error) error {
 	return fmt.Errorf("%s", config.RedactSecret(err.Error(), c.token))
 }
 
+func (c *Client) wrapDecodeErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("%w: %s", ErrResponseDecode, config.RedactSecret(err.Error(), c.token))
+}
+
 func (c *Client) doJSON(ctx context.Context, method, path string, body any, out any) (int, error) {
 	var reader io.Reader
 	if body != nil {
@@ -183,7 +452,7 @@ func (c *Client) doJSON(ctx context.Context, method, path string, body any, out 
 	if err != nil {
 		return 0, c.sanitizeErr(err)
 	}
-	req.Header.Set("Auth-Token", c.token)
+	req.Header.Set("X-Auth-Token", c.token)
 	req.Header.Set("Accept", "application/json")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -206,39 +475,73 @@ func (c *Client) doJSON(ctx context.Context, method, path string, body any, out 
 			return resp.StatusCode, nil
 		}
 		if err := json.Unmarshal(data, out); err != nil {
-			return resp.StatusCode, c.sanitizeErr(err)
+			return resp.StatusCode, c.wrapDecodeErr(err)
 		}
 	}
 	return resp.StatusCode, nil
 }
 
-func parseJobsResponse(raw json.RawMessage) ([]Job, error) {
+type jobsPage struct {
+	Jobs       []Job
+	Page       int
+	TotalPages int
+	Total      int
+	HasMore    bool
+	NextPage   int
+}
+
+func parseJobsPage(raw json.RawMessage) (jobsPage, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
-		return nil, nil
+		return jobsPage{}, nil
 	}
 	if trimmed[0] == '[' {
 		var list []Job
 		if err := json.Unmarshal(trimmed, &list); err != nil {
-			return nil, err
+			return jobsPage{}, err
 		}
-		return list, nil
+		return jobsPage{Jobs: list}, nil
 	}
 	var env struct {
-		Jobs     []Job `json:"jobs"`
-		Attempts []Job `json:"attempts"`
-		Data     []Job `json:"data"`
+		Jobs       []Job `json:"jobs"`
+		Attempts   []Job `json:"attempts"`
+		Data       []Job `json:"data"`
+		Page       int   `json:"page"`
+		Pages      int   `json:"pages"`
+		TotalPages int   `json:"total_pages"`
+		Total      int   `json:"total"`
+		HasMore    bool  `json:"has_more"`
+		NextPage   int   `json:"next_page"`
 	}
 	if err := json.Unmarshal(trimmed, &env); err != nil {
+		return jobsPage{}, err
+	}
+	list := env.Data
+	if len(env.Jobs) > 0 {
+		list = env.Jobs
+	} else if len(env.Attempts) > 0 {
+		list = env.Attempts
+	}
+	tp := env.TotalPages
+	if tp == 0 {
+		tp = env.Pages
+	}
+	return jobsPage{
+		Jobs:       list,
+		Page:       env.Page,
+		TotalPages: tp,
+		Total:      env.Total,
+		HasMore:    env.HasMore,
+		NextPage:   env.NextPage,
+	}, nil
+}
+
+func parseJobsResponse(raw json.RawMessage) ([]Job, error) {
+	p, err := parseJobsPage(raw)
+	if err != nil {
 		return nil, err
 	}
-	if len(env.Jobs) > 0 {
-		return env.Jobs, nil
-	}
-	if len(env.Attempts) > 0 {
-		return env.Attempts, nil
-	}
-	return env.Data, nil
+	return p.Jobs, nil
 }
 
 func parseServersResponse(raw json.RawMessage) ([]ServerInfo, error) {
@@ -309,12 +612,16 @@ func (c *Client) parseSubmittedJob(raw json.RawMessage, filePaths []string, serv
 	}
 	var job Job
 	if err := json.Unmarshal(trimmed, &job); err != nil {
-		return Job{}, c.sanitizeErr(err)
+		return Job{}, c.wrapDecodeErr(err)
+	}
+	if job.ID == "" {
+		return Job{}, c.wrapDecodeErr(errors.New("submitted job response missing job id"))
 	}
 	return job, nil
 }
 
-// TestConnection verifies Auth-Token access, server_id existence, and job API reachability.
+// TestConnection verifies X-Auth-Token access, server_id existence, and job API reachability.
+// It always exercises authenticated endpoints rather than an unauthenticated health check.
 func (c *Client) TestConnection(ctx context.Context, serverID string) ([]ServerInfo, error) {
 	var raw json.RawMessage
 	if _, err := c.doJSON(ctx, http.MethodGet, "/api/servers", nil, &raw); err != nil {
@@ -322,7 +629,7 @@ func (c *Client) TestConnection(ctx context.Context, serverID string) ([]ServerI
 	}
 	servers, err := parseServersResponse(raw)
 	if err != nil {
-		return nil, c.sanitizeErr(err)
+		return nil, c.wrapDecodeErr(err)
 	}
 	if serverID != "" {
 		found := false
@@ -350,26 +657,151 @@ func (c *Client) ActiveJobs(ctx context.Context) ([]Job, error) {
 	}
 	jobs, err := parseJobsResponse(raw)
 	if err != nil {
-		return nil, c.sanitizeErr(err)
+		return nil, c.wrapDecodeErr(err)
 	}
 	return jobs, nil
 }
 
-// FindJobsByPath lists jobs and filters strictly to matching filePath and serverID.
-func (c *Client) FindJobsByPath(ctx context.Context, filePath, serverID string) ([]Job, error) {
+// GetJobFiles fetches per-file outcomes from GET /api/jobs/{id}/files.
+func (c *Client) GetJobFiles(ctx context.Context, jobID string) ([]JobFile, error) {
 	var raw json.RawMessage
-	if _, err := c.doJSON(ctx, http.MethodGet, "/api/jobs", nil, &raw); err != nil {
+	status, err := c.doJSON(ctx, http.MethodGet, "/api/jobs/"+url.PathEscape(jobID)+"/files", nil, &raw)
+	if err != nil {
+		if status == http.StatusNotFound {
+			return nil, nil
+		}
 		return nil, err
 	}
-	jobs, err := parseJobsResponse(raw)
-	if err != nil {
-		return nil, c.sanitizeErr(err)
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return nil, nil
 	}
+	if trimmed[0] == '[' {
+		var list []JobFile
+		if err := json.Unmarshal(trimmed, &list); err != nil {
+			return nil, c.wrapDecodeErr(err)
+		}
+		return list, nil
+	}
+	var env struct {
+		Files []JobFile `json:"files"`
+		Items []JobFile `json:"items"`
+		Data  []JobFile `json:"data"`
+	}
+	if err := json.Unmarshal(trimmed, &env); err != nil {
+		return nil, c.wrapDecodeErr(err)
+	}
+	if len(env.Files) > 0 {
+		return env.Files, nil
+	}
+	if len(env.Items) > 0 {
+		return env.Items, nil
+	}
+	return env.Data, nil
+}
+
+// FindJobsByPath lists jobs across pages and filters strictly to matching
+// filePath and serverID. Use FindMatchingJobs when capability and time window
+// constraints are available.
+func (c *Client) FindJobsByPath(ctx context.Context, filePath, serverID string) ([]Job, error) {
+	return c.FindMatchingJobs(ctx, JobMatchFilter{
+		FilePath: filePath,
+		ServerID: serverID,
+	})
+}
+
+// FindMatchingJobs searches paginated GET /api/jobs results and returns only
+// jobs matching exact server_id, capability kind, time window, and file path
+// (including config.webhook_paths and GET /api/jobs/{id}/files fallback).
+func (c *Client) FindMatchingJobs(ctx context.Context, filter JobMatchFilter) ([]Job, error) {
+	const (
+		pageSize = 50
+		maxPages = 20
+	)
+	targetServer := strings.TrimSpace(filter.ServerID)
+	targetPath := strings.TrimSpace(filter.FilePath)
+	if targetPath == "" || targetServer == "" {
+		return nil, fmt.Errorf("file_path and server_id are required for job lookup")
+	}
+
 	var out []Job
-	for _, j := range jobs {
-		sid := string(j.ServerID)
-		if (serverID == "" || sid == "" || sid == serverID) && j.MatchesPath(filePath) {
-			out = append(out, j)
+	seenIDs := map[string]bool{}
+	for page := 1; page <= maxPages; page++ {
+		endpoint := fmt.Sprintf("/api/jobs?page=%d&limit=%d", page, pageSize)
+		var raw json.RawMessage
+		if _, err := c.doJSON(ctx, http.MethodGet, endpoint, nil, &raw); err != nil {
+			return nil, err
+		}
+		pg, err := parseJobsPage(raw)
+		if err != nil {
+			return nil, c.wrapDecodeErr(err)
+		}
+		newCount := 0
+		for _, j := range pg.Jobs {
+			if j.ID != "" {
+				if seenIDs[j.ID] {
+					continue
+				}
+				seenIDs[j.ID] = true
+			}
+			newCount++
+			if j.EffectiveServerID() != targetServer {
+				continue
+			}
+			if filter.Capability != "" && !j.MatchesCapability(filter.Capability) {
+				continue
+			}
+			if !filter.NotBefore.IsZero() || !filter.NotAfter.IsZero() {
+				if ts, ok := j.Timestamp(); ok {
+					if !filter.NotBefore.IsZero() && ts.Before(filter.NotBefore) {
+						continue
+					}
+					if !filter.NotAfter.IsZero() && ts.After(filter.NotAfter) {
+						continue
+					}
+				}
+			}
+			if j.MatchesPath(targetPath) {
+				out = append(out, j)
+				continue
+			}
+			// If the list summary omitted inline paths, check the job file-list endpoint.
+			if len(j.AllPaths()) == 0 && j.ID != "" {
+				files, fErr := c.GetJobFiles(ctx, j.ID)
+				if fErr == nil && len(files) > 0 {
+					j.Files = files
+					if j.MatchesPath(targetPath) {
+						out = append(out, j)
+					}
+				}
+			}
+		}
+
+		// Stop paginating when the server signals no more pages or repeats identical results.
+		if len(pg.Jobs) == 0 || newCount == 0 {
+			break
+		}
+		if pg.NextPage > page {
+			page = pg.NextPage - 1
+			continue
+		}
+		if pg.HasMore {
+			continue
+		}
+		if pg.TotalPages > 0 {
+			if page >= pg.TotalPages {
+				break
+			}
+			continue
+		}
+		if pg.Total > 0 {
+			if len(seenIDs) >= pg.Total {
+				break
+			}
+			continue
+		}
+		if len(pg.Jobs) < pageSize {
+			break
 		}
 	}
 	return out, nil
@@ -460,7 +892,7 @@ func (c *Client) GetJob(ctx context.Context, jobID string) (Job, error) {
 	}
 	var job Job
 	if err := json.Unmarshal(raw, &job); err != nil {
-		return Job{}, c.sanitizeErr(err)
+		return Job{}, c.wrapDecodeErr(err)
 	}
 	return job, nil
 }
@@ -473,7 +905,7 @@ func (c *Client) GetJobAttempts(ctx context.Context, jobID string) ([]Job, error
 	}
 	attempts, err := parseJobsResponse(raw)
 	if err != nil {
-		return nil, c.sanitizeErr(err)
+		return nil, c.wrapDecodeErr(err)
 	}
 	return attempts, nil
 }
