@@ -22,7 +22,7 @@ concurrency:
 jobs:
   plan:
     name: Select exact release source
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
       pull-requests: read
@@ -48,7 +48,7 @@ jobs:
     name: Test release source
     needs: plan
     if: needs.plan.outputs.tag != '' && needs.plan.outputs.published != 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -61,7 +61,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26
+          node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: web/package-lock.json
 
@@ -77,7 +77,7 @@ jobs:
     needs: [plan, test]
     permissions:
       contents: write
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -105,7 +105,7 @@ jobs:
       artifact-metadata: write
       security-events: write
     needs: [plan, test, tag]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     outputs:
       digest: ${{ steps.push.outputs.digest }}
     env:
@@ -240,7 +240,7 @@ jobs:
     permissions:
       contents: write
     needs: [plan, docker]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
       - name: Publish the verified signed tag without binary attachments
         env:
@@ -270,7 +270,7 @@ jobs:
       always() && !cancelled() && needs.plan.result == 'success' &&
       needs.plan.outputs.tag != '' &&
       (needs.plan.outputs.published == 'true' || needs.release.result == 'success')
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
       packages: write

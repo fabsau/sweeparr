@@ -16,7 +16,7 @@ concurrency:
 jobs:
   frontend:
     name: Frontend Build & Locale Parity
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +24,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26
+          node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: web/package-lock.json
 
@@ -64,7 +64,7 @@ jobs:
 
   backend:
     name: Go Vet & Race Tests
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -77,7 +77,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26
+          node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: web/package-lock.json
 
@@ -95,30 +95,29 @@ jobs:
         run: go vet ./...
 
       - name: Install pinned rclone for local RC contract tests
+        env:
+          # renovate: datasource=github-releases depName=rclone/rclone extractVersion=^v(?<version>.+)$
+          RCLONE_VERSION: 1.76.1
+          RCLONE_SHA256: 76e009a1d5d9325eeec3f9e0f6140c48f7b06a8cc66cec4d8ce8f1024ffa6c31
         run: |
           set -euo pipefail
-          version=1.76.0
-          archive="rclone-v${version}-linux-amd64.zip"
+          archive="rclone-v${RCLONE_VERSION}-linux-amd64.zip"
           directory="${RUNNER_TEMP}/rclone-contract"
           mkdir -p "$directory"
           cd "$directory"
           curl --fail --silent --show-error --location --retry 3 --max-time 120 \
-            "https://downloads.rclone.org/v${version}/${archive}" -o "$archive"
-          curl --fail --silent --show-error --location --retry 3 --max-time 60 \
-            "https://downloads.rclone.org/v${version}/SHA256SUMS" -o SHA256SUMS
-          awk -v file="$archive" '$2 == file || $2 == "*" file { print }' SHA256SUMS > selected.sha256
-          test -s selected.sha256
-          sha256sum --check selected.sha256
+            "https://downloads.rclone.org/v${RCLONE_VERSION}/${archive}" -o "$archive"
+          printf '%s  %s\n' "$RCLONE_SHA256" "$archive" | sha256sum --check
           unzip -q "$archive"
-          chmod 0755 "$directory/rclone-v${version}-linux-amd64/rclone"
-          echo "$directory/rclone-v${version}-linux-amd64" >> "$GITHUB_PATH"
+          chmod 0755 "$directory/rclone-v${RCLONE_VERSION}-linux-amd64/rclone"
+          echo "$directory/rclone-v${RCLONE_VERSION}-linux-amd64" >> "$GITHUB_PATH"
 
       - name: Go Test (race)
         run: go test -race -count=1 ./...
 
   docker:
     name: Docker Build Check
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     needs: [frontend, backend]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

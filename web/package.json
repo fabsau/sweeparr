@@ -10,25 +10,25 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@simplewebauthn/browser": "^14.2.0",
-    "i18next": "^27.2.13",
-    "i18next-browser-languagedetector": "^8.3.1",
-    "lucide-react": "^1.94.0",
-    "qrcode.react": "^4.2.0",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0",
-    "react-i18next": "^18.0.3"
+    "@simplewebauthn/browser": "14.2.0",
+    "i18next": "27.2.16",
+    "i18next-browser-languagedetector": "8.3.2",
+    "lucide-react": "1.94.0",
+    "qrcode.react": "4.2.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-i18next": "18.0.4"
   },
   "devDependencies": {
-    "@testing-library/jest-dom": "^8.0.0",
-    "@testing-library/react": "^16.3.3",
-    "@types/react": "^19.3.4",
-    "@types/react-dom": "^19.0.4",
-    "@vitejs/plugin-react": "^6.3.0",
-    "jsdom": "^31.3.0",
-    "typescript": "^7.1.2",
-    "vite": "^8.4.4",
-    "vitest": "^5.1.2"
+    "@testing-library/jest-dom": "8.0.0",
+    "@testing-library/react": "16.3.3",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "jsdom": "31.3.0",
+    "typescript": "7.1.2",
+    "vite": "8.4.4",
+    "vitest": "5.1.2"
   },
   "allowScripts": {}
 }
