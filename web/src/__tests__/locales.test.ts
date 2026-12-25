@@ -9,12 +9,7 @@ const LOCALES: Record<string, Record<string, string>> = { en, de, es, fr, it: it
 const PLACEHOLDER_RE = /\{\{([a-zA-Z0-9_]+)\}\}/g;
 
 function extractPlaceholders(s: string): string[] {
-  const out: string[] = [];
-  let m: RegExpExecArray | null;
-  while ((m = PLACEHOLDER_RE.exec(s)) !== null) {
-    out.push(m[1]);
-  }
-  return out.sort();
+  return [...s.matchAll(PLACEHOLDER_RE)].map((m) => m[1]).sort();
 }
 
 describe("i18n 5-locale parity & quality", () => {

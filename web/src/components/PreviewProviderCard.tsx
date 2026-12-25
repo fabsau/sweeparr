@@ -100,9 +100,7 @@ export function PreviewProviderCard({
       const has = prev.excluded_libraries.includes(lib);
       return {
         ...prev,
-        excluded_libraries: has
-          ? prev.excluded_libraries.filter((l) => l !== lib)
-          : [...prev.excluded_libraries, lib],
+        excluded_libraries: has ? prev.excluded_libraries.filter((l) => l !== lib) : [...prev.excluded_libraries, lib],
       };
     });
   };
@@ -117,12 +115,7 @@ export function PreviewProviderCard({
         ok: boolean;
         error?: string;
         servers?: { id: string; name: string; supported_capabilities?: string[] }[];
-      }>(
-        serverId,
-        "/preview-provider/test",
-        "POST",
-        draft,
-      );
+      }>(serverId, "/preview-provider/test", "POST", draft);
       const matched = res.servers?.find((s) => s.id === draft.server_id);
       if (matched?.supported_capabilities) {
         setSupportedCaps(matched.supported_capabilities);
@@ -144,12 +137,7 @@ export function PreviewProviderCard({
     setSaving(true);
     setError("");
     try {
-      const res = await serverApi<{ settings: PreviewProviderConfig }>(
-        serverId,
-        "/preview-provider",
-        "PUT",
-        draft,
-      );
+      const res = await serverApi<{ settings: PreviewProviderConfig }>(serverId, "/preview-provider", "PUT", draft);
       const next = {
         ...defaultConfig(),
         ...res.settings,
@@ -178,7 +166,11 @@ export function PreviewProviderCard({
       </div>
 
       {demo && <p className="small muted">{t("preview_provider.demo_notice")}</p>}
-      {error && <div className="small" style={{ color: "var(--danger)" }}>{error}</div>}
+      {error && (
+        <div className="small" style={{ color: "var(--danger)" }}>
+          {error}
+        </div>
+      )}
 
       <label className="field">
         <span>{t("preview_provider.provider_label")}</span>
@@ -212,7 +204,9 @@ export function PreviewProviderCard({
             <input
               type="password"
               autoComplete="off"
-              placeholder={draft.has_token ? t("preview_provider.token_saved") : t("preview_provider.token_placeholder")}
+              placeholder={
+                draft.has_token ? t("preview_provider.token_saved") : t("preview_provider.token_placeholder")
+              }
               value={draft.token || ""}
               disabled={saving}
               onChange={(e) => setDraft((prev) => ({ ...prev, token: e.target.value }))}
@@ -336,9 +330,7 @@ export function PreviewProviderCard({
 
           {testResult && (
             <div className="small">
-              <span className={`badge ${testResult.ok ? "st-complete" : "st-exhausted"}`}>
-                {testResult.msg}
-              </span>
+              <span className={`badge ${testResult.ok ? "st-complete" : "st-exhausted"}`}>{testResult.msg}</span>
             </div>
           )}
         </div>
@@ -356,12 +348,7 @@ export function PreviewProviderCard({
             <span>{t("settings.test_conn")}</span>
           </button>
         )}
-        <button
-          type="button"
-          className="btn btn-primary"
-          disabled={saving || !dirty}
-          onClick={() => void save()}
-        >
+        <button type="button" className="btn btn-primary" disabled={saving || !dirty} onClick={() => void save()}>
           <Save size={14} aria-hidden="true" />
           <span>{t("preview_provider.save")}</span>
         </button>

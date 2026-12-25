@@ -2,30 +2,19 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Play } from "lucide-react";
 import { InfoPopover } from "../components/Controls";
-import {
-  EngineOperations,
-  type ActivityDestination,
-  type ArrDestination,
-} from "../components/EngineOperations";
+import { EngineOperations, type ActivityDestination, type ArrDestination } from "../components/EngineOperations";
 import { CAP_DEFS, MediaExplorer } from "../components/MediaExplorer";
 import { useLocaleFormat } from "../utils/format";
 import type { CapStat, DisplayPreferences, ServerStatus } from "../types";
 
-function CapBreakdown({
-  capStats,
-  kind,
-}: {
-  capStats: Record<string, CapStat>;
-  kind?: string;
-}) {
+function CapBreakdown({ capStats, kind }: { capStats: Record<string, CapStat>; kind?: string }) {
   const { t } = useTranslation();
   const { fmtNum, fmtPct } = useLocaleFormat();
   const active = CAP_DEFS.filter((c) => {
     if (kind && !c.kinds.includes(kind)) return false;
     return (capStats?.[c.id]?.total || 0) > 0;
   }).sort((a, b) => t(a.labelKey).localeCompare(t(b.labelKey)));
-  if (!active.length)
-    return <span className="small muted">{t("cap.all_complete")}</span>;
+  if (!active.length) return <span className="small muted">{t("cap.all_complete")}</span>;
   return (
     <div className="cap-breakdown-grid">
       {active.map((c) => {
@@ -52,11 +41,8 @@ function CapBreakdown({
               <div className="cap-mini-fill" style={{ width: `${pct}%` }} />
             </div>
             <div className="cap-stat-vals">
-              <span className="cap-stat-ok">{fmtNum(s.have)}</span>{" "}
-              {t("cap.done")} •{" "}
-              <span className={s.missing > 0 ? "cap-stat-miss" : "cap-stat-ok"}>
-                {fmtNum(s.missing)}
-              </span>{" "}
+              <span className="cap-stat-ok">{fmtNum(s.have)}</span> {t("cap.done")} •{" "}
+              <span className={s.missing > 0 ? "cap-stat-miss" : "cap-stat-ok"}>{fmtNum(s.missing)}</span>{" "}
               {t("cap.left")} • {fmtNum(s.total)} {t("cap.total")}
             </div>
           </div>
@@ -110,17 +96,12 @@ export function OverviewView({
   const [nowSec, setNowSec] = useState(() => Math.floor(Date.now() / 1000));
   const needsTick = Boolean(
     (daemon.paused && daemon.paused_until && daemon.paused_until > 0) ||
-      (daemon.current_item &&
-        daemon.current_item_started_at &&
-        daemon.current_item_started_at > 0),
+      (daemon.current_item && daemon.current_item_started_at && daemon.current_item_started_at > 0),
   );
   useEffect(() => {
     if (!needsTick) return;
     setNowSec(Math.floor(Date.now() / 1000));
-    const iv = window.setInterval(
-      () => setNowSec(Math.floor(Date.now() / 1000)),
-      1000,
-    );
+    const iv = window.setInterval(() => setNowSec(Math.floor(Date.now() / 1000)), 1000);
     return () => window.clearInterval(iv);
   }, [needsTick]);
 
@@ -134,22 +115,14 @@ export function OverviewView({
   };
 
   const pauseCountdown = (() => {
-    if (!daemon.paused || !daemon.paused_until || daemon.paused_until <= 0)
-      return "";
+    if (!daemon.paused || !daemon.paused_until || daemon.paused_until <= 0) return "";
     const rem = Math.max(0, Math.floor(daemon.paused_until - nowSec));
     return rem > 0 ? formatDurationClock(rem) : "";
   })();
 
   const activeElapsed = (() => {
-    if (
-      !daemon.current_item ||
-      !daemon.current_item_started_at ||
-      daemon.current_item_started_at <= 0
-    )
-      return "";
-    return formatDurationClock(
-      Math.max(0, nowSec - daemon.current_item_started_at),
-    );
+    if (!daemon.current_item || !daemon.current_item_started_at || daemon.current_item_started_at <= 0) return "";
+    return formatDurationClock(Math.max(0, nowSec - daemon.current_item_started_at));
   })();
 
   return (
@@ -179,18 +152,11 @@ export function OverviewView({
           <div className="card-head">
             <div className="engine-head-left">
               <span className="card-label">{t("overview.all_libraries")}</span>
-              <InfoPopover
-                title={t("overview.completeness.title")}
-                text={t("overview.completeness.tip")}
-              />
+              <InfoPopover title={t("overview.completeness.title")} text={t("overview.completeness.tip")} />
             </div>
             {canScan && (
               <div className="action-group">
-                <button
-                  type="button"
-                  className="btn btn-xs btn-primary"
-                  onClick={() => onConfirmScanLib("")}
-                >
+                <button type="button" className="btn btn-xs btn-primary" onClick={() => onConfirmScanLib("")}>
                   <Play size={12} aria-hidden="true" />
                   <span>{t("overview.scan_all_libs")}</span>
                 </button>
@@ -199,9 +165,7 @@ export function OverviewView({
           </div>
 
           <div style={{ display: "flex", alignItems: "baseline", gap: 10 }}>
-            <span style={{ fontSize: 28, fontWeight: 700 }}>
-              {fmtPct(Math.round(totals.pct), 0)}
-            </span>
+            <span style={{ fontSize: 28, fontWeight: 700 }}>{fmtPct(Math.round(totals.pct), 0)}</span>
             <span className="small muted">
               {t("overview.complete_summary", {
                 complete: fmtNum(totals.complete),
@@ -219,10 +183,7 @@ export function OverviewView({
               aria-valuemin={0}
               aria-valuemax={100}
             >
-              <div
-                className="progress-fill progress-green"
-                style={{ width: `${totals.pct}%` }}
-              />
+              <div className="progress-fill progress-green" style={{ width: `${totals.pct}%` }} />
             </div>
             <div className="progress-caption">
               <span>
@@ -256,11 +217,7 @@ export function OverviewView({
                 />
               </div>
               {canScan && (
-                <button
-                  type="button"
-                  className="btn btn-xs btn-primary"
-                  onClick={() => onConfirmScanLib(lib.title)}
-                >
+                <button type="button" className="btn btn-xs btn-primary" onClick={() => onConfirmScanLib(lib.title)}>
                   <Play size={12} aria-hidden="true" />
                   <span>{t("overview.scan_lib")}</span>
                 </button>
@@ -274,10 +231,7 @@ export function OverviewView({
               aria-valuemin={0}
               aria-valuemax={100}
             >
-              <div
-                className="progress-fill progress-green"
-                style={{ width: `${lib.pct}%` }}
-              />
+              <div className="progress-fill progress-green" style={{ width: `${lib.pct}%` }} />
             </div>
             <div className="small muted">
               {fmtPct(Math.round(lib.pct), 0)} (
@@ -285,8 +239,7 @@ export function OverviewView({
                 complete: fmtNum(lib.complete),
                 total: fmtNum(lib.total),
               })}{" "}
-              •{" "}
-              {t("overview.pending_summary", { pending: fmtNum(lib.pending) })})
+              • {t("overview.pending_summary", { pending: fmtNum(lib.pending) })})
             </div>
             <CapBreakdown capStats={lib.cap_stats} kind={lib.kind} />
           </article>

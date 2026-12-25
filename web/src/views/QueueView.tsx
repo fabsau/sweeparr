@@ -5,38 +5,13 @@ import { useTablePreference } from "../utils/tablePreferences";
 import { useEffect, useState } from "react";
 import { Check, RefreshCw, ShieldCheck, Trash2, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import {
-  formatItemTitle,
-  serverApi,
-  serverPath,
-  useDebouncedValue,
-} from "../api";
-import {
-  ConfirmModal,
-  InfoPopover,
-  PaginationBar,
-} from "../components/Controls";
+import { formatItemTitle, serverApi, serverPath, useDebouncedValue } from "../api";
+import { ConfirmModal, PaginationBar } from "../components/Controls";
 import { ActivityOperations } from "../components/ActivityOperations";
-import {
-  DataTableHead,
-  TableTools,
-  sortBy,
-  useTableLayout,
-  useTableText,
-} from "../components/DataTable";
-import {
-  runItemSelectionAction,
-  TableSelectionBar,
-  useTableSelection,
-} from "../components/TableSelection";
+import { DataTableHead, TableTools, sortBy, useTableLayout, useTableText } from "../components/DataTable";
+import { runItemSelectionAction, TableSelectionBar, useTableSelection } from "../components/TableSelection";
 import { CAP_DEFS } from "../components/MediaExplorer";
-import type {
-  EventRow,
-  LibrarySummary,
-  MediaItem,
-  UploadState,
-  PendingArrTrigger,
-} from "../types";
+import type { EventRow, LibrarySummary, MediaItem, UploadState, PendingArrTrigger } from "../types";
 import { useLocaleFormat } from "../utils/format";
 
 export type ActivityTab = "queue" | "history" | "blocklist" | "logs";
@@ -65,39 +40,18 @@ function ActivityRecords({
   const [events, setEvents] = useState<EventRow[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useTablePreference(
-    `${serverId}-${view}.page-size`,
-    50,
-  );
-  const [search, setSearch] = useTablePreference(
-    `${serverId}-${view}.search`,
-    "",
-  );
+  const [pageSize, setPageSize] = useTablePreference(`${serverId}-${view}.page-size`, 50);
+  const [search, setSearch] = useTablePreference(`${serverId}-${view}.search`, "");
   const debouncedSearch = useDebouncedValue(search, 200);
   const [since, setSince] = useTablePreference(`${serverId}-${view}.since`, "");
   const defaultSort = logs ? "ts_desc" : "blocklisted_desc";
-  const [sort, setSort] = useTablePreference(
-    `${serverId}-${view}.sort`,
-    defaultSort,
-  );
-  const [library, setLibrary] = useTablePreference<string[]>(
-    `${serverId}-${view}.library`,
-    [],
-  );
-  const [capability, setCapability] = useTablePreference<string[]>(
-    `${serverId}-${view}.capability`,
-    [],
-  );
-  const [level, setLevel] = useTablePreference<string[]>(
-    `${serverId}-${view}.level`,
-    [],
-  );
-  const [category, setCategory] = useTablePreference<string[]>(
-    `${serverId}-${view}.category`,
-    [],
-  );
+  const [sort, setSort] = useTablePreference(`${serverId}-${view}.sort`, defaultSort);
+  const [library, setLibrary] = useTablePreference<string[]>(`${serverId}-${view}.library`, []);
+  const [capability, setCapability] = useTablePreference<string[]>(`${serverId}-${view}.capability`, []);
+  const [level, setLevel] = useTablePreference<string[]>(`${serverId}-${view}.level`, []);
+  const [category, setCategory] = useTablePreference<string[]>(`${serverId}-${view}.category`, []);
   const [error, setError] = useState("");
-  const [loaded,setLoaded] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -144,10 +98,7 @@ function ActivityRecords({
     enabled: !logs && canScan,
     notify: toast,
     loadMatching: async () => {
-      const result = await serverApi<{ keys: string[] }>(
-        serverId,
-        `/blocklist?${query}&selection=true`,
-      );
+      const result = await serverApi<{ keys: string[] }>(serverId, `/blocklist?${query}&selection=true`);
       return result.keys.map((id) => ({ id }));
     },
   });
@@ -183,11 +134,7 @@ function ActivityRecords({
       refreshed();
     }
   }
-  const filter = (
-    values: { value: string; label: string }[],
-    selected: string[],
-    set: (value: string[]) => void,
-  ) => ({
+  const filter = (values: { value: string; label: string }[], selected: string[], set: (value: string[]) => void) => ({
     options: values,
     selected,
     onChange: (value: string[]) => {
@@ -234,17 +181,10 @@ function ActivityRecords({
             width: 150,
             sort: sortBy("category"),
             filter: filter(
-              [
-                "scan",
-                "sync",
-                "webhook",
-                "budget",
-                "control",
-                "config",
-                "auth",
-                "upload",
-                "arr",
-              ].map((value) => ({ value, label: t(`logs.cat.${value}`) })),
+              ["scan", "sync", "webhook", "budget", "control", "config", "auth", "upload", "arr"].map((value) => ({
+                value,
+                label: t(`logs.cat.${value}`),
+              })),
               category,
               setCategory,
             ),
@@ -322,26 +262,39 @@ function ActivityRecords({
       category.length ||
       text.active,
   );
-  if (!loaded) return error ? <p className="err-banner" role="alert">{error}</p> : <LoadingState />;
+  if (!loaded)
+    return error ? (
+      <p className="err-banner" role="alert">
+        {error}
+      </p>
+    ) : (
+      <LoadingState />
+    );
   return (
     <section className="card form-section">
-      <SectionHeader title={t(logs ? "nav.logs" : "queue.tab_blocklist")} help={t(logs ? "logs.entries.tip" : "queue.blocklist.tip")} actions={<>
-          <button type="button" className="btn btn-sm" onClick={refreshed}>
-            <RefreshCw size={13} />
-            {t("logs.refresh")}
-          </button>
-          {canScan && (
-            <button
-              type="button"
-              className="btn btn-sm btn-danger"
-              disabled={!total || busy}
-              onClick={() => setConfirm(true)}
-            >
-              <Trash2 size={13} />
-              {t(logs ? "logs.clear" : "queue.clear_blocklist")}
+      <SectionHeader
+        title={t(logs ? "nav.logs" : "queue.tab_blocklist")}
+        help={t(logs ? "logs.entries.tip" : "queue.blocklist.tip")}
+        actions={
+          <>
+            <button type="button" className="btn btn-sm" onClick={refreshed}>
+              <RefreshCw size={13} />
+              {t("logs.refresh")}
             </button>
-          )}
-</>} />
+            {canScan && (
+              <button
+                type="button"
+                className="btn btn-sm btn-danger"
+                disabled={!total || busy}
+                onClick={() => setConfirm(true)}
+              >
+                <Trash2 size={13} />
+                {t(logs ? "logs.clear" : "queue.clear_blocklist")}
+              </button>
+            )}
+          </>
+        }
+      />
       <div className="explorer-toolbar">
         <input
           type="search"
@@ -356,9 +309,7 @@ function ActivityRecords({
         />
         <TableTools
           layout={table}
-          exportURL={(format) =>
-            serverPath(serverId, `${endpoint}/export?${query}&format=${format}`)
-          }
+          exportURL={(format) => serverPath(serverId, `${endpoint}/export?${query}&format=${format}`)}
           reset={{
             active: filtered,
             onReset: () => {
@@ -381,11 +332,7 @@ function ActivityRecords({
         </div>
       )}
       {!logs && (
-        <TableSelectionBar
-          count={selection.selected.size}
-          allMatching={selection.allMatching}
-          clear={selection.clear}
-        >
+        <TableSelectionBar count={selection.selected.size} allMatching={selection.allMatching} clear={selection.clear}>
           <button
             type="button"
             className="btn btn-xs btn-primary"
@@ -430,11 +377,7 @@ function ActivityRecords({
                           })}
                         </td>
                       ),
-                      actor: (
-                        <td key="actor">
-                          {event.username || t("queue.source_system")}
-                        </td>
-                      ),
+                      actor: <td key="actor">{event.username || t("queue.source_system")}</td>,
                       message: <td key="message">{event.message}</td>,
                     })}
                   </tr>
@@ -442,17 +385,8 @@ function ActivityRecords({
               : items.map((item) => (
                   <tr key={item.key} {...selection.rowProps({ id: item.key })}>
                     {table.cells({
-                      select: selection.cell(
-                        { id: item.key },
-                        formatItemTitle(item),
-                      ),
-                      time: (
-                        <td key="time">
-                          {fmtDateTime(
-                            item.blocklisted_at || item.updated_at || 0,
-                          )}
-                        </td>
-                      ),
+                      select: selection.cell({ id: item.key }, formatItemTitle(item)),
+                      time: <td key="time">{fmtDateTime(item.blocklisted_at || item.updated_at || 0)}</td>,
                       title: (
                         <td key="title" className="strong">
                           {formatItemTitle(item)}
@@ -462,29 +396,19 @@ function ActivityRecords({
                       capability: (
                         <td key="capability">
                           <div className="cap-chip-list">
-                            {CAP_DEFS.filter((cap) =>
-                              cap.kinds.includes(item.kind),
-                            ).map((cap) => (
+                            {CAP_DEFS.filter((cap) => cap.kinds.includes(item.kind)).map((cap) => (
                               <span
                                 className={`cap-chip cap-chip-${item.missing?.includes(cap.id) ? "miss" : "ok"}`}
                                 key={cap.id}
                               >
-                                {item.missing?.includes(cap.id) ? (
-                                  <X size={10} />
-                                ) : (
-                                  <Check size={10} />
-                                )}{" "}
+                                {item.missing?.includes(cap.id) ? <X size={10} /> : <Check size={10} />}{" "}
                                 {t(cap.labelKey)}
                               </span>
                             ))}
                           </div>
                         </td>
                       ),
-                      actor: (
-                        <td key="actor">
-                          {item.blocklisted_by || t("queue.source_system")}
-                        </td>
-                      ),
+                      actor: <td key="actor">{item.blocklisted_by || t("queue.source_system")}</td>,
                       actions: (
                         <td key="actions" className="table-action-cell">
                           <button
@@ -526,12 +450,8 @@ function ActivityRecords({
       />
       <ConfirmModal
         open={confirm}
-        title={t(
-          logs ? "confirm.clear_logs_title" : "confirm.clear_blocklist_title",
-        )}
-        message={t(
-          logs ? "confirm.clear_logs_msg" : "confirm.clear_blocklist_msg",
-        )}
+        title={t(logs ? "confirm.clear_logs_title" : "confirm.clear_blocklist_title")}
+        message={t(logs ? "confirm.clear_logs_msg" : "confirm.clear_blocklist_msg")}
         confirmLabel={t(logs ? "logs.clear" : "queue.clear_blocklist")}
         danger
         busy={busy}
@@ -571,9 +491,7 @@ export function QueueView({
 }) {
   const { t } = useTranslation();
   const { fmtNum } = useLocaleFormat();
-  const [counts, setCounts] = useState<Record<ActivityTab, number> | null>(
-    null,
-  );
+  const [counts, setCounts] = useState<Record<ActivityTab, number> | null>(null);
   const [revision, setRevision] = useState(0);
   useEffect(() => {
     let live = true;
@@ -599,9 +517,7 @@ export function QueueView({
             onClick={() => onTabChange(tab)}
           >
             <span>{t(tab === "logs" ? "nav.logs" : `queue.tab_${tab}`)}</span>
-            <span className="badge st-pending">
-              {counts ? fmtNum(counts[tab]) : "—"}
-            </span>
+            <span className="badge st-pending">{counts ? fmtNum(counts[tab]) : "—"}</span>
           </button>
         ))}
       </div>

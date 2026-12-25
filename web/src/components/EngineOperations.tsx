@@ -28,11 +28,7 @@ import { ActionMenu } from "./ActionMenu";
 import { ConfirmModal, InfoPopover } from "./Controls";
 import { OperationStatus } from "./OperationStatus";
 
-export type ActivityDestination = (
-  tab: "queue" | "history",
-  operation?: string,
-  status?: string,
-) => void;
+export type ActivityDestination = (tab: "queue" | "history", operation?: string, status?: string) => void;
 
 export type ArrDestination = (tab: "missing" | "upgrades" | "cleaner" | "history") => void;
 
@@ -133,16 +129,31 @@ export function EngineOperations({
   toast: (message: string) => void;
 }) {
   const { t } = useTranslation();
-  const { fmtNum, fmtBytes, fmtFixed, fmtPct,fmtDateTime } = useLocaleFormat();
+  const { fmtNum, fmtBytes, fmtFixed, fmtPct, fmtDateTime } = useLocaleFormat();
   const [busy, setBusy] = useState(false);
-  const [preview, setPreview] = useState<{server: string; message: string} | null>(null);
+  const [preview, setPreview] = useState<{ server: string; message: string } | null>(null);
   async function previewBacklog() {
     setBusy(true);
     try {
-      const result = await serverApi<{files:number;bytes:number;ambiguous:number;busy:number}>(serverId, "/uploads/backlog?preview=true", "POST");
-      setPreview({server:serverId, message:t("upload.preview", {files:fmtNum(result.files), size:fmtBytes(result.bytes), ambiguous:fmtNum(result.ambiguous), busy:fmtNum(result.busy)})});
-    } catch (reason) { toast((reason as Error).message); }
-    finally { setBusy(false); }
+      const result = await serverApi<{ files: number; bytes: number; ambiguous: number; busy: number }>(
+        serverId,
+        "/uploads/backlog?preview=true",
+        "POST",
+      );
+      setPreview({
+        server: serverId,
+        message: t("upload.preview", {
+          files: fmtNum(result.files),
+          size: fmtBytes(result.bytes),
+          ambiguous: fmtNum(result.ambiguous),
+          busy: fmtNum(result.busy),
+        }),
+      });
+    } catch (reason) {
+      toast((reason as Error).message);
+    } finally {
+      setBusy(false);
+    }
   }
   const [tasks, setTasks] = useState<string[]>([]);
   const { daemon, plex, uploads, arr, totals, drive_budget: budget } = status;
@@ -163,9 +174,7 @@ export function EngineOperations({
         ? "active"
         : slotWaiting
           ? "waiting"
-          : ["budget_wait", "quiet_hours", "paused_streams", "starting"].includes(
-                daemon.state,
-              )
+          : ["budget_wait", "quiet_hours", "paused_streams", "starting"].includes(daemon.state)
             ? daemon.state
             : "idle";
   const active = uploads?.active;
@@ -228,18 +237,14 @@ export function EngineOperations({
             type="button"
             className="btn btn-sm btn-primary"
             disabled={busy}
-            onClick={() =>
-              void act("/control/pause-all", { paused: !allPaused })
-            }
+            onClick={() => void act("/control/pause-all", { paused: !allPaused })}
           >
             {allPaused ? <Play size={14} /> : <Pause size={14} />}{" "}
             {t(allPaused ? "operation.resume_all" : "operation.pause_all")}
           </button>
         )}
       </header>
-      <div
-        className={`engine-panels ${!transfersEnabled ? "engine-panels-single" : ""}`}
-      >
+      <div className={`engine-panels ${!transfersEnabled ? "engine-panels-single" : ""}`}>
         <EnginePanel
           title={t("operation.analysis")}
           icon={<Activity size={18} />}
@@ -318,11 +323,7 @@ export function EngineOperations({
                               className="btn btn-xs"
                               key={minutes}
                               disabled={busy}
-                              aria-label={
-                                minutes === 0
-                                  ? t("operation.pause_analysis")
-                                  : undefined
-                              }
+                              aria-label={minutes === 0 ? t("operation.pause_analysis") : undefined}
                               onClick={() => {
                                 close();
                                 void act("/control/pause", {
@@ -330,11 +331,7 @@ export function EngineOperations({
                                 });
                               }}
                             >
-                              {minutes === 0
-                                ? "∞"
-                                : minutes < 60
-                                  ? `${minutes}m`
-                                  : `${minutes / 60}h`}
+                              {minutes === 0 ? "∞" : minutes < 60 ? `${minutes}m` : `${minutes / 60}h`}
                             </button>
                           ))}
                         </div>
@@ -388,11 +385,7 @@ export function EngineOperations({
         >
           <div className="engine-current">
             <span className="engine-eyebrow">
-              {t(
-                current || analysisState === "active"
-                  ? "operation.current"
-                  : "operation.no_active",
-              )}
+              {t(current || analysisState === "active" ? "operation.current" : "operation.no_active")}
             </span>
             <strong className="engine-current-title">
               {current
@@ -414,51 +407,47 @@ export function EngineOperations({
               {slot && (
                 <>
                   <span className="badge st-paused">
-                    {t("analysis_slot.provider", { provider: slot.provider === "mpg" ? t("preview_provider.mpg") : "Plex" })}
+                    {t("analysis_slot.provider", {
+                      provider: slot.provider === "mpg" ? t("preview_provider.mpg") : "Plex",
+                    })}
                   </span>
                   <span>{slot.capability}</span>
                   <span>{slot.subject_key}</span>
                   {slot.queue_reason && <span>{slot.queue_reason}</span>}
-                  {slot.attempt > 0 && (
-                    <span>{t("analysis_slot.attempt", { count: slot.attempt })}</span>
-                  )}
+                  {slot.attempt > 0 && <span>{t("analysis_slot.attempt", { count: slot.attempt })}</span>}
                   {slot.external_job_id && <span className="mono">{slot.external_job_id}</span>}
                 </>
               )}
               {plex.activities_known === false && plex.activities_error && (
                 <span className="badge st-retry">{t("analysis_slot.activity_unavailable")}</span>
               )}
-              {!!plex.metadata_checked && <InfoPopover title={t("evidence.metadata")} rows={[
-                {label:t("evidence.checked"),value:fmtDateTime(plex.metadata_checked)},
-                {label:t(plex.metadata_ok ? "evidence.verified" : "evidence.failed"),value:fmtNum(plex.metadata_latency_ms || 0)+" ms"},
-              ]} />}
+              {!!plex.metadata_checked && (
+                <InfoPopover
+                  title={t("evidence.metadata")}
+                  rows={[
+                    { label: t("evidence.checked"), value: fmtDateTime(plex.metadata_checked) },
+                    {
+                      label: t(plex.metadata_ok ? "evidence.verified" : "evidence.failed"),
+                      value: fmtNum(plex.metadata_latency_ms || 0) + " ms",
+                    },
+                  ]}
+                />
+              )}
               {elapsed && (
                 <span className="field-label-row tabular-nums">
                   <Clock3 size={12} />
                   {elapsed}
                 </span>
               )}
-              {pauseCountdown && (
-                <span>
-                  {t("operation.resumes_in", { time: pauseCountdown })}
-                </span>
-              )}
+              {pauseCountdown && <span>{t("operation.resumes_in", { time: pauseCountdown })}</span>}
             </div>
             {current && canScan && (
               <div className="action-group">
-                <button
-                  type="button"
-                  className="btn btn-xs btn-primary"
-                  onClick={onSkip}
-                >
+                <button type="button" className="btn btn-xs btn-primary" onClick={onSkip}>
                   <SkipForward size={13} />
                   {t("overview.skip_current")}
                 </button>
-                <button
-                  type="button"
-                  className="btn btn-xs btn-primary"
-                  onClick={onBlock}
-                >
+                <button type="button" className="btn btn-xs btn-primary" onClick={onBlock}>
                   <ShieldBan size={13} />
                   {t("overview.ignore_current")}
                 </button>
@@ -496,10 +485,7 @@ export function EngineOperations({
               aria-valuemin={0}
               aria-valuemax={100}
             >
-              <div
-                className="progress-fill progress-amber"
-                style={{ width: `${Math.min(100, budget.percent)}%` }}
-              />
+              <div className="progress-fill progress-amber" style={{ width: `${Math.min(100, budget.percent)}%` }} />
             </div>
           </div>
           {daemon.indexing && (
@@ -510,8 +496,7 @@ export function EngineOperations({
                 })}
               </span>
               <span>
-                {fmtNum(daemon.index_progress.done)} /{" "}
-                {fmtNum(daemon.index_progress.total)}
+                {fmtNum(daemon.index_progress.done)} / {fmtNum(daemon.index_progress.total)}
               </span>
             </div>
           )}
@@ -521,11 +506,7 @@ export function EngineOperations({
                 <span>
                   {activity.title} {activity.subtitle}
                 </span>
-                <span>
-                  {activity.progress < 0
-                    ? t("status.active")
-                    : fmtPct(activity.progress, 0)}
-                </span>
+                <span>{activity.progress < 0 ? t("status.active") : fmtPct(activity.progress, 0)}</span>
               </div>
               <div className="progress-track">
                 <div
@@ -600,16 +581,8 @@ export function EngineOperations({
                           });
                         }}
                       >
-                        {uploads?.paused ? (
-                          <Play size={13} />
-                        ) : (
-                          <Pause size={13} />
-                        )}{" "}
-                        {t(
-                          uploads?.paused
-                            ? "operation.resume_transfers"
-                            : "operation.pause_transfers",
-                        )}
+                        {uploads?.paused ? <Play size={13} /> : <Pause size={13} />}{" "}
+                        {t(uploads?.paused ? "operation.resume_transfers" : "operation.pause_transfers")}
                       </button>
                       {canManage && (
                         <>
@@ -625,18 +598,11 @@ export function EngineOperations({
                             }}
                           >
                             <Inbox size={13} />
-                            {t(
-                              uploads?.backfill
-                                ? "upload.backlog_running"
-                                : "upload.backlog",
-                            )}
+                            {t(uploads?.backfill ? "upload.backlog_running" : "upload.backlog")}
                           </button>
                           {tasks.length > 0 && (
                             <details className="engine-task-menu">
-                              <summary
-                                role="menuitem"
-                                className="dropdown-item menu-icon-item"
-                              >
+                              <summary role="menuitem" className="dropdown-item menu-icon-item">
                                 <Play size={13} />
                                 {t("upload.queue_task")}
                                 <ChevronDown size={13} />
@@ -651,9 +617,7 @@ export function EngineOperations({
                                     key={name}
                                     onClick={() => {
                                       close();
-                                      void act(
-                                        `/uploads/maintenance/${encodeURIComponent(name)}`,
-                                      );
+                                      void act(`/uploads/maintenance/${encodeURIComponent(name)}`);
                                     }}
                                   >
                                     <Play size={12} />
@@ -672,9 +636,7 @@ export function EngineOperations({
             }
           >
             <div className="engine-current">
-              <span className="engine-eyebrow">
-                {t(active ? "operation.current" : "operation.no_active")}
-              </span>
+              <span className="engine-eyebrow">{t(active ? "operation.current" : "operation.no_active")}</span>
               <strong className="engine-current-title">
                 {active
                   ? active.title || t(`upload.kind.${active.kind || "upload"}`)
@@ -691,7 +653,11 @@ export function EngineOperations({
                   <div className="engine-current-meta">
                     <span>{t(`upload.kind.${active.kind || "upload"}`)}</span>
                     {active.phase && <span>{t(`evidence.${active.phase}`)}</span>}
-                    {active.account&&<span>{t("transfers.account")}: {active.account}</span>}
+                    {active.account && (
+                      <span>
+                        {t("transfers.account")}: {active.account}
+                      </span>
+                    )}
                     <span className="tabular-nums">
                       {progress != null ? `${progress}% · ` : ""}
                       {fmtBytes(active.speed)}/s
@@ -705,20 +671,33 @@ export function EngineOperations({
                     aria-valuemin={0}
                     aria-valuemax={100}
                   >
-                    <div
-                      className="progress-fill progress-green"
-                      style={{ width: `${progress ?? 100}%` }}
-                    />
+                    <div className="progress-fill progress-green" style={{ width: `${progress ?? 100}%` }} />
                   </div>
                 </>
               )}
             </div>
             {summary && (
               <div className="engine-detail section-head-row">
-                <span className="field-label-row">{t("operation.status.waiting")}<InfoPopover text={t("operation.waiting_analysis")} rows={[
-                  ...(["stability","plex"] as const).map((field)=>({label:t(`evidence.${field}`),value:fmtNum((daemon.pending_triggers||[]).filter(tr=>tr.waiting_for===field).reduce((n,tr)=>n+tr.file_count,0))})),
-                  ...(["aging","ready","intervention"] as const).map((field)=>({label:t(`evidence.${field}`),value:fmtNum(summary[field]||0)})),
-                ]} /></span>
+                <span className="field-label-row">
+                  {t("operation.status.waiting")}
+                  <InfoPopover
+                    text={t("operation.waiting_analysis")}
+                    rows={[
+                      ...(["stability", "plex"] as const).map((field) => ({
+                        label: t(`evidence.${field}`),
+                        value: fmtNum(
+                          (daemon.pending_triggers || [])
+                            .filter((tr) => tr.waiting_for === field)
+                            .reduce((n, tr) => n + tr.file_count, 0),
+                        ),
+                      })),
+                      ...(["aging", "ready", "intervention"] as const).map((field) => ({
+                        label: t(`evidence.${field}`),
+                        value: fmtNum(summary[field] || 0),
+                      })),
+                    ]}
+                  />
+                </span>
                 <span className="tabular-nums">{fmtNum(summary.waiting)}</span>
               </div>
             )}
@@ -728,13 +707,7 @@ export function EngineOperations({
           <EnginePanel
             title={t("arr.panel.title")}
             icon={<Radar size={18} />}
-            state={
-              arr.paused
-                ? "paused"
-                : arr.syncing || arr.hunting || arr.cleaning
-                  ? "active"
-                  : "idle"
-            }
+            state={arr.paused ? "paused" : arr.syncing || arr.hunting || arr.cleaning ? "active" : "idle"}
             detail={arr.last_error || t("arr.panel.tip")}
             metrics={
               <>
@@ -860,18 +833,14 @@ export function EngineOperations({
                 )}
               </span>
               <strong className="engine-current-title">
-                {arr.instances.length > 0
-                  ? arr.instances.map((i) => i.name).join(" · ")
-                  : t("arr.no_instances")}
+                {arr.instances.length > 0 ? arr.instances.map((i) => i.name).join(" · ") : t("arr.no_instances")}
               </strong>
               <div className="engine-current-meta">
                 <span>
-                  {t("arr.hunter.title")}:{" "}
-                  {t(arr.hunter_enabled ? "arr.enabled" : "arr.disabled")}
+                  {t("arr.hunter.title")}: {t(arr.hunter_enabled ? "arr.enabled" : "arr.disabled")}
                 </span>
                 <span>
-                  {t("arr.cleaner.title")}:{" "}
-                  {t(arr.cleaner_enabled ? "arr.enabled" : "arr.disabled")}
+                  {t("arr.cleaner.title")}: {t(arr.cleaner_enabled ? "arr.enabled" : "arr.disabled")}
                 </span>
               </div>
             </div>
@@ -884,10 +853,19 @@ export function EngineOperations({
           </EnginePanel>
         )}
       </div>
-      <ConfirmModal open={preview?.server === serverId} title={t("upload.backlog")}
-        message={preview?.message || ""} confirmLabel={t("upload.backlog")} danger={false} busy={busy}
+      <ConfirmModal
+        open={preview?.server === serverId}
+        title={t("upload.backlog")}
+        message={preview?.message || ""}
+        confirmLabel={t("upload.backlog")}
+        danger={false}
+        busy={busy}
         onCancel={() => setPreview(null)}
-        onConfirm={() => {setPreview(null); void act("/uploads/backlog");}} />
+        onConfirm={() => {
+          setPreview(null);
+          void act("/uploads/backlog");
+        }}
+      />
     </>
   );
 }

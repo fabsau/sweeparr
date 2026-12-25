@@ -26,38 +26,58 @@ export function MediaTransferStatus({ state, serverId, itemKey, canScan, onChang
   const [error, setError] = useState("");
   const [open, setOpen] = useState(false);
 
-  const load = useCallback(async (next = 1) => {
-    if (!itemKey) return;
-    setBusy(true);
-    setError("");
-    try {
-      const result = await serverApi<{ items: UploadJob[]; total: number }>(
-        serverId,
-        `/uploads?item_key=${encodeURIComponent(itemKey)}&include_hidden=true&page=${next}&page_size=20`,
-      );
-      setJobs((old) => next === 1 ? result.items : [...old, ...result.items]);
-      setTotal(result.total);
-      setPage(next);
-    } catch (reason) {
-      setError((reason as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }, [serverId, itemKey]);
+  const load = useCallback(
+    async (next = 1) => {
+      if (!itemKey) return;
+      setBusy(true);
+      setError("");
+      try {
+        const result = await serverApi<{ items: UploadJob[]; total: number }>(
+          serverId,
+          `/uploads?item_key=${encodeURIComponent(itemKey)}&include_hidden=true&page=${next}&page_size=20`,
+        );
+        setJobs((old) => (next === 1 ? result.items : [...old, ...result.items]));
+        setTotal(result.total);
+        setPage(next);
+      } catch (reason) {
+        setError((reason as Error).message);
+      } finally {
+        setBusy(false);
+      }
+    },
+    [serverId, itemKey],
+  );
 
   useEffect(() => {
     if (open) void load();
-  }, [open, load, state.status, state.completed, state.waiting, state.queued, state.running, state.retrying, state.failed, state.retry_at]);
+  }, [
+    open,
+    load,
+    state.status,
+    state.completed,
+    state.waiting,
+    state.queued,
+    state.running,
+    state.retrying,
+    state.failed,
+    state.retry_at,
+  ]);
 
   useEffect(() => {
     if (!open || !itemKey) return;
     const params = new URLSearchParams({ view: "history", item_key: itemKey, page_size: "20" });
     let disposed = false;
     setHistory([]);
-    void serverApi<{items: ActivityRow[]}>(serverId, `/activity/operations?${params}`)
-      .then(({ items }) => { if (!disposed) setHistory((items || []).filter((row) => row.item_key === itemKey && row.time > 0)); })
-      .catch(() => { if (!disposed) setError(t("transfers.history_error")); });
-    return () => { disposed = true; };
+    void serverApi<{ items: ActivityRow[] }>(serverId, `/activity/operations?${params}`)
+      .then(({ items }) => {
+        if (!disposed) setHistory((items || []).filter((row) => row.item_key === itemKey && row.time > 0));
+      })
+      .catch(() => {
+        if (!disposed) setError(t("transfers.history_error"));
+      });
+    return () => {
+      disposed = true;
+    };
   }, [open, itemKey, serverId, state.status]);
 
   async function retry(id: number) {
@@ -87,22 +107,44 @@ export function MediaTransferStatus({ state, serverId, itemKey, canScan, onChang
     <div className="operation-status-detail media-transfer-state">
       <OperationStatus status={state.status} />
       {state.failed > 0 && state.status !== "failed" && (
-        <span className="badge st-exhausted">{fmtNum(state.failed)} {t("overview.stat_failed")}</span>
+        <span className="badge st-exhausted">
+          {fmtNum(state.failed)} {t("overview.stat_failed")}
+        </span>
       )}
-      <span className="small muted tabular-nums">{fmtNum(state.completed)}/{fmtNum(state.total)}</span>
+      <span className="small muted tabular-nums">
+        {fmtNum(state.completed)}/{fmtNum(state.total)}
+      </span>
       <InfoPopover title={t("transfers.media_files")} rows={rows} onOpenChange={setOpen}>
-        {error && <div role="alert" className="err-banner">{error}</div>}
+        {error && (
+          <div role="alert" className="err-banner">
+            {error}
+          </div>
+        )}
         {jobs.map((job) => (
           <div className="media-transfer-job" key={job.id}>
             <div className="field-label-row">
-              <OperationStatus status={job.status} /><span className="small">#{job.id}</span>
+              <OperationStatus status={job.status} />
+              <span className="small">#{job.id}</span>
             </div>
             <div className="small mono">{job.path}</div>
-            {job.created_at ? <div className="small muted">{fmtDateTime(job.created_at)}{job.finished_at ? " → " + fmtDateTime(job.finished_at) : ""}</div> : null}
-            {job.account&&<div className="small muted">{t("transfers.account")}: {job.account}</div>}
-            <div className="small muted">{fmtBytes(job.bytes)} · {t("transfers.attempt_count", { count: job.attempts })}</div>
+            {job.created_at ? (
+              <div className="small muted">
+                {fmtDateTime(job.created_at)}
+                {job.finished_at ? " → " + fmtDateTime(job.finished_at) : ""}
+              </div>
+            ) : null}
+            {job.account && (
+              <div className="small muted">
+                {t("transfers.account")}: {job.account}
+              </div>
+            )}
+            <div className="small muted">
+              {fmtBytes(job.bytes)} · {t("transfers.attempt_count", { count: job.attempts })}
+            </div>
             {job.next_at && job.status === "retry" ? (
-              <div className="small">{t("explorer.next_retry")}: {fmtDateTime(job.next_at)}</div>
+              <div className="small">
+                {t("explorer.next_retry")}: {fmtDateTime(job.next_at)}
+              </div>
             ) : null}
             {!!job.evidence?.length && (
               <details>
@@ -110,9 +152,20 @@ export function MediaTransferStatus({ state, serverId, itemKey, canScan, onChang
                 {job.evidence.map((report) => (
                   <div key={report.name} className="media-transfer-job small">
                     <strong>{t(`cap.${report.name}`)}</strong> · {t(`evidence.${report.state}`)}
-                    <div className="muted">{t("evidence.checked")} {fmtDateTime(report.checked)}</div>
-                    {report.requested > 0 && <div>{t("evidence.requested")} {fmtDateTime(report.requested)} · {t("transfers.attempt_count", { count: report.attempts })}</div>}
-                    {report.next > 0 && <div>{t("explorer.next_retry")} {fmtDateTime(report.next)}</div>}
+                    <div className="muted">
+                      {t("evidence.checked")} {fmtDateTime(report.checked)}
+                    </div>
+                    {report.requested > 0 && (
+                      <div>
+                        {t("evidence.requested")} {fmtDateTime(report.requested)} ·{" "}
+                        {t("transfers.attempt_count", { count: report.attempts })}
+                      </div>
+                    )}
+                    {report.next > 0 && (
+                      <div>
+                        {t("explorer.next_retry")} {fmtDateTime(report.next)}
+                      </div>
+                    )}
                     {report.error && <div>{report.error}</div>}
                   </div>
                 ))}
@@ -120,8 +173,14 @@ export function MediaTransferStatus({ state, serverId, itemKey, canScan, onChang
             )}
             {job.error && <div className="small">{job.error}</div>}
             {canScan && job.can_retry && (
-              <button type="button" className="btn btn-xs btn-primary" disabled={busy} onClick={() => void retry(job.id)}>
-                <RotateCcw size={12} />{t("explorer.retry")}
+              <button
+                type="button"
+                className="btn btn-xs btn-primary"
+                disabled={busy}
+                onClick={() => void retry(job.id)}
+              >
+                <RotateCcw size={12} />
+                {t("explorer.retry")}
               </button>
             )}
           </div>
@@ -136,7 +195,9 @@ export function MediaTransferStatus({ state, serverId, itemKey, canScan, onChang
             <summary>{t("transfers.timeline")}</summary>
             {history.map((event) => (
               <div className="media-transfer-job" key={event.id}>
-                <span className="small muted">{fmtDateTime(event.time)} · {t(`operation.kind.${event.operation}`)}</span>
+                <span className="small muted">
+                  {fmtDateTime(event.time)} · {t(`operation.kind.${event.operation}`)}
+                </span>
                 <OperationStatus status={event.status} />
                 {event.detail && <div className="small">{event.detail}</div>}
               </div>

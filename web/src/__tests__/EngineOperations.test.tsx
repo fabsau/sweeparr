@@ -1,12 +1,6 @@
 import { IncomingOperations } from "../components/IncomingOperations";
 import type { PendingArrTrigger } from "../types";
-import {
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { EngineOperations } from "../components/EngineOperations";
 import { DataTableHead, useTableLayout } from "../components/DataTable";
@@ -63,28 +57,11 @@ describe("engine control boundaries", () => {
         pauseCountdown=""
       />,
     );
-    fireEvent.click(
-      screen.getByRole("button", { name: "operation.pause_all" }),
-    );
-    await waitFor(() =>
-      expect(serverApi).toHaveBeenCalledWith(
-        "test",
-        "/control/pause-all",
-        "POST",
-        { paused: true },
-      ),
-    );
-    await waitFor(() =>
-      expect(
-        screen.getByRole("button", { name: "operation.analysis_actions" }),
-      ).toBeEnabled(),
-    );
-    fireEvent.click(
-      screen.getByRole("button", { name: "operation.analysis_actions" }),
-    );
-    fireEvent.click(
-      screen.getByRole("menuitem", { name: "operation.pause_analysis" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "operation.pause_all" }));
+    await waitFor(() => expect(serverApi).toHaveBeenCalledWith("test", "/control/pause-all", "POST", { paused: true }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "operation.analysis_actions" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "operation.analysis_actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "operation.pause_analysis" }));
     await waitFor(() =>
       expect(serverApi).toHaveBeenCalledWith("test", "/control/pause", "POST", {
         duration_minutes: 0,
@@ -110,21 +87,13 @@ describe("engine control boundaries", () => {
         name: /7 overview.stat_completed/,
       }),
     );
-    expect(props.onNavigate).toHaveBeenCalledWith(
-      "history",
-      "analysis",
-      "complete",
-    );
+    expect(props.onNavigate).toHaveBeenCalledWith("history", "analysis", "complete");
     fireEvent.click(
       within(panels[1]).getByRole("button", {
         name: /8 overview.stat_completed/,
       }),
     );
-    expect(props.onNavigate).toHaveBeenCalledWith(
-      "history",
-      "upload,replication,move,whiteout",
-      "complete",
-    );
+    expect(props.onNavigate).toHaveBeenCalledWith("history", "upload,replication,move,whiteout", "complete");
   });
   it("shows Resume all only when both engines are paused", () => {
     render(
@@ -142,46 +111,38 @@ describe("engine control boundaries", () => {
         pauseCountdown=""
       />,
     );
-    expect(
-      screen.getByRole("button", { name: "operation.pause_all" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "operation.resume_all" }),
-    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "operation.pause_all" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "operation.resume_all" })).not.toBeInTheDocument();
   });
 });
+function FilterHeader({ onChange }: { onChange: (value: string) => void }) {
+  const layout = useTableLayout("time-test", [
+    {
+      id: "added",
+      label: "Added",
+      width: 120,
+      mobile: true,
+      time: { value: "", onChange },
+    },
+    {
+      id: "title",
+      label: "Title",
+      width: 150,
+      mobile: true,
+      textFilter: { value: "", onChange: vi.fn() },
+    },
+  ]);
+  return (
+    <table>
+      <DataTableHead layout={layout} sort="" defaultSort="" onSort={() => {}} />
+    </table>
+  );
+}
+
 describe("shared column filters", () => {
   it("uses the same filter control for date and text columns; date filters support clearing", () => {
     const onChange = vi.fn();
-    function Header() {
-      const layout = useTableLayout("time-test", [
-        {
-          id: "added",
-          label: "Added",
-          width: 120,
-          mobile: true,
-          time: { value: "", onChange },
-        },
-        {
-          id: "title",
-          label: "Title",
-          width: 150,
-          mobile: true,
-          textFilter: { value: "", onChange: vi.fn() },
-        },
-      ]);
-      return (
-        <table>
-          <DataTableHead
-            layout={layout}
-            sort=""
-            defaultSort=""
-            onSort={() => {}}
-          />
-        </table>
-      );
-    }
-    render(<Header />);
+    render(<FilterHeader onChange={onChange} />);
     const buttons = screen.getAllByRole("button", { name: "table.filter" });
     expect(buttons).toHaveLength(2);
     expect(buttons[0]).toHaveClass("multiselect-btn-compact");
@@ -216,13 +177,9 @@ describe("active and incoming operations", () => {
         pauseCountdown=""
       />,
     );
-    fireEvent.click(
-      screen.getByRole("button", { name: "overview.skip_current" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "overview.skip_current" }));
     expect(props.onSkip).toHaveBeenCalledOnce();
-    fireEvent.click(
-      screen.getByRole("button", { name: "overview.ignore_current" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "overview.ignore_current" }));
     expect(props.onBlock).toHaveBeenCalledOnce();
   });
   it("recognizes externally running media analysis", () => {
@@ -240,9 +197,7 @@ describe("active and incoming operations", () => {
     );
     const analysis = screen.getByRole("region", { name: "operation.analysis" });
     expect(within(analysis).getByText("operation.current")).toBeInTheDocument();
-    expect(
-      within(analysis).getAllByText("operation.status.active").length,
-    ).toBeGreaterThan(0);
+    expect(within(analysis).getAllByText("operation.status.active").length).toBeGreaterThan(0);
   });
   it("preserves the incoming webhook flush action", async () => {
     const onChanged = vi.fn();
@@ -256,22 +211,10 @@ describe("active and incoming operations", () => {
       fires_at: Date.now() / 1000 + 60,
       state: "debouncing",
     } as PendingArrTrigger;
-    render(
-      <IncomingOperations
-        triggers={[trigger]}
-        serverId="test"
-        canScan
-        onChanged={onChanged}
-        toast={toast}
-      />,
-    );
+    render(<IncomingOperations triggers={[trigger]} serverId="test" canScan onChanged={onChanged} toast={toast} />);
     fireEvent.click(screen.getByRole("button", { name: "arr.flush_now" }));
     await waitFor(() => expect(onChanged).toHaveBeenCalledOnce());
-    expect(serverApi).toHaveBeenCalledWith(
-      "test",
-      "/arr-triggers/flush",
-      "POST",
-    );
+    expect(serverApi).toHaveBeenCalledWith("test", "/arr-triggers/flush", "POST");
   });
 });
 
@@ -294,23 +237,15 @@ describe("engine overview hierarchy", () => {
       const metrics = within(panel)
         .getAllByRole("button")
         .filter((button) => button.classList.contains("engine-metric"));
-      expect(
-        metrics.map((button) => button.textContent?.replace(/^\d+/, "")),
-      ).toEqual([
+      expect(metrics.map((button) => button.textContent?.replace(/^\d+/, ""))).toEqual([
         "overview.stat_failed",
         "overview.stat_completed",
         "operation.queued",
         "operation.running",
       ]);
     }
-    fireEvent.click(
-      within(panels[0]).getByRole("button", { name: "7 operation.queued" }),
-    );
-    expect(props.onNavigate).toHaveBeenCalledWith(
-      "queue",
-      "analysis",
-      "queued,retry",
-    );
+    fireEvent.click(within(panels[0]).getByRole("button", { name: "7 operation.queued" }));
+    expect(props.onNavigate).toHaveBeenCalledWith("queue", "analysis", "queued,retry");
   });
   it("places yellow Actions in the panel header and hides pause durations until the menu opens", () => {
     render(
@@ -329,16 +264,10 @@ describe("engine overview hierarchy", () => {
     });
     expect(actions.closest("header")).toHaveClass("engine-panel-head");
     expect(actions).toHaveClass("btn-primary");
-    expect(
-      screen.getByRole("button", { name: "operation.pause_all" }),
-    ).toHaveClass("btn-primary");
-    expect(
-      screen.queryByRole("menuitem", { name: "operation.pause_analysis" }),
-    ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "operation.pause_all" })).toHaveClass("btn-primary");
+    expect(screen.queryByRole("menuitem", { name: "operation.pause_analysis" })).not.toBeInTheDocument();
     fireEvent.click(actions);
-    expect(
-      screen.getByRole("menuitem", { name: "operation.pause_analysis" }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "operation.pause_analysis" })).toBeInTheDocument();
   });
 });
 
@@ -360,8 +289,20 @@ describe("arr automation panel", () => {
         last_hunt_missing_at: 0,
         last_hunt_cutoff_at: 0,
         last_cleaner_at: 0,
-        counts: { total: 12, present: 8, missing: 4, cutoff_met: 5, cutoff_unmet: 3, in_queue: 1, strikes: 2, queue_total: 2, actions: 1 },
-        instances: [{ name: "Radarr", kind: "radarr", library: "Movies", enabled: true, connected: true, version: "5.14.0" }],
+        counts: {
+          total: 12,
+          present: 8,
+          missing: 4,
+          cutoff_met: 5,
+          cutoff_unmet: 3,
+          in_queue: 1,
+          strikes: 2,
+          queue_total: 2,
+          actions: 1,
+        },
+        instances: [
+          { name: "Radarr", kind: "radarr", library: "Movies", enabled: true, connected: true, version: "5.14.0" },
+        ],
       },
     } as unknown as ServerStatus;
     render(
@@ -381,9 +322,7 @@ describe("arr automation panel", () => {
     expect(onNavigateArr).toHaveBeenCalledWith("cleaner");
     fireEvent.click(screen.getByRole("button", { name: "arr.panel.actions" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "arr.action.hunt_missing" }));
-    await waitFor(() =>
-      expect(serverApi).toHaveBeenCalledWith("test", "/arr/hunt", "POST", { mode: "missing" }),
-    );
+    await waitFor(() => expect(serverApi).toHaveBeenCalledWith("test", "/arr/hunt", "POST", { mode: "missing" }));
   });
 
   it("shows waiting analysis slot provider and reason without marking it running", () => {

@@ -11,19 +11,28 @@ let snapshot = { standalone: false, canInstall: false, installed: false, busy: f
 const listeners = new Set<() => void>();
 function publish(patch: Partial<typeof snapshot>) {
   snapshot = { ...snapshot, ...patch };
-  listeners.forEach((listener) => listener());
+  for (const listener of listeners) {
+    listener();
+  }
 }
 export function subscribePWA(listener: () => void) {
   listeners.add(listener);
-  return () => { listeners.delete(listener); };
+  return () => {
+    listeners.delete(listener);
+  };
 }
-export function getPWAState() { return snapshot; }
+export function getPWAState() {
+  return snapshot;
+}
 
 export function initializePWA() {
   if (started) return;
   started = true;
   const display = window.matchMedia?.(displayQuery);
-  const updateDisplay = () => publish({ standalone: Boolean(display?.matches || (navigator as Navigator & { standalone?: boolean }).standalone) });
+  const updateDisplay = () =>
+    publish({
+      standalone: Boolean(display?.matches || (navigator as Navigator & { standalone?: boolean }).standalone),
+    });
   updateDisplay();
   display?.addEventListener("change", updateDisplay);
   window.addEventListener("beforeinstallprompt", (event) => {
@@ -43,16 +52,28 @@ export function initializePWA() {
       // left open for days. Never reload an active form to apply an update.
       let checkedAt = Date.now();
       const check = () => {
-        if (document.visibilityState !== "visible" || !navigator.onLine || Date.now() - checkedAt < 60 * 60 * 1000) return;
+        if (document.visibilityState !== "visible" || !navigator.onLine || Date.now() - checkedAt < 60 * 60 * 1000)
+          return;
         checkedAt = Date.now();
-        void worker.update().catch(() => { /* Keep the working offline worker. */ });
+        void worker.update().catch(() => {
+          /* Keep the working offline worker. */
+        });
       };
       document.addEventListener("visibilitychange", check);
       window.addEventListener("online", check);
-    } catch { /* Installation remains optional when workers are unsupported/blocked. */ }
+    } catch {
+      /* Installation remains optional when workers are unsupported/blocked. */
+    }
   };
   if (document.readyState === "complete") void register();
-  else window.addEventListener("load", () => { void register(); }, { once: true });
+  else
+    window.addEventListener(
+      "load",
+      () => {
+        void register();
+      },
+      { once: true },
+    );
 }
 
 export async function promptInstallation() {
@@ -64,6 +85,9 @@ export async function promptInstallation() {
     await event.prompt();
     await event.userChoice;
     // Acceptance is not proof of installation; appinstalled confirms completion.
-  } catch { publish({ failed: true }); }
-  finally { publish({ busy: false }); }
+  } catch {
+    publish({ failed: true });
+  } finally {
+    publish({ busy: false });
+  }
 }

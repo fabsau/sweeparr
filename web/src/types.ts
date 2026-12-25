@@ -36,7 +36,10 @@ export interface User {
 }
 
 export interface AuthStatus {
-  demo_credentials?: { accounts: {username:string;password:string;role:User["role"]}[]; reset_at?: number } | null;
+  demo_credentials?: {
+    accounts: { username: string; password: string; role: User["role"] }[];
+    reset_at?: number;
+  } | null;
   authentication_policy?: AuthenticationPolicy;
   needs_setup: boolean;
   authenticated: boolean;
@@ -128,7 +131,7 @@ export interface LibrarySummary {
   cap_stats: Record<string, CapStat>;
 }
 
-export interface MediaArrState {
+interface MediaArrState {
   instance_name: string;
   instance_kind: "sonarr" | "radarr" | string;
   external_id: number;
@@ -147,7 +150,7 @@ export interface MediaArrState {
   last_searched_at: number;
 }
 
-export interface GroupArrState {
+interface GroupArrState {
   tracked: number;
   present: number;
   missing: number;
@@ -167,7 +170,7 @@ export interface ArrCounts {
   actions: number;
 }
 
-export interface ArrInstanceStatus {
+interface ArrInstanceStatus {
   name: string;
   kind: "sonarr" | "radarr" | string;
   library: string;
@@ -207,7 +210,7 @@ export interface ArrInstanceConfig {
   path_mappings: PathMapping[];
 }
 
-export interface ArrHunterConfig {
+interface ArrHunterConfig {
   enabled: boolean;
   missing_enabled: boolean;
   missing_interval_minutes: number;
@@ -226,7 +229,7 @@ export interface ArrHunterConfig {
   respect_quiet_hours: boolean;
 }
 
-export interface ArrCleanerConfig {
+interface ArrCleanerConfig {
   enabled: boolean;
   interval_minutes: number;
   stalled_enabled: boolean;
@@ -444,8 +447,8 @@ export interface ScannerConfig {
 export interface UploadJob {
   evidence?: import("./generated/openapi").components["schemas"]["CapabilityReport"][];
   account?: string;
- item_key?: string;
- attempts: number;
+  item_key?: string;
+  attempts: number;
   id: number;
   kind: string;
   title: string;
@@ -465,11 +468,31 @@ export interface UploadState {
   paused: boolean;
   demo?: boolean;
   backfill?: boolean;
-  summary?: { ready?: number; aging?: number; intervention?: number; waiting: number; pending: number; active: number; failed: number; completed: number; pending_bytes: number };
-  active?: { phase?: "verifying" | "cleanup"; account?: string; id: number; title?: string; kind?: string; total_bytes?: number; bytes: number; speed: number; eta?: number };
+  summary?: {
+    ready?: number;
+    aging?: number;
+    intervention?: number;
+    waiting: number;
+    pending: number;
+    active: number;
+    failed: number;
+    completed: number;
+    pending_bytes: number;
+  };
+  active?: {
+    phase?: "verifying" | "cleanup";
+    account?: string;
+    id: number;
+    title?: string;
+    kind?: string;
+    total_bytes?: number;
+    bytes: number;
+    speed: number;
+    eta?: number;
+  };
 }
 
-export interface AnalysisSlotStatus {
+interface AnalysisSlotStatus {
   operation_id: string;
   provider: "plex" | "mpg" | string;
   capability: string;
@@ -480,7 +503,17 @@ export interface AnalysisSlotStatus {
   season_key?: string;
   external_job_id?: string;
   attempt: number;
-  lifecycle: "reserved" | "submitted" | "running" | "verifying" | "retrying" | "paused" | "failed" | "completed" | "cancelled" | string;
+  lifecycle:
+    | "reserved"
+    | "submitted"
+    | "running"
+    | "verifying"
+    | "retrying"
+    | "paused"
+    | "failed"
+    | "completed"
+    | "cancelled"
+    | string;
   queue_reason?: string;
   detail?: string;
   started_at?: number;
@@ -539,7 +572,14 @@ export interface ServerStatus {
     activities_known?: boolean;
     activities_error?: string;
     activities_checked_at?: number;
-    activity_list: { uuid: string; title: string; subtitle: string; type: string; progress: number; cancellable: boolean }[];
+    activity_list: {
+      uuid: string;
+      title: string;
+      subtitle: string;
+      type: string;
+      progress: number;
+      cancellable: boolean;
+    }[];
   };
   drive_budget: {
     used_gib: number;
@@ -589,8 +629,8 @@ export interface APIKeyRecord {
 }
 
 export interface GroupRow {
- transfer?: MediaItem["transfer"];
- arr?: GroupArrState;
+  transfer?: MediaItem["transfer"];
+  arr?: GroupArrState;
   library: string;
   kind: string;
   group_title: string;
@@ -612,25 +652,6 @@ export interface UserMFARecord {
   id: string;
   name: string;
   created_at: number;
-}
-
-export interface HistoryRow {
-  blocklisted?: boolean;
-  id: number;
-  server_id: string;
-  item_key: string;
-  title: string;
-  library: string;
-  kind: string;
-  status: string;
-  detail: string;
-  added_caps?: string[];
-  missing_caps?: string[];
-  bytes?: number;
-  queued_by?: string;
-  queued_reason?: string;
-  duration_ms: number;
-  finished_at: number;
 }
 
 export interface OIDCSettings {
@@ -686,7 +707,5 @@ export interface VersionInfo {
   published_at?: string;
   checked_at?: string;
 }
-
-export type SettingsCategory = "general" | "connections" | "scanner" | "arr" | "transfers" | "access";
 
 export type ActivityRow = import("./generated/openapi").components["schemas"]["ActivityRow"];

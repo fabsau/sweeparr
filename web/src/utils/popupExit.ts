@@ -17,17 +17,32 @@ export function usePopupExit(open: boolean, ref: RefObject<HTMLElement | null>) 
       clone.inert = true;
       clone.setAttribute("aria-hidden", "true");
       clone.removeAttribute("id");
-      clone.querySelectorAll("[id]").forEach((node) => node.removeAttribute("id"));
+      for (const node of clone.querySelectorAll("[id]")) {
+        node.removeAttribute("id");
+      }
       clone.style.pointerEvents = "none";
       clone.style.animation = "none";
       // Portals are fixed; non-portal menus retain their viewport placement.
       if (!fixed) {
         const box = popup.isConnected ? popup.getBoundingClientRect() : placement;
-        Object.assign(clone.style, {position:"fixed",left:`${box.left}px`,top:`${box.top}px`,width:`${box.width}px`,height:`${box.height}px`,right:"auto",bottom:"auto",transform:"none"});
+        Object.assign(clone.style, {
+          position: "fixed",
+          left: `${box.left}px`,
+          top: `${box.top}px`,
+          width: `${box.width}px`,
+          height: `${box.height}px`,
+          right: "auto",
+          bottom: "auto",
+          transform: "none",
+        });
       }
-      if (clone.classList.contains("toast-item")) clone.style.zIndex="200";
+      if (clone.classList.contains("toast-item")) clone.style.zIndex = "200";
       document.body.append(clone);
-      const animation = clone.animate([{opacity:1},{opacity:0}], {duration:140,easing:"ease-out",fill:"forwards"});
+      const animation = clone.animate([{ opacity: 1 }, { opacity: 0 }], {
+        duration: 140,
+        easing: "ease-out",
+        fill: "forwards",
+      });
       animation.onfinish = () => clone.remove();
       animation.oncancel = () => clone.remove();
     };

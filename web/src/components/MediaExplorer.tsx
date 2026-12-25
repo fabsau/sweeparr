@@ -5,37 +5,14 @@ import { OperationStatus } from "./OperationStatus";
 import { withFeedback } from "../utils/actions";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  Check,
-  Play,
-  RotateCcw,
-  ShieldBan,
-  ShieldCheck,
-  X as XIcon,
-} from "lucide-react";
-import {
-  formatItemTitle,
-  serverApi,
-  serverPath,
-  useDebouncedValue,
-} from "../api";
+import { Check, Play, RotateCcw, ShieldBan, ShieldCheck, X as XIcon } from "lucide-react";
+import { formatItemTitle, serverApi, serverPath, useDebouncedValue } from "../api";
 import { useLocaleFormat } from "../utils/format";
 import { stripControlChars } from "../utils/sanitize";
 import { InfoPopover, PaginationBar } from "./Controls";
 import { ScanFailurePopover } from "./ScanFailurePopover";
-import {
-  DataTableHead,
-  TableTools,
-  sortBy,
-  useTableLayout,
-  useTableText,
-  type TableFilter,
-} from "./DataTable";
-import {
-  runItemSelectionAction,
-  TableSelectionBar,
-  useTableSelection,
-} from "./TableSelection";
+import { DataTableHead, TableTools, sortBy, useTableLayout, useTableText, type TableFilter } from "./DataTable";
+import { runItemSelectionAction, TableSelectionBar, useTableSelection } from "./TableSelection";
 import type { GroupRow, LibrarySummary, MediaItem } from "../types";
 
 export const CAP_DEFS: {
@@ -116,7 +93,7 @@ export function MediaExplorer({
   catalogVersion,
   defaultPageSize,
   dateLocale,
-  timeFormat = "24h",
+  timeFormat: _timeFormat = "24h",
   canScan,
   explorerRef,
   statusFilters,
@@ -164,21 +141,13 @@ export function MediaExplorer({
   const initialStored = loadStored();
   const [search, setSearch] = useState(initialStored.search || "");
   const debouncedSearch = useDebouncedValue(search, 200);
-  const [libFilters, setLibFilters] = useState<string[]>(
-    initialStored.libFilters || [],
-  );
-  const [capFilters, setCapFilters] = useState<string[]>(
-    initialStored.capFilters || [],
-  );
-  const [arrFilters, setArrFilters] = useState<string[]>(
-    initialStored.arrFilters || [],
-  );
+  const [libFilters, setLibFilters] = useState<string[]>(initialStored.libFilters || []);
+  const [capFilters, setCapFilters] = useState<string[]>(initialStored.capFilters || []);
+  const [arrFilters, setArrFilters] = useState<string[]>(initialStored.arrFilters || []);
   const [addedSince, setAddedSince] = useState("");
   const [sort, setSort] = useState(initialStored.sort || "season_first");
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(
-    initialStored.pageSize || defaultPageSize || 50,
-  );
+  const [pageSize, setPageSize] = useState(initialStored.pageSize || defaultPageSize || 50);
 
   useEffect(() => {
     try {
@@ -200,18 +169,16 @@ export function MediaExplorer({
   const capParam = capFilters.join(",");
   const arrParam = arrFilters.join(",");
 
-  const sortedCapDefs = [...CAP_DEFS].sort((a, b) =>
-    t(a.labelKey).localeCompare(t(b.labelKey)),
-  );
+  const sortedCapDefs = [...CAP_DEFS].sort((a, b) => t(a.labelKey).localeCompare(t(b.labelKey)));
 
   const columnText = useTableText(() => setPage(1));
   const textParams = columnText.params(viewMode === "flat" ? ["subtitle"] : []);
 
-  const [loaded,setLoaded]=useState(false);
-  const [loadError,setLoadError]=useState("");
-  const requestVersion=useRef(0);
+  const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const requestVersion = useRef(0);
   async function loadExplorer() {
-    const request=++requestVersion.current;
+    const request = ++requestVersion.current;
     const p = new URLSearchParams({
       search: debouncedSearch,
       status: statusParam,
@@ -230,7 +197,7 @@ export function MediaExplorer({
         total: number;
         total_pages: number;
       }>(serverId, `/groups?${p}`);
-      if(request!==requestVersion.current)return;
+      if (request !== requestVersion.current) return;
       setGroups(res.groups || []);
       setTotal(res.total || 0);
       setTotalPages(res.total_pages || 1);
@@ -240,17 +207,20 @@ export function MediaExplorer({
         total: number;
         total_pages: number;
       }>(serverId, `/items?${p}`);
-      if(request!==requestVersion.current)return;
+      if (request !== requestVersion.current) return;
       setItems(res.items || []);
       setTotal(res.total || 0);
       setTotalPages(res.total_pages || 1);
     }
-    setLoaded(true);setLoadError("");
+    setLoaded(true);
+    setLoadError("");
   }
 
   useEffect(() => {
-    void loadExplorer().catch((reason:Error)=>setLoadError(reason.message));
-    return ()=>{requestVersion.current++;};
+    void loadExplorer().catch((reason: Error) => setLoadError(reason.message));
+    return () => {
+      requestVersion.current++;
+    };
   }, [
     serverId,
     viewMode,
@@ -295,22 +265,6 @@ export function MediaExplorer({
     }
   };
 
-  const formatDateTime = (ts?: number) => {
-    if (!ts || ts <= 0) return "—";
-    try {
-      return new Date(ts * 1000).toLocaleString(dateLocale || "de-DE", {
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-        hour: "2-digit",
-        minute: "2-digit",
-        hour12: timeFormat === "12h",
-      });
-    } catch {
-      return "—";
-    }
-  };
-
   const matchParams = new URLSearchParams({
     search: debouncedSearch,
     status: statusParam,
@@ -326,10 +280,7 @@ export function MediaExplorer({
     scope: JSON.stringify([serverId, viewMode, search, String(matchParams)]),
     enabled: canScan && viewMode === "flat",
     loadMatching: async () => {
-      const result = await serverApi<{ keys: string[] }>(
-        serverId,
-        `/items/keys?${matchParams}`,
-      );
+      const result = await serverApi<{ keys: string[] }>(serverId, `/items/keys?${matchParams}`);
       return (result.keys || []).map((id) => ({ id }));
     },
     notify: toast,
@@ -359,11 +310,7 @@ export function MediaExplorer({
     setSort(next);
     setPage(1);
   };
-  const filter = (
-    options: TableFilter["options"],
-    selected: string[],
-    set: (v: string[]) => void,
-  ): TableFilter => ({
+  const filter = (options: TableFilter["options"], selected: string[], set: (v: string[]) => void): TableFilter => ({
     options,
     selected,
     onChange: (next) => {
@@ -413,14 +360,7 @@ export function MediaExplorer({
         value: s.value,
         label: `${t("operation.analysis")} · ${t(s.labelKey)}`,
       })),
-      ...[
-        "waiting_scan",
-        "queued",
-        "uploading",
-        "retry",
-        "uploaded",
-        "failed",
-      ].map((value) => ({
+      ...["waiting_scan", "queued", "uploading", "retry", "uploaded", "failed"].map((value) => ({
         value: `transfer:${value}`,
         label: `${t("operation.kind.upload")} · ${t(`upload.status.${value}`)}`,
       })),
@@ -520,7 +460,14 @@ export function MediaExplorer({
     ...(canScan ? [actionColumn] : []),
   ]);
 
-  if (!loaded) return loadError ? <p className="err-banner" role="alert">{loadError}</p> : <LoadingState />;
+  if (!loaded)
+    return loadError ? (
+      <p className="err-banner" role="alert">
+        {loadError}
+      </p>
+    ) : (
+      <LoadingState />
+    );
   return (
     <section className="card" ref={explorerRef} aria-label="Media Explorer">
       <div className="section-head-row catalog-view-controls">
@@ -545,10 +492,7 @@ export function MediaExplorer({
           >
             {t("explorer.grouped")}
           </button>
-          <InfoPopover
-            title={t("explorer.view_tip.title")}
-            text={t("explorer.view_tip.text")}
-          />
+          <InfoPopover title={t("explorer.view_tip.title")} text={t("explorer.view_tip.text")} />
         </div>
       </div>
       <div className="explorer-toolbar">
@@ -593,11 +537,7 @@ export function MediaExplorer({
       </div>
 
       {canScan && viewMode === "flat" && (
-        <TableSelectionBar
-          count={selection.selected.size}
-          allMatching={selection.allMatching}
-          clear={selection.clear}
-        >
+        <TableSelectionBar count={selection.selected.size} allMatching={selection.allMatching} clear={selection.clear}>
           <button
             type="button"
             className="btn btn-xs btn-primary"
@@ -623,12 +563,7 @@ export function MediaExplorer({
         {viewMode === "grouped" ? (
           <table className="media-table data-table">
             <caption className="sr-only">{t("explorer.grouped")}</caption>
-            <DataTableHead
-              layout={groupLayout}
-              sort={sort}
-              defaultSort="season_first"
-              onSort={setColumnSort}
-            />
+            <DataTableHead layout={groupLayout} sort={sort} defaultSort="season_first" onSort={setColumnSort} />
             <tbody>
               {!groups.length ? (
                 <tr>
@@ -638,9 +573,7 @@ export function MediaExplorer({
                 </tr>
               ) : (
                 groups.map((g, idx) => (
-                  <tr
-                    key={`${g.library}:${g.group_title}:${g.sub_title}:${idx}`}
-                  >
+                  <tr key={`${g.library}:${g.group_title}:${g.sub_title}:${idx}`}>
                     {groupLayout.cells({
                       title: (
                         <td key="title" className="strong cell-ellipsis">
@@ -655,8 +588,7 @@ export function MediaExplorer({
                       library: <td key="library">{g.library}</td>,
                       progress: (
                         <td key="progress" className="tabular-nums">
-                          {fmtNum(g.complete)} / {fmtNum(g.total)} (
-                          {fmtNum(g.remaining)} {t("cap.left")})
+                          {fmtNum(g.complete)} / {fmtNum(g.total)} ({fmtNum(g.remaining)} {t("cap.left")})
                           {g.arr && (
                             <div className="operation-status-detail" style={{ marginTop: 4 }}>
                               <span className={`badge ${g.arr.unmet > 0 ? "st-paused" : "st-complete"}`}>
@@ -664,7 +596,17 @@ export function MediaExplorer({
                               </span>
                             </div>
                           )}
-                          {g.transfer && <MediaTransferStatus state={g.transfer} serverId={serverId} canScan={canScan} onChanged={()=>{void loadExplorer();onRefreshStatus();}}/>}
+                          {g.transfer && (
+                            <MediaTransferStatus
+                              state={g.transfer}
+                              serverId={serverId}
+                              canScan={canScan}
+                              onChanged={() => {
+                                void loadExplorer();
+                                onRefreshStatus();
+                              }}
+                            />
+                          )}
                         </td>
                       ),
                       size: (
@@ -679,16 +621,11 @@ export function MediaExplorer({
                             className="btn btn-xs btn-primary"
                             disabled={g.remaining === 0}
                             onClick={withFeedback(async () => {
-                              const r = await serverApi<{ queued: number }>(
-                                serverId,
-                                "/items/enqueue-group",
-                                "POST",
-                                {
-                                  library: g.library,
-                                  grandparent_title: g.group_title,
-                                  parent_title: g.sub_title,
-                                },
-                              );
+                              const r = await serverApi<{ queued: number }>(serverId, "/items/enqueue-group", "POST", {
+                                library: g.library,
+                                grandparent_title: g.group_title,
+                                parent_title: g.sub_title,
+                              });
                               toast(`Queued ${r.queued} item(s)`);
                               onRefreshStatus();
                             }, toast)}
@@ -710,12 +647,7 @@ export function MediaExplorer({
         ) : (
           <table className="media-table data-table">
             <caption className="sr-only">{t("explorer.flat")}</caption>
-            <DataTableHead
-              layout={itemLayout}
-              sort={sort}
-              defaultSort="season_first"
-              onSort={setColumnSort}
-            />
+            <DataTableHead layout={itemLayout} sort={sort} defaultSort="season_first" onSort={setColumnSort} />
             <tbody>
               {!items.length ? (
                 <tr>
@@ -726,9 +658,6 @@ export function MediaExplorer({
               ) : (
                 items.map((it) => {
                   const row = { id: it.key };
-                  const statusKey = it.queued
-                    ? "status.queued"
-                    : `status.${it.status}`;
                   const missingSet = new Set(it.missing || []);
                   const libMeta = libraries.find((l) => l.title === it.library);
                   const disabledCapsSet = new Set(libMeta?.disabled_caps || []);
@@ -736,16 +665,9 @@ export function MediaExplorer({
                   const applicableCaps = sortedCapDefs.filter((c) => {
                     if (!c.kinds.includes(it.kind || "movie")) return false;
                     if (disabledCapsSet.has(c.id)) return false;
-                    if (
-                      Array.isArray(configuredLibCaps) &&
-                      !configuredLibCaps.includes(c.id)
-                    )
-                      return false;
+                    if (Array.isArray(configuredLibCaps) && !configuredLibCaps.includes(c.id)) return false;
                     return true;
                   });
-                  const hasRetryInfo =
-                    (it.status === "retry" || it.status === "exhausted") &&
-                    (it.attempts > 0 || it.last_error);
 
                   const actions = (
                     <>
@@ -757,18 +679,8 @@ export function MediaExplorer({
                             type="button"
                             className="btn btn-xs btn-primary"
                             onClick={withFeedback(async () => {
-                              await serverApi(
-                                serverId,
-                                "/control/reset-retries",
-                                "POST",
-                                { keys: [it.key] },
-                              );
-                              await serverApi(
-                                serverId,
-                                "/items/enqueue",
-                                "POST",
-                                { keys: [it.key], front: true },
-                              );
+                              await serverApi(serverId, "/control/reset-retries", "POST", { keys: [it.key] });
+                              await serverApi(serverId, "/items/enqueue", "POST", { keys: [it.key], front: true });
                               toast(`Retrying ${it.title}`);
                               void loadExplorer();
                               onRefreshStatus();
@@ -800,12 +712,7 @@ export function MediaExplorer({
                             type="button"
                             className="btn btn-xs btn-primary"
                             onClick={withFeedback(async () => {
-                              await serverApi(
-                                serverId,
-                                "/items/enqueue",
-                                "POST",
-                                { keys: [it.key], front: true },
-                              );
+                              await serverApi(serverId, "/items/enqueue", "POST", { keys: [it.key], front: true });
                               toast(`Queued ${it.title}`);
                               void loadExplorer();
                               onRefreshStatus();
@@ -822,11 +729,7 @@ export function MediaExplorer({
                                 key: it.key,
                                 skip: !it.skipped,
                               });
-                              toast(
-                                it.skipped
-                                  ? `Unblocked ${it.title}`
-                                  : `Blocklisted ${it.title}`,
-                              );
+                              toast(it.skipped ? `Unblocked ${it.title}` : `Blocklisted ${it.title}`);
                               void loadExplorer();
                               onRefreshStatus();
                             }, toast)}
@@ -836,11 +739,7 @@ export function MediaExplorer({
                             ) : (
                               <ShieldBan size={12} aria-hidden="true" />
                             )}
-                            <span>
-                              {it.skipped
-                                ? t("explorer.unskip")
-                                : t("explorer.skip")}
-                            </span>
+                            <span>{it.skipped ? t("explorer.unskip") : t("explorer.skip")}</span>
                           </button>
                         </div>
                       )}
@@ -851,24 +750,13 @@ export function MediaExplorer({
                       {itemLayout.cells({
                         select: selection.cell(row, formatItemTitle(it)),
                         title: (
-                          <td
-                            key="title"
-                            className="row-title-cell cell-ellipsis"
-                          >
-                            <div
-                              className="strong cell-ellipsis"
-                              title={formatItemTitle(it)}
-                            >
+                          <td key="title" className="row-title-cell cell-ellipsis">
+                            <div className="strong cell-ellipsis" title={formatItemTitle(it)}>
                               {formatItemTitle(it)}
                             </div>
-                            {canScan &&
-                              !itemLayout.visible.some(
-                                (col) => col.id === "actions",
-                              ) && (
-                                <div className="activity-inline-actions">
-                                  {actions}
-                                </div>
-                              )}
+                            {canScan && !itemLayout.visible.some((col) => col.id === "actions") && (
+                              <div className="activity-inline-actions">{actions}</div>
+                            )}
                           </td>
                         ),
                         library: (
@@ -880,29 +768,33 @@ export function MediaExplorer({
                           <td key="status">
                             <div className="media-pipeline-status">
                               <div>
-                                <span className="activity-row-stage">
-                                  {t("operation.analysis")}
-                                </span>
+                                <span className="activity-row-stage">{t("operation.analysis")}</span>
                                 <div className="operation-status-detail">
                                   <OperationStatus status={it.status} />
-                                  {it.status !== "complete" &&
-                                    it.last_error && (
-                                      <ScanFailurePopover
-                                        serverId={serverId}
-                                        itemKey={it.key}
-                                        error={it.last_error}
-                                        finishedAt={it.updated_at}
-                                        nextRetryAt={it.next_retry_at}
-                                      />
-                                    )}
+                                  {it.status !== "complete" && it.last_error && (
+                                    <ScanFailurePopover
+                                      serverId={serverId}
+                                      itemKey={it.key}
+                                      error={it.last_error}
+                                      finishedAt={it.updated_at}
+                                      nextRetryAt={it.next_retry_at}
+                                    />
+                                  )}
                                 </div>
                               </div>
                               {it.transfer && (
                                 <div>
-                                  <span className="activity-row-stage">
-                                    {t("operation.kind.upload")}
-                                  </span>
-                                  <MediaTransferStatus state={it.transfer} serverId={serverId} itemKey={it.key} canScan={canScan} onChanged={()=>{void loadExplorer();onRefreshStatus();}}/>
+                                  <span className="activity-row-stage">{t("operation.kind.upload")}</span>
+                                  <MediaTransferStatus
+                                    state={it.transfer}
+                                    serverId={serverId}
+                                    itemKey={it.key}
+                                    canScan={canScan}
+                                    onChanged={() => {
+                                      void loadExplorer();
+                                      onRefreshStatus();
+                                    }}
+                                  />
                                 </div>
                               )}
                             </div>
@@ -957,11 +849,7 @@ export function MediaExplorer({
                           </td>
                         ),
                         actions: (
-                          <td
-                            key="actions"
-                            className="table-action-cell"
-                            onClick={(e) => e.stopPropagation()}
-                          >
+                          <td key="actions" className="table-action-cell" onClick={(e) => e.stopPropagation()}>
                             {actions}
                           </td>
                         ),
@@ -980,10 +868,7 @@ export function MediaExplorer({
         totalPages={totalPages}
         pageSize={pageSize}
         total={total}
-        unitLabel={t(
-          viewMode === "grouped" ? "pagination.groups" : "pagination.items",
-          { count: total },
-        )}
+        unitLabel={t(viewMode === "grouped" ? "pagination.groups" : "pagination.items", { count: total })}
         fmtNum={fmtNum}
         onPageChange={setPage}
         onPageSizeChange={setPageSize}

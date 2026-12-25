@@ -55,7 +55,7 @@ export function setStoredAccentColor(accent: AccentColor) {
   }
 }
 
-export function resolveTheme(mode: ThemeMode): "light" | "dark" {
+function resolveTheme(mode: ThemeMode): "light" | "dark" {
   if (mode === "light" || mode === "dark") return mode;
   if (typeof window !== "undefined" && window.matchMedia) {
     return window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
@@ -68,5 +68,7 @@ export function applyTheme(mode: ThemeMode, accent: AccentColor) {
   document.documentElement.setAttribute("data-theme", resolved);
   document.documentElement.setAttribute("data-accent", accent);
   document.documentElement.style.colorScheme = resolved;
-  document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')?.setAttribute("content", resolved === "light" ? "#f4f5f7" : "#141415");
+  document
+    .querySelector<HTMLMetaElement>('meta[name="theme-color"]')
+    ?.setAttribute("content", resolved === "light" ? "#f4f5f7" : "#141415");
 }

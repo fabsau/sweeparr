@@ -1,11 +1,5 @@
 import { usePopupExit } from "../utils/popupExit";
-import {
-  useEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-  type ReactNode,
-} from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
   ArrowDown,
@@ -18,15 +12,9 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { Checkbox, MultiSelectFilter, SelectMenu } from "./Controls";
+import { Checkbox, MultiSelectFilter } from "./Controls";
 
-export function ResetTableButton({
-  active,
-  onReset,
-}: {
-  active: boolean;
-  onReset: () => void;
-}) {
+function ResetTableButton({ active, onReset }: { active: boolean; onReset: () => void }) {
   const { t } = useTranslation();
   return (
     <button
@@ -45,11 +33,7 @@ export function ResetTableButton({
 
 type TimeRange = { value: string; onChange: (value: string) => void };
 
-function TimeRangeFilter({
-  value,
-  onChange,
-  label,
-}: TimeRange & { label: string }) {
+function TimeRangeFilter({ value, onChange, label }: TimeRange & { label: string }) {
   const { t } = useTranslation();
   return (
     <MultiSelectFilter
@@ -82,11 +66,7 @@ export function TableTools({
       <TableColumnMenu key={layout.key} layout={layout} />
       {exportURL &&
         (["csv", "json"] as const).map((format) => (
-          <a
-            key={format}
-            className="btn btn-sm btn-ghost"
-            href={exportURL(format)}
-          >
+          <a key={format} className="btn btn-sm btn-ghost" href={exportURL(format)}>
             <Download size={13} aria-hidden="true" />
             {format.toUpperCase()}
           </a>
@@ -126,8 +106,7 @@ export function moveEntry<T>(entries: readonly T[], from: T, to: T): T[] {
   const next = [...entries];
   const start = next.indexOf(from);
   const end = next.indexOf(to);
-  if (start >= 0 && end >= 0 && start !== end)
-    next.splice(end, 0, next.splice(start, 1)[0]);
+  if (start >= 0 && end >= 0 && start !== end) next.splice(end, 0, next.splice(start, 1)[0]);
   return next;
 }
 
@@ -150,14 +129,10 @@ export function useTableText(onChange?: () => void) {
     params: (exclude: TextField[] = []) =>
       Object.fromEntries(
         Object.entries(values)
-          .filter(
-            ([field, value]) => value && !exclude.includes(field as TextField),
-          )
+          .filter(([field, value]) => value && !exclude.includes(field as TextField))
           .map(([field, value]) => [
             `column_${field}`,
-            field === "actor" &&
-            value.toLocaleLowerCase() ===
-              t("queue.source_system").toLocaleLowerCase()
+            field === "actor" && value.toLocaleLowerCase() === t("queue.source_system").toLocaleLowerCase()
               ? "system"
               : value,
           ]),
@@ -166,9 +141,7 @@ export function useTableText(onChange?: () => void) {
 }
 
 export function useMediaMatch(query: string) {
-  const [matches, setMatches] = useState(
-    () => window.matchMedia?.(query).matches ?? false,
-  );
+  const [matches, setMatches] = useState(() => window.matchMedia?.(query).matches ?? false);
   useEffect(() => {
     const media = window.matchMedia?.(query);
     if (!media) return;
@@ -184,35 +157,21 @@ export function useTableLayout(key: string, columns: readonly TableColumn[]) {
   const mobile = useMediaMatch("(max-width: 640px)");
   const tablet = useMediaMatch("(max-width: 1050px)");
   const canDrag = useMediaMatch("(min-width: 1051px) and (pointer: fine)");
-  const [prefs, setPrefs] = useState<{ order?: string[]; shown?: string[] }>(
-    () => {
-      try {
-        const value = JSON.parse(
-          localStorage.getItem(`sweeparr.columns.${key}`) || "{}",
-        );
-        const ids = (v: unknown) =>
-          Array.isArray(v)
-            ? v.filter((x): x is string => typeof x === "string")
-            : undefined;
-        return { order: ids(value?.order), shown: ids(value?.shown) };
-      } catch {
-        return {};
-      }
-    },
-  );
+  const [prefs, setPrefs] = useState<{ order?: string[]; shown?: string[] }>(() => {
+    try {
+      const value = JSON.parse(localStorage.getItem(`sweeparr.columns.${key}`) || "{}");
+      const ids = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : undefined);
+      return { order: ids(value?.order), shown: ids(value?.shown) };
+    } catch {
+      return {};
+    }
+  });
   const available = columns.map((col) => col.id);
-  const order = [...new Set([...(prefs.order ?? []), ...available])].filter(
-    (id) => available.includes(id),
-  );
+  const order = [...new Set([...(prefs.order ?? []), ...available])].filter((id) => available.includes(id));
   const byID = new Map(columns.map((col) => [col.id, col]));
   const ordered = order.map((id) => byID.get(id)!);
   const defaults = ordered
-    .filter(
-      (col) =>
-        !col.hidden &&
-        (!tablet || col.tablet || col.mobile) &&
-        (!mobile || col.mobile),
-    )
+    .filter((col) => !col.hidden && (!tablet || col.tablet || col.mobile) && (!mobile || col.mobile))
     .map((col) => col.id);
   const shown = prefs.shown ?? (defaults.length ? defaults : order);
   const visible = ordered.filter((col) => shown.includes(col.id));
@@ -240,32 +199,27 @@ export function useTableLayout(key: string, columns: readonly TableColumn[]) {
         shown: show ? [...active, id] : active.filter((x) => x !== id),
       });
     },
-    move: (from: string, to: string) =>
-      save({ ...prefs, order: moveEntry(order, from, to) }),
+    move: (from: string, to: string) => save({ ...prefs, order: moveEntry(order, from, to) }),
     reset: () => save({}),
-    cells: (cells: Record<string, ReactNode>) =>
-      visible.map(({ id }) => cells[id]),
+    cells: (cells: Record<string, ReactNode>) => visible.map(({ id }) => cells[id]),
   };
 }
 
 type TableLayout = ReturnType<typeof useTableLayout>;
 
-export function TableColumnMenu({ layout }: { layout: TableLayout }) {
+function TableColumnMenu({ layout }: { layout: TableLayout }) {
   const { t } = useTranslation();
   const [style, setStyle] = useState<CSSProperties | null>(null);
   const panel = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const id = `${layout.key}-columns`;
-  usePopupExit(Boolean(style),panel);
+  usePopupExit(Boolean(style), panel);
   useEffect(() => {
     if (!style) return;
-    panel.current
-      ?.querySelector<HTMLElement>("input:not([disabled])")
-      ?.focus({ preventScroll: true });
+    panel.current?.querySelector<HTMLElement>("input:not([disabled])")?.focus({ preventScroll: true });
     function dismiss(event: PointerEvent) {
       const target = event.target as Node;
-      if (!button.current?.contains(target) && !panel.current?.contains(target))
-        setStyle(null);
+      if (!button.current?.contains(target) && !panel.current?.contains(target)) setStyle(null);
     }
     function onKey(event: KeyboardEvent) {
       if (event.key === "Escape") {
@@ -300,10 +254,7 @@ export function TableColumnMenu({ layout }: { layout: TableLayout }) {
           }
           const rect = event.currentTarget.getBoundingClientRect();
           const width = Math.min(290, window.innerWidth - 24);
-          const left = Math.max(
-            12,
-            Math.min(rect.right - width, window.innerWidth - width - 12),
-          );
+          const left = Math.max(12, Math.min(rect.right - width, window.innerWidth - width - 12));
           const below = window.innerHeight - rect.bottom - 16;
           const up = below < 280 && rect.top > below;
           setStyle({
@@ -311,9 +262,7 @@ export function TableColumnMenu({ layout }: { layout: TableLayout }) {
             width,
             left,
             maxHeight: Math.min(480, up ? rect.top - 16 : below),
-            ...(up
-              ? { top: "auto", bottom: window.innerHeight - rect.top + 6 }
-              : { top: rect.bottom + 6 }),
+            ...(up ? { top: "auto", bottom: window.innerHeight - rect.top + 6 } : { top: rect.bottom + 6 }),
           });
         }}
       >
@@ -347,9 +296,7 @@ export function TableColumnMenu({ layout }: { layout: TableLayout }) {
                         type="button"
                         aria-label={t("table.column_up", { column: label })}
                         disabled={i === 0}
-                        onClick={() =>
-                          layout.move(id, layout.ordered[i - 1].id)
-                        }
+                        onClick={() => layout.move(id, layout.ordered[i - 1].id)}
                       >
                         <ArrowUp size={14} aria-hidden="true" />
                       </button>
@@ -357,9 +304,7 @@ export function TableColumnMenu({ layout }: { layout: TableLayout }) {
                         type="button"
                         aria-label={t("table.column_down", { column: label })}
                         disabled={i === layout.ordered.length - 1}
-                        onClick={() =>
-                          layout.move(id, layout.ordered[i + 1].id)
-                        }
+                        onClick={() => layout.move(id, layout.ordered[i + 1].id)}
                       >
                         <ArrowDown size={14} aria-hidden="true" />
                       </button>
@@ -368,11 +313,7 @@ export function TableColumnMenu({ layout }: { layout: TableLayout }) {
                 );
               })}
             </div>
-            <button
-              type="button"
-              className="dropdown-item"
-              onClick={layout.reset}
-            >
+            <button type="button" className="dropdown-item" onClick={layout.reset}>
               {t("table.columns_reset")}
             </button>
           </div>,
@@ -396,7 +337,7 @@ function ColumnTextFilter({
   const panel = useRef<HTMLFormElement>(null);
   const [draft, setDraft] = useState(value);
   const [style, setStyle] = useState<CSSProperties | null>(null);
-  usePopupExit(Boolean(style),panel);
+  usePopupExit(Boolean(style), panel);
   const close = () => {
     setStyle(null);
     anchor.current?.focus();
@@ -406,8 +347,7 @@ function ColumnTextFilter({
     panel.current?.querySelector("input")?.focus();
     function onClick(event: PointerEvent) {
       const target = event.target as Node;
-      if (!panel.current?.contains(target) && !anchor.current?.contains(target))
-        setStyle(null);
+      if (!panel.current?.contains(target) && !anchor.current?.contains(target)) setStyle(null);
     }
     function onKey(event: KeyboardEvent) {
       if (event.key === "Escape") close();
@@ -439,10 +379,7 @@ function ColumnTextFilter({
           }
           const rect = event.currentTarget.getBoundingClientRect();
           const width = Math.min(256, window.innerWidth - 24);
-          const left = Math.max(
-            12,
-            Math.min(rect.right - width, window.innerWidth - width - 12),
-          );
+          const left = Math.max(12, Math.min(rect.right - width, window.innerWidth - width - 12));
           const up = window.innerHeight - rect.bottom < 150 && rect.top > 150;
           setDraft(value);
           setStyle({
@@ -450,9 +387,7 @@ function ColumnTextFilter({
             left,
             width,
             right: "auto",
-            ...(up
-              ? { top: "auto", bottom: window.innerHeight - rect.top + 6 }
-              : { top: rect.bottom + 6 }),
+            ...(up ? { top: "auto", bottom: window.innerHeight - rect.top + 6 } : { top: rect.bottom + 6 }),
           });
         }}
       >
@@ -541,30 +476,15 @@ export function DataTableHead({
           {layout.visible.map((col, i) => {
             const ascending = Boolean(col.sort && sort === col.sort.asc);
             const descending = Boolean(col.sort && sort === col.sort.desc);
-            const Arrow = ascending
-              ? ArrowUp
-              : descending
-                ? ArrowDown
-                : ArrowUpDown;
-            const drop =
-              over === col.id && from !== -1 && from !== i
-                ? from < i
-                  ? "drop-after"
-                  : "drop-before"
-                : "";
+            const Arrow = ascending ? ArrowUp : descending ? ArrowDown : ArrowUpDown;
+            const drop = over === col.id && from !== -1 && from !== i ? (from < i ? "drop-after" : "drop-before") : "";
             return (
               <th
                 key={col.id}
                 scope="col"
                 data-column={col.id}
                 className={`${drop} ${drag === col.id ? "dragging" : ""}`}
-                aria-sort={
-                  ascending
-                    ? "ascending"
-                    : descending
-                      ? "descending"
-                      : undefined
-                }
+                aria-sort={ascending ? "ascending" : descending ? "descending" : undefined}
                 onDragOver={
                   layout.canDrag
                     ? (e) => {
@@ -599,11 +519,7 @@ export function DataTableHead({
                       }}
                       onDragEnd={resetDrag}
                     >
-                      <GripVertical
-                        size={13}
-                        className="muted"
-                        aria-hidden="true"
-                      />
+                      <GripVertical size={13} className="muted" aria-hidden="true" />
                     </span>
                   )}
                   {col.header ??
@@ -613,44 +529,22 @@ export function DataTableHead({
                         className={`th-sort-btn ${ascending || descending ? "active" : ""}`}
                         onClick={() => {
                           if (!col.sort) return;
-                          const first =
-                            col.sort.first === "desc"
-                              ? col.sort.desc
-                              : col.sort.asc;
-                          const second =
-                            col.sort.first === "desc"
-                              ? col.sort.asc
-                              : col.sort.desc;
+                          const first = col.sort.first === "desc" ? col.sort.desc : col.sort.asc;
+                          const second = col.sort.first === "desc" ? col.sort.asc : col.sort.desc;
                           onSort(
-                            sort === first
-                              ? second
-                              : sort === second && defaultSort !== second
-                                ? defaultSort
-                                : first,
+                            sort === first ? second : sort === second && defaultSort !== second ? defaultSort : first,
                           );
                         }}
                       >
                         <span>{col.label}</span>
-                        <Arrow
-                          size={12}
-                          className="col-sort-icon"
-                          aria-hidden="true"
-                        />
+                        <Arrow size={12} className="col-sort-icon" aria-hidden="true" />
                       </button>
                     ) : (
                       <span>{col.label}</span>
                     ))}
-                  {col.time && (
-                    <TimeRangeFilter
-                      {...col.time}
-                      label={t("table.filter", { column: col.label })}
-                    />
-                  )}
+                  {col.time && <TimeRangeFilter {...col.time} label={t("table.filter", { column: col.label })} />}
                   {col.textFilter && (
-                    <ColumnTextFilter
-                      label={t("table.filter", { column: col.label })}
-                      {...col.textFilter}
-                    />
+                    <ColumnTextFilter label={t("table.filter", { column: col.label })} {...col.textFilter} />
                   )}
                   {col.filter && (
                     <MultiSelectFilter

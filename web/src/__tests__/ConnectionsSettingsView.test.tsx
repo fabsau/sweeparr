@@ -18,13 +18,30 @@ vi.mock("../components/SecurityVerification", () => ({
   useSecurityVerification: () => ({ verify: vi.fn().mockResolvedValue(true), dialog: null }),
 }));
 
-const adminUser = { id: "1", username: "admin", display_name: "Admin", email: "", role: "admin", totp_enabled: false, created_at: 0 } as User;
+const adminUser = {
+  id: "1",
+  username: "admin",
+  display_name: "Admin",
+  email: "",
+  role: "admin",
+  totp_enabled: false,
+  created_at: 0,
+} as User;
 
 const baseArrSettings = {
   enabled: true,
   sync_interval_minutes: 15,
   instances: [
-    { name: "Radarr", kind: "radarr", url: "http://radarr:7878", has_api_key: true, ssl_verify: true, enabled: true, library: "Movies", path_mappings: [] },
+    {
+      name: "Radarr",
+      kind: "radarr",
+      url: "http://radarr:7878",
+      has_api_key: true,
+      ssl_verify: true,
+      enabled: true,
+      library: "Movies",
+      path_mappings: [],
+    },
   ],
   hunter: { enabled: true },
   cleaner: { enabled: true },
@@ -45,8 +62,21 @@ describe("ConnectionsSettingsView", () => {
   });
 
   it("manages Arr instances and Download clients including Test Connection and Save", async () => {
-    const server = { id: "s1", name: "Main Plex", kind: "plex", url: "https://plex.local:32400", ssl_verify: true, enabled: true, connected: true, server_name: "Main Plex", version: "1.43" } as ServerSummary;
-    const status = { libraries: [{ title: "Movies", kind: "movie" }], config: { path_mappings: [] } } as unknown as ServerStatus;
+    const server = {
+      id: "s1",
+      name: "Main Plex",
+      kind: "plex",
+      url: "https://plex.local:32400",
+      ssl_verify: true,
+      enabled: true,
+      connected: true,
+      server_name: "Main Plex",
+      version: "1.43",
+    } as ServerSummary;
+    const status = {
+      libraries: [{ title: "Movies", kind: "movie" }],
+      config: { path_mappings: [] },
+    } as unknown as ServerStatus;
 
     render(
       <I18nextProvider i18n={i18n}>

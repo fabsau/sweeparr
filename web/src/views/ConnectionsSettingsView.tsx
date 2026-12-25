@@ -208,7 +208,12 @@ export function ConnectionsSettingsView({
     if (!inst || !serverId) return;
     setArrTestingIdx(idx);
     try {
-      const res = await serverApi<{ ok: boolean; app_name: string; version: string }>(serverId, "/arr/test", "POST", inst);
+      const res = await serverApi<{ ok: boolean; app_name: string; version: string }>(
+        serverId,
+        "/arr/test",
+        "POST",
+        inst,
+      );
       const msg = `${res.app_name} ${res.version}`;
       setArrTestResults((cur) => ({ ...cur, [idx]: { ok: true, msg } }));
       toast(`${inst.name}: ${msg}`, "success");
@@ -227,7 +232,9 @@ export function ConnectionsSettingsView({
     setDlSaving(true);
     setDlError("");
     try {
-      const res = await serverApi<{ clients: DownloadClient[] }>(serverId, "/download-clients", "PUT", { clients: dlDraft });
+      const res = await serverApi<{ clients: DownloadClient[] }>(serverId, "/download-clients", "PUT", {
+        clients: dlDraft,
+      });
       const clean = structuredClone(res.clients || []);
       setDlSaved(clean);
       setDlDraft(structuredClone(clean));
@@ -245,8 +252,16 @@ export function ConnectionsSettingsView({
     if (!client || !serverId) return;
     setDlTestingIdx(idx);
     try {
-      const res = await serverApi<{ ok: boolean; download_limit_bps: number }>(serverId, "/download-clients/test", "POST", client);
-      const limitLabel = res.download_limit_bps > 0 ? `${Math.round(res.download_limit_bps / 1024)} KiB/s` : t("connections.dl_unlimited");
+      const res = await serverApi<{ ok: boolean; download_limit_bps: number }>(
+        serverId,
+        "/download-clients/test",
+        "POST",
+        client,
+      );
+      const limitLabel =
+        res.download_limit_bps > 0
+          ? `${Math.round(res.download_limit_bps / 1024)} KiB/s`
+          : t("connections.dl_unlimited");
       const msg = `${t("settings.connection_test_ok")} (${limitLabel})`;
       setDlTestResults((cur) => ({ ...cur, [idx]: { ok: true, msg } }));
       toast(`${client.name}: ${msg}`, "success");
@@ -321,29 +336,48 @@ export function ConnectionsSettingsView({
         serverId={serverId}
         servers={servers}
         canScan={canScan || isAdmin}
-        addButton={isAdmin ? <AddPlexServer user={user} demo={demo} enabled={true} onAdded={async () => { await onServersChanged(); }} /> : undefined}
-        connectionEditor={isAdmin ? (server) => (
-          <AddPlexServer
-            user={user}
-            server={server}
-            demo={demo}
-            enabled={true}
-            onAdded={async () => {
-              await onServersChanged();
-              toast(t("settings.connection_saved"), "success");
-            }}
-          />
-        ) : undefined}
-        deleteButton={isAdmin ? (server) => (
-          <button
-            type="button"
-            className="btn btn-xs btn-danger"
-            aria-label={`${t("queue.remove")} ${server.name}`}
-            onClick={() => setDeleteTarget(server)}
-          >
-            <Trash2 size={12} aria-hidden="true" />
-          </button>
-        ) : undefined}
+        addButton={
+          isAdmin ? (
+            <AddPlexServer
+              user={user}
+              demo={demo}
+              enabled={true}
+              onAdded={async () => {
+                await onServersChanged();
+              }}
+            />
+          ) : undefined
+        }
+        connectionEditor={
+          isAdmin
+            ? (server) => (
+                <AddPlexServer
+                  user={user}
+                  server={server}
+                  demo={demo}
+                  enabled={true}
+                  onAdded={async () => {
+                    await onServersChanged();
+                    toast(t("settings.connection_saved"), "success");
+                  }}
+                />
+              )
+            : undefined
+        }
+        deleteButton={
+          isAdmin
+            ? (server) => (
+                <button
+                  type="button"
+                  className="btn btn-xs btn-danger"
+                  aria-label={`${t("queue.remove")} ${server.name}`}
+                  onClick={() => setDeleteTarget(server)}
+                >
+                  <Trash2 size={12} aria-hidden="true" />
+                </button>
+              )
+            : undefined
+        }
         onSelectServer={onSelectServer}
         onChangeCfg={() => {}}
         onLibrariesDiscovered={() => {}}
@@ -391,9 +425,7 @@ export function ConnectionsSettingsView({
             </div>
           </div>
 
-          {arrInstances.length === 0 && (
-            <p className="muted small">{t("connections.no_arr_instances")}</p>
-          )}
+          {arrInstances.length === 0 && <p className="muted small">{t("connections.no_arr_instances")}</p>}
 
           {arrInstances.map((inst, idx) => (
             <div key={idx} className="ro-info-card form-section">
@@ -445,7 +477,9 @@ export function ConnectionsSettingsView({
                     autoComplete="new-password"
                     maxLength={512}
                     disabled={arrSaving}
-                    placeholder={inst.has_api_key ? t("arr.settings.key_placeholder_keep") : t("arr.settings.key_placeholder")}
+                    placeholder={
+                      inst.has_api_key ? t("arr.settings.key_placeholder_keep") : t("arr.settings.key_placeholder")
+                    }
                     value={inst.api_key || ""}
                     onChange={(e) => updateArrInstance(idx, { api_key: e.target.value })}
                   />
@@ -500,7 +534,9 @@ export function ConnectionsSettingsView({
                       aria-label={t("arr.settings.arr_path")}
                       onChange={(e) =>
                         updateArrInstance(idx, {
-                          path_mappings: inst.path_mappings.map((m, i) => (i === pmIdx ? { ...m, remote: e.target.value } : m)),
+                          path_mappings: inst.path_mappings.map((m, i) =>
+                            i === pmIdx ? { ...m, remote: e.target.value } : m,
+                          ),
                         })
                       }
                     />
@@ -513,7 +549,9 @@ export function ConnectionsSettingsView({
                       aria-label={t("arr.settings.plex_path")}
                       onChange={(e) =>
                         updateArrInstance(idx, {
-                          path_mappings: inst.path_mappings.map((m, i) => (i === pmIdx ? { ...m, local: e.target.value } : m)),
+                          path_mappings: inst.path_mappings.map((m, i) =>
+                            i === pmIdx ? { ...m, local: e.target.value } : m,
+                          ),
                         })
                       }
                     />
@@ -548,7 +586,10 @@ export function ConnectionsSettingsView({
               </div>
 
               {arrTestResults[idx] && (
-                <p className={arrTestResults[idx].ok ? "small muted" : "err-banner"} role={arrTestResults[idx].ok ? "status" : "alert"}>
+                <p
+                  className={arrTestResults[idx].ok ? "small muted" : "err-banner"}
+                  role={arrTestResults[idx].ok ? "status" : "alert"}
+                >
                   {arrTestResults[idx].msg}
                 </p>
               )}
@@ -576,7 +617,11 @@ export function ConnectionsSettingsView({
             </div>
           ))}
 
-          {arrError && <p className="err-banner" role="alert">{arrError}</p>}
+          {arrError && (
+            <p className="err-banner" role="alert">
+              {arrError}
+            </p>
+          )}
           <div className="modal-actions">
             <button
               type="button"
@@ -610,9 +655,7 @@ export function ConnectionsSettingsView({
             </button>
           </div>
 
-          {dlDraft.length === 0 && (
-            <p className="muted small">{t("connections.no_download_clients")}</p>
-          )}
+          {dlDraft.length === 0 && <p className="muted small">{t("connections.no_download_clients")}</p>}
 
           {dlDraft.map((client, idx) => (
             <div key={idx} className="ro-info-card form-section">
@@ -692,7 +735,10 @@ export function ConnectionsSettingsView({
               </div>
 
               {dlTestResults[idx] && (
-                <p className={dlTestResults[idx].ok ? "small muted" : "err-banner"} role={dlTestResults[idx].ok ? "status" : "alert"}>
+                <p
+                  className={dlTestResults[idx].ok ? "small muted" : "err-banner"}
+                  role={dlTestResults[idx].ok ? "status" : "alert"}
+                >
                   {dlTestResults[idx].msg}
                 </p>
               )}
@@ -720,7 +766,11 @@ export function ConnectionsSettingsView({
             </div>
           ))}
 
-          {dlError && <p className="err-banner" role="alert">{dlError}</p>}
+          {dlError && (
+            <p className="err-banner" role="alert">
+              {dlError}
+            </p>
+          )}
           <div className="modal-actions">
             <button
               type="button"
@@ -768,7 +818,9 @@ export function ConnectionsSettingsView({
                   disabled={!isAdmin || pathSaving}
                   value={m.remote}
                   onChange={(e) =>
-                    setPathMappings((prev) => prev.map((entry, i) => (i === idx ? { ...entry, remote: e.target.value } : entry)))
+                    setPathMappings((prev) =>
+                      prev.map((entry, i) => (i === idx ? { ...entry, remote: e.target.value } : entry)),
+                    )
                   }
                 />
                 <span className="muted">→</span>
@@ -779,7 +831,9 @@ export function ConnectionsSettingsView({
                   disabled={!isAdmin || pathSaving}
                   value={m.local}
                   onChange={(e) =>
-                    setPathMappings((prev) => prev.map((entry, i) => (i === idx ? { ...entry, local: e.target.value } : entry)))
+                    setPathMappings((prev) =>
+                      prev.map((entry, i) => (i === idx ? { ...entry, local: e.target.value } : entry)),
+                    )
                   }
                 />
                 {isAdmin && (

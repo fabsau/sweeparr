@@ -19,11 +19,19 @@ export interface SettingsCheckResult {
 type DiagnosticPanel =
   | { kind: "test"; ok: boolean; title: string; subtitle: string; detail?: string }
   | { kind: "check"; result: SettingsCheckResult }
-  | { kind: "discover"; ok: boolean; title: string; libraries: { title: string; kind: string; isNew: boolean }[]; error?: string };
+  | {
+      kind: "discover";
+      ok: boolean;
+      title: string;
+      libraries: { title: string; kind: string; isNew: boolean }[];
+      error?: string;
+    };
 
 function defaultCapsForKind(kind: string): string[] {
   return [...CAP_DEFS]
-    .filter((c) => c.kinds.includes(kind) && ["loudness", "voice", "chapters", "intro", "credits", "sonic"].includes(c.id))
+    .filter(
+      (c) => c.kinds.includes(kind) && ["loudness", "voice", "chapters", "intro", "credits", "sonic"].includes(c.id),
+    )
     .map((c) => c.id);
 }
 
@@ -66,9 +74,7 @@ export function MediaServersCard({
       </div>
 
       <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-        {servers.length === 0 && (
-          <p className="muted small">{t("error.no_servers")}</p>
-        )}
+        {servers.length === 0 && <p className="muted small">{t("error.no_servers")}</p>}
         {servers.map((s) => {
           const isCurrent = s.id === serverId;
           const displayName = s.server_name || s.name || t("settings.primary_server");
@@ -212,7 +218,7 @@ export function MediaServersCard({
                               disabled_caps: [],
                               cap_stats: {},
                               capabilities: {},
-                            }))
+                            })),
                           );
                           setPanel({
                             kind: "discover",
@@ -344,7 +350,10 @@ export function LibrariesAndCapsCard({
   const { fmtNum } = useLocaleFormat();
   const sortedCapDefs = [...CAP_DEFS].sort((a, b) => t(a.labelKey).localeCompare(t(b.labelKey)));
 
-  const names = libraryOrder(cfg.library_priority, libraries.map((lib) => lib.title));
+  const names = libraryOrder(
+    cfg.library_priority,
+    libraries.map((lib) => lib.title),
+  );
   const orderedLibs = names.map((name) => libraries.find((lib) => lib.title === name)!);
   const reorder = useRowReorder(names, canScan, reorderLib);
   const canDrag = reorder.canDrag;
@@ -359,7 +368,11 @@ export function LibrariesAndCapsCard({
 
   function reorderLib(from: string, to: string) {
     if (from === to) return;
-    const names = moveEntry(orderedLibs.map((lib) => lib.title), from, to);
+    const names = moveEntry(
+      orderedLibs.map((lib) => lib.title),
+      from,
+      to,
+    );
     onChangeCfg((prev) => ({ ...prev, library_priority: names }));
   }
 
@@ -387,7 +400,10 @@ export function LibrariesAndCapsCard({
       <div className="section-head-row">
         <div className="field-label-row">
           <h3>{t("settings.libs_caps")}</h3>
-          <InfoPopover title={t("settings.libs_caps")} text={t("settings.libs_caps.tip") + " " + t("settings.analysis_help")} />
+          <InfoPopover
+            title={t("settings.libs_caps")}
+            text={t("settings.libs_caps.tip") + " " + t("settings.analysis_help")}
+          />
         </div>
       </div>
 
@@ -399,8 +415,12 @@ export function LibrariesAndCapsCard({
           const activeCaps = getLibCaps(lib);
           const dragProps = reorder.rowProps(lib.title);
           return (
-            <div key={lib.title} {...dragProps} className={`priority-row ${dragProps.className}`}
-              style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}>
+            <div
+              key={lib.title}
+              {...dragProps}
+              className={`priority-row ${dragProps.className}`}
+              style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}
+            >
               <div className="section-head-row">
                 <div className="action-group" style={{ gap: 10 }}>
                   {canDrag && <GripVertical size={14} className="muted" aria-hidden="true" />}
@@ -414,8 +434,13 @@ export function LibrariesAndCapsCard({
                 </div>
                 <div className="action-group">
                   <span className="badge st-paused">#{fmtNum(idx + 1)}</span>
-                  <RowOrderControls title={lib.title} index={idx} count={orderedLibs.length} disabled={!canScan}
-                    onMove={(direction) => reorderLib(lib.title, orderedLibs[idx + direction].title)} />
+                  <RowOrderControls
+                    title={lib.title}
+                    index={idx}
+                    count={orderedLibs.length}
+                    disabled={!canScan}
+                    onMove={(direction) => reorderLib(lib.title, orderedLibs[idx + direction].title)}
+                  />
                 </div>
               </div>
               <div className="action-group" style={{ paddingLeft: 24, gap: 12, flexWrap: "wrap" }}>
@@ -431,9 +456,18 @@ export function LibrariesAndCapsCard({
                           <SelectMenu
                             compact
                             ariaLabel={lib.title + " · " + t(c.labelKey)}
-                            value={disabledOnServer || !activeCaps.includes(c.id) ? "off" : cfg.best_effort?.[lib.title]?.includes(c.id) ? "optional" : "required"}
+                            value={
+                              disabledOnServer || !activeCaps.includes(c.id)
+                                ? "off"
+                                : cfg.best_effort?.[lib.title]?.includes(c.id)
+                                  ? "optional"
+                                  : "required"
+                            }
                             disabled={!canScan || !enabled || disabledOnServer}
-                            options={["required", "optional", "off"].map((value) => ({ value, label: t("settings.analysis_" + value) }))}
+                            options={["required", "optional", "off"].map((value) => ({
+                              value,
+                              label: t("settings.analysis_" + value),
+                            }))}
                             onChange={(value) => setPolicy(lib, c.id, value)}
                           />
                         </span>
@@ -459,7 +493,6 @@ export function LibrariesAndCapsCard({
                   );
                 })}
               </div>
-
             </div>
           );
         })}

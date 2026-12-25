@@ -10,13 +10,7 @@ import { ACCENT_OPTIONS, type AccentColor, type ThemeMode } from "../utils/theme
 import { LANGUAGES, type Lang } from "../i18n";
 import { Checkbox, ConfirmModal, InfoPopover, NumberStepper, SelectMenu } from "../components/Controls";
 import { LibrariesAndCapsCard } from "../components/ServerSettingsSection";
-import type {
-  DisplayPreferences,
-  ScannerConfig,
-  SecuritySettings,
-  ServerStatus,
-  User,
-} from "../types";
+import type { DisplayPreferences, ScannerConfig, SecuritySettings, ServerStatus, User } from "../types";
 
 export function SettingsView({
   serverId,
@@ -234,14 +228,19 @@ export function SettingsView({
   );
 
   if (category === "general" && !securityLoaded) {
-    return securityError ? <p className="err-banner" role="alert">{securityError}</p> : <LoadingState />;
+    return securityError ? (
+      <p className="err-banner" role="alert">
+        {securityError}
+      </p>
+    ) : (
+      <LoadingState />
+    );
   }
   if (category === "scanner" && (!status || !cfg)) {
     return <LoadingState />;
   }
 
-  const masterKeyBadgeClass =
-    secSaved.master_key_source === "ephemeral" ? "st-retry" : "st-complete";
+  const masterKeyBadgeClass = secSaved.master_key_source === "ephemeral" ? "st-retry" : "st-complete";
   const masterKeyLabel =
     secSaved.master_key_source === "secret_file"
       ? t("general.master_key_file")
@@ -388,7 +387,11 @@ export function SettingsView({
                 )}
                 <InfoPopover
                   title={t("settings.update_check_enabled")}
-                  text={secDraft.update_check_enabled ? t("settings.update_check_enabled.tip") : t("settings.update_check_offline.tip")}
+                  text={
+                    secDraft.update_check_enabled
+                      ? t("settings.update_check_enabled.tip")
+                      : t("settings.update_check_offline.tip")
+                  }
                 />
               </div>
             </div>
@@ -400,11 +403,7 @@ export function SettingsView({
               <div className="section-head-row">
                 <h3>{t("settings.retention_heading")}</h3>
                 {canScan && (
-                  <button
-                    type="button"
-                    className="btn btn-xs btn-danger"
-                    onClick={() => setCleanupConfirmOpen(true)}
-                  >
+                  <button type="button" className="btn btn-xs btn-danger" onClick={() => setCleanupConfirmOpen(true)}>
                     <Trash2 size={12} aria-hidden="true" />
                     <span>{t("settings.cleanup_now")}</span>
                   </button>
@@ -471,7 +470,11 @@ export function SettingsView({
                 </label>
                 <label className="field">
                   <span>{t("general.public_url")}</span>
-                  <input readOnly className="mono readonly-field" value={secSaved.public_url || t("general.local_default")} />
+                  <input
+                    readOnly
+                    className="mono readonly-field"
+                    value={secSaved.public_url || t("general.local_default")}
+                  />
                 </label>
                 <label className="field">
                   <span>{t("general.rp_id")}</span>
@@ -481,7 +484,12 @@ export function SettingsView({
                   <span>{t("settings.trusted_proxies")}</span>
                   <input readOnly className="mono readonly-field" value={secSaved.trusted_proxies?.join(", ") || "—"} />
                 </label>
-                <Checkbox checked={Boolean(secSaved.direct_http)} disabled onChange={() => {}} label={t("settings.direct_http")} />
+                <Checkbox
+                  checked={Boolean(secSaved.direct_http)}
+                  disabled
+                  onChange={() => {}}
+                  label={t("settings.direct_http")}
+                />
               </div>
             </section>
           )}
@@ -491,12 +499,7 @@ export function SettingsView({
       {category === "scanner" && cfg && status && (
         <>
           {/* 1. Libraries & Capabilities */}
-          <LibrariesAndCapsCard
-            cfg={cfg}
-            libraries={status.libraries}
-            canScan={canScan}
-            onChangeCfg={updateCfg}
-          />
+          <LibrariesAndCapsCard cfg={cfg} libraries={status.libraries} canScan={canScan} onChangeCfg={updateCfg} />
 
           {/* 2. Scan Behavior, Budget & Sync */}
           <div className="card form-section">
@@ -637,14 +640,20 @@ export function SettingsView({
               />
               <InfoPopover
                 title={t("settings.pause_transcodes")}
-                text={t(cfg.pause_on_active_streams ? "settings.pause_transcodes.tip" : "settings.playback_controls_disabled")}
+                text={t(
+                  cfg.pause_on_active_streams ? "settings.pause_transcodes.tip" : "settings.playback_controls_disabled",
+                )}
               />
             </div>
             <div className="field-grid">
               <div className="field">
                 {labelWithTip(
                   t("settings.stream_threshold"),
-                  t(cfg.pause_on_active_streams ? "settings.stream_threshold.tip" : "settings.playback_controls_disabled"),
+                  t(
+                    cfg.pause_on_active_streams
+                      ? "settings.stream_threshold.tip"
+                      : "settings.playback_controls_disabled",
+                  ),
                 )}
                 <NumberStepper
                   ariaLabel={t("settings.stream_threshold")}
@@ -717,7 +726,10 @@ export function SettingsView({
                   onChange={(checked) => updateCfg((p) => ({ ...p, webhook_prioritize_top: checked }))}
                   label={t("settings.webhook_prioritize_top")}
                 />
-                <InfoPopover title={t("settings.webhook_prioritize_top")} text={t("settings.webhook_prioritize_top.tip")} />
+                <InfoPopover
+                  title={t("settings.webhook_prioritize_top")}
+                  text={t("settings.webhook_prioritize_top.tip")}
+                />
               </div>
               <div className="field-label-row">
                 <Checkbox

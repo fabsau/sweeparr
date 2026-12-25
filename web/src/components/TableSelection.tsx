@@ -6,8 +6,12 @@ import { useLocaleFormat } from "../utils/format";
 import { Checkbox } from "./Controls";
 import type { TableColumn } from "./DataTable";
 
-export function applyTableSelection<T extends { id: string }>(
-  selected: ReadonlyMap<string, T>, rows: readonly T[], start: number, end: number, checked: boolean,
+function applyTableSelection<T extends { id: string }>(
+  selected: ReadonlyMap<string, T>,
+  rows: readonly T[],
+  start: number,
+  end: number,
+  checked: boolean,
 ) {
   const next = new Map(selected);
   for (const row of rows.slice(Math.min(start, end), Math.max(start, end) + 1)) {
@@ -18,7 +22,12 @@ export function applyTableSelection<T extends { id: string }>(
 }
 
 export function useTableSelection<T extends { id: string }>({
-  rows, total, scope, enabled, loadMatching, notify,
+  rows,
+  total,
+  scope,
+  enabled,
+  loadMatching,
+  notify,
 }: {
   rows: readonly T[];
   total: number;
@@ -44,7 +53,9 @@ export function useTableSelection<T extends { id: string }>({
 
   useEffect(() => {
     clear();
-    return () => { revision.current++; };
+    return () => {
+      revision.current++;
+    };
   }, [scope, enabled]);
 
   function change(row: T, checked: boolean, range: boolean) {
@@ -88,10 +99,19 @@ export function useTableSelection<T extends { id: string }>({
 
   const headerLabel = t("explorer.select_cycle_tip");
   const column: TableColumn = {
-    id: "select", label: t("explorer.selection"), width: 48, mobile: true,
-    header: <Checkbox checked={allVisible || allMatching}
-      indeterminate={selected.size > 0 && (!allVisible || (!matchingLoaded && total > rows.length))}
-      disabled={loading || rows.length === 0} onChange={() => void cycle()} ariaLabel={headerLabel} />,
+    id: "select",
+    label: t("explorer.selection"),
+    width: 48,
+    mobile: true,
+    header: (
+      <Checkbox
+        checked={allVisible || allMatching}
+        indeterminate={selected.size > 0 && (!allVisible || (!matchingLoaded && total > rows.length))}
+        disabled={loading || rows.length === 0}
+        onChange={() => void cycle()}
+        ariaLabel={headerLabel}
+      />
+    ),
   };
 
   function rowProps(row: T) {
@@ -102,7 +122,11 @@ export function useTableSelection<T extends { id: string }>({
       "aria-selected": checked,
       tabIndex: 0,
       onClick: (event: React.MouseEvent<HTMLTableRowElement>) => {
-        if (event.target instanceof Element && event.target.closest("button,a,input,label,select,textarea,[role=button]")) return;
+        if (
+          event.target instanceof Element &&
+          event.target.closest("button,a,input,label,select,textarea,[role=button]")
+        )
+          return;
         if (event.shiftKey) window.getSelection()?.removeAllRanges();
         change(row, !checked, event.shiftKey);
       },
@@ -115,17 +139,29 @@ export function useTableSelection<T extends { id: string }>({
   }
 
   function cell(row: T, label: string) {
-    return enabled && <td key="select" className="table-select-cell" onClick={(event) => event.stopPropagation()}>
-      <Checkbox checked={selected.has(row.id)} ariaLabel={label}
-        onChange={(checked) => change(row, checked, false)}
-        onShiftChange={(checked, shift) => change(row, checked, shift)} />
-    </td>;
+    return (
+      enabled && (
+        <td key="select" className="table-select-cell" onClick={(event) => event.stopPropagation()}>
+          <Checkbox
+            checked={selected.has(row.id)}
+            ariaLabel={label}
+            onChange={(checked) => change(row, checked, false)}
+            onShiftChange={(checked, shift) => change(row, checked, shift)}
+          />
+        </td>
+      )
+    );
   }
 
   return { selected, allMatching, loading, clear, column, rowProps, cell };
 }
 
-export function TableSelectionBar({ count, allMatching, clear, children }: {
+export function TableSelectionBar({
+  count,
+  allMatching,
+  clear,
+  children,
+}: {
   count: number;
   allMatching: boolean;
   clear: () => void;
@@ -137,7 +173,10 @@ export function TableSelectionBar({ count, allMatching, clear, children }: {
   const label = t("explorer.selected_count", { count: fmtNum(count) });
   return (
     <div className="priority-row table-selection-bar" role="region" aria-label={label}>
-      <span className="mono small">{label}{allMatching ? ` (${t("filter.all")})` : ""}</span>
+      <span className="mono small">
+        {label}
+        {allMatching ? ` (${t("filter.all")})` : ""}
+      </span>
       <div className="action-group">
         {children}
         <button type="button" className="btn btn-xs" onClick={clear}>
@@ -149,7 +188,11 @@ export function TableSelectionBar({ count, allMatching, clear, children }: {
   );
 }
 
-export async function runItemSelectionAction(serverId: string, keys: string[], action: "scan" | "retry" | "skip" | "unskip") {
+export async function runItemSelectionAction(
+  serverId: string,
+  keys: string[],
+  action: "scan" | "retry" | "skip" | "unskip",
+) {
   // Bound each request below the endpoint and SQLite parameter limits.
   for (let offset = 0; offset < keys.length; offset += 500) {
     const batch = keys.slice(offset, offset + 500);

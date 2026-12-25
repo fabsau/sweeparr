@@ -1,16 +1,44 @@
 import { usePopupExit } from "../utils/popupExit";
 import { ModalShell } from "./Modals";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, Check, ChevronDown, Globe, HelpCircle, ListFilter, Minus, Monitor, Moon, Plus, Server, Sun, X } from "lucide-react";
+import {
+  AlertTriangle,
+  Check,
+  ChevronDown,
+  Globe,
+  HelpCircle,
+  ListFilter,
+  Minus,
+  Monitor,
+  Moon,
+  Plus,
+  Server,
+  Sun,
+  X,
+} from "lucide-react";
 import { LANGUAGES, type Lang } from "../i18n";
 import { parseLocalizedInt, useLocaleFormat } from "../utils/format";
 import type { ThemeMode } from "../utils/theme";
 import type { ServerSummary } from "../types";
 
 /** Closes a popover/dropdown whenever the user clicks outside `ref` or presses Escape. */
-export function useClickOutside(ref: RefObject<HTMLElement | null>, open: boolean, onClose: () => void, trigger?: RefObject<HTMLElement | null>) {
+export function useClickOutside(
+  ref: RefObject<HTMLElement | null>,
+  open: boolean,
+  onClose: () => void,
+  trigger?: RefObject<HTMLElement | null>,
+) {
   usePopupExit(open, ref);
   useEffect(() => {
     if (!open) return;
@@ -54,7 +82,7 @@ export function InfoPopover({
   const btnRef = useRef<HTMLButtonElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const popId = useId();
-  usePopupExit(open && Boolean(pos),boxRef);
+  usePopupExit(open && Boolean(pos), boxRef);
 
   useEffect(() => onOpenChange?.(open), [open, onOpenChange]);
 
@@ -94,9 +122,25 @@ export function InfoPopover({
     const showBelow = rect.top < 150 || (below > rect.top && rect.top < window.innerHeight * 0.45);
     const maxHeight = Math.min(window.innerHeight * 0.45, (showBelow ? below : rect.top) - 16);
     if (showBelow) {
-      setPos({ position: "fixed", top: rect.bottom + 8, left, width: boxW, maxHeight, bottom: "auto", transform: "none" });
+      setPos({
+        position: "fixed",
+        top: rect.bottom + 8,
+        left,
+        width: boxW,
+        maxHeight,
+        bottom: "auto",
+        transform: "none",
+      });
     } else {
-      setPos({ position: "fixed", bottom: window.innerHeight - rect.top + 8, left, width: boxW, maxHeight, top: "auto", transform: "none" });
+      setPos({
+        position: "fixed",
+        bottom: window.innerHeight - rect.top + 8,
+        left,
+        width: boxW,
+        maxHeight,
+        top: "auto",
+        transform: "none",
+      });
     }
   }, [open]);
 
@@ -118,7 +162,11 @@ export function InfoPopover({
           setOpen(!open);
         }}
       >
-        {warning ? <AlertTriangle size={14} aria-hidden="true" /> : <HelpCircle size={14} strokeWidth={1.5} aria-hidden="true" />}
+        {warning ? (
+          <AlertTriangle size={14} aria-hidden="true" />
+        ) : (
+          <HelpCircle size={14} strokeWidth={1.5} aria-hidden="true" />
+        )}
       </button>
       {open &&
         pos &&
@@ -147,7 +195,7 @@ export function InfoPopover({
             )}
             {children}
           </div>,
-          document.body
+          document.body,
         )}
     </span>
   );
@@ -187,7 +235,9 @@ export function Checkbox({
     >
       <input
         type="checkbox"
-        ref={(input) => { if (input) input.indeterminate = Boolean(indeterminate); }}
+        ref={(input) => {
+          if (input) input.indeterminate = Boolean(indeterminate);
+        }}
         className="sr-only"
         checked={checked}
         disabled={disabled}
@@ -282,7 +332,9 @@ export function NumberStepper({
           setEditing(true);
         }}
         onChange={(e) => setDraft(e.target.value)}
-        onBlur={() => { if (editing) commit(draft); }}
+        onBlur={() => {
+          if (editing) commit(draft);
+        }}
         onKeyDown={(e) => {
           if (e.key === "Enter") {
             e.preventDefault();
@@ -335,7 +387,7 @@ export function MultiSelectFilter({
   const [pos, setPos] = useState<CSSProperties | null>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
-  usePopupExit(open && Boolean(pos),menuRef);
+  usePopupExit(open && Boolean(pos), menuRef);
 
   useEffect(() => {
     if (!open) return;
@@ -367,7 +419,14 @@ export function MultiSelectFilter({
     const spaceBelow = window.innerHeight - rect.bottom - 16;
     const openUp = spaceBelow < 220 && rect.top > spaceBelow;
     if (openUp) {
-      setPos({ position: "fixed", bottom: window.innerHeight - rect.top + 6, left, width: menuW, top: "auto", right: "auto" });
+      setPos({
+        position: "fixed",
+        bottom: window.innerHeight - rect.top + 6,
+        left,
+        width: menuW,
+        top: "auto",
+        right: "auto",
+      });
     } else {
       setPos({ position: "fixed", top: rect.bottom + 6, left, width: menuW, bottom: "auto", right: "auto" });
     }
@@ -423,8 +482,10 @@ export function MultiSelectFilter({
           >
             <X size={11} aria-hidden="true" />
           </span>
+        ) : compact ? (
+          <ListFilter size={13} aria-hidden="true" />
         ) : (
-          compact ? <ListFilter size={13} aria-hidden="true" /> : <ChevronDown size={13} className="muted" aria-hidden="true" />
+          <ChevronDown size={13} className="muted" aria-hidden="true" />
         )}
       </button>
       {open &&
@@ -447,19 +508,27 @@ export function MultiSelectFilter({
                     {t("filter.all")}
                   </button>
                 )}
-                {allowClear && <button
-                  type="button"
-                  className="btn-link-xs"
-                  disabled={selected.length === 0}
-                  onClick={() => onChange([])}
-                >
-                  {t("filter.clear")}
-                </button>}
+                {allowClear && (
+                  <button
+                    type="button"
+                    className="btn-link-xs"
+                    disabled={selected.length === 0}
+                    onClick={() => onChange([])}
+                  >
+                    {t("filter.clear")}
+                  </button>
+                )}
               </div>
             </div>
             <div className="multiselect-list">
               {options.map((opt) => (
-                <div key={opt.value} className="multiselect-option" role="option" aria-label={opt.label} aria-selected={selected.includes(opt.value)}>
+                <div
+                  key={opt.value}
+                  className="multiselect-option"
+                  role="option"
+                  aria-label={opt.label}
+                  aria-selected={selected.includes(opt.value)}
+                >
                   <Checkbox
                     checked={selected.includes(opt.value)}
                     onChange={() => toggle(opt.value)}
@@ -469,7 +538,7 @@ export function MultiSelectFilter({
               ))}
             </div>
           </div>,
-          document.body
+          document.body,
         )}
     </div>
   );
@@ -649,7 +718,7 @@ export function SelectMenu({
   const [pos, setPos] = useState<CSSProperties | null>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
-  usePopupExit(open && Boolean(pos),menuRef);
+  usePopupExit(open && Boolean(pos), menuRef);
 
   useEffect(() => {
     if (!open) return;
@@ -681,7 +750,14 @@ export function SelectMenu({
     const spaceBelow = window.innerHeight - rect.bottom - 16;
     const openUp = spaceBelow < 220 && rect.top > spaceBelow;
     if (openUp) {
-      setPos({ position: "fixed", bottom: window.innerHeight - rect.top + 6, left, width: menuW, top: "auto", right: "auto" });
+      setPos({
+        position: "fixed",
+        bottom: window.innerHeight - rect.top + 6,
+        left,
+        width: menuW,
+        top: "auto",
+        right: "auto",
+      });
     } else {
       setPos({ position: "fixed", top: rect.bottom + 6, left, width: menuW, bottom: "auto", right: "auto" });
     }
@@ -737,7 +813,7 @@ export function SelectMenu({
               </button>
             ))}
           </div>,
-          document.body
+          document.body,
         )}
     </div>
   );
@@ -767,17 +843,34 @@ export function ConfirmModal({
 }) {
   const { t } = useTranslation();
 
-  return <ModalShell open={open} ariaLabel={title} onClose={onCancel} alert locked={busy}>
-    <p className="muted small">{message}</p>
-    <div className="modal-actions">
-      <button type="button" className="btn btn-ghost" disabled={busy} onClick={onCancel}>{cancelLabel || t("common.cancel")}</button>
-      <button type="button" className={`btn ${danger ? "btn-danger" : "btn-primary"}`} disabled={busy} onClick={onConfirm}>{confirmLabel}</button>
-    </div>
-  </ModalShell>;
+  return (
+    <ModalShell open={open} ariaLabel={title} onClose={onCancel} alert locked={busy}>
+      <p className="muted small">{message}</p>
+      <div className="modal-actions">
+        <button type="button" className="btn btn-ghost" disabled={busy} onClick={onCancel}>
+          {cancelLabel || t("common.cancel")}
+        </button>
+        <button
+          type="button"
+          className={`btn ${danger ? "btn-danger" : "btn-primary"}`}
+          disabled={busy}
+          onClick={onConfirm}
+        >
+          {confirmLabel}
+        </button>
+      </div>
+    </ModalShell>
+  );
 }
 
 /** Custom theme-styled language switcher popover. */
-export function LanguageMenu({ collapsed = false, direction = "down" }: { collapsed?: boolean; direction?: "up" | "down" }) {
+export function LanguageMenu({
+  collapsed = false,
+  direction = "down",
+}: {
+  collapsed?: boolean;
+  direction?: "up" | "down";
+}) {
   const { t, i18n } = useTranslation();
   const lang = ((i18n.resolvedLanguage || i18n.language || "en").slice(0, 2) as Lang) || "en";
   const current = LANGUAGES.find((l) => l.code === lang) || LANGUAGES[0];
@@ -806,7 +899,11 @@ export function LanguageMenu({ collapsed = false, direction = "down" }: { collap
         )}
       </button>
       {open && (
-        <div className={`dropdown-menu sidebar-lang-menu ${direction === "down" ? "sidebar-lang-menu-down" : ""}`} role="listbox" aria-label={t("a11y.language_selector")}>
+        <div
+          className={`dropdown-menu sidebar-lang-menu ${direction === "down" ? "sidebar-lang-menu-down" : ""}`}
+          role="listbox"
+          aria-label={t("a11y.language_selector")}
+        >
           {LANGUAGES.map((l) => (
             <button
               key={l.code}
@@ -875,7 +972,11 @@ export function ThemeMenu({
         )}
       </button>
       {open && (
-        <div className={`dropdown-menu sidebar-lang-menu ${direction === "down" ? "sidebar-lang-menu-down" : ""}`} role="listbox" aria-label={t("settings.theme")}>
+        <div
+          className={`dropdown-menu sidebar-lang-menu ${direction === "down" ? "sidebar-lang-menu-down" : ""}`}
+          role="listbox"
+          aria-label={t("settings.theme")}
+        >
           {options.map((opt) => {
             const Icon = opt.icon;
             return (
@@ -925,10 +1026,12 @@ export function ServerMenu({
 
   return (
     <div className={`server-switcher ${collapsed ? "server-switcher-compact" : ""}`} ref={wrapRef}>
-      {!collapsed && <div className="server-switcher-head">
-        <span className="server-switcher-label">{t("sidebar.active_server")}</span>
-        <span className={`dot ${active.connected ? "live" : "offline"}`} aria-hidden="true" />
-      </div>}
+      {!collapsed && (
+        <div className="server-switcher-head">
+          <span className="server-switcher-label">{t("sidebar.active_server")}</span>
+          <span className={`dot ${active.connected ? "live" : "offline"}`} aria-hidden="true" />
+        </div>
+      )}
       <div className="multiselect-wrap">
         <button
           type="button"
@@ -941,9 +1044,16 @@ export function ServerMenu({
         >
           <span className="action-group" style={{ gap: 7, minWidth: 0 }}>
             <Server size={13} className="muted" aria-hidden="true" />
-            {collapsed ? <span className={`dot ${active.connected ? "live" : "offline"}`} aria-hidden="true" /> : <span className={`strong ${active.connected ? "" : "offline-text"}`} style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-              {active.server_name || active.name}
-            </span>}
+            {collapsed ? (
+              <span className={`dot ${active.connected ? "live" : "offline"}`} aria-hidden="true" />
+            ) : (
+              <span
+                className={`strong ${active.connected ? "" : "offline-text"}`}
+                style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+              >
+                {active.server_name || active.name}
+              </span>
+            )}
           </span>
           {!collapsed && <ChevronDown size={14} className="muted" aria-hidden="true" />}
         </button>

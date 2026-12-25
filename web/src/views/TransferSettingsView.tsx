@@ -106,7 +106,12 @@ export function TransferSettingsView({
   }, [isAdmin, serverId]);
 
   if (!isAdmin || !serverId) return <div className="card">{t("transfers.admin_only")}</div>;
-  if (error && !settings) return <p className="err-banner" role="alert">{error}</p>;
+  if (error && !settings)
+    return (
+      <p className="err-banner" role="alert">
+        {error}
+      </p>
+    );
   if (!settings || !draft) return <LoadingState />;
   const rates = draft.stream_limits ?? [];
   const editable = !saving;
@@ -161,15 +166,32 @@ export function TransferSettingsView({
           <h3>{t("transfers.uploader")}</h3>
           <InfoPopover text={t("transfers.gui_help")} />
         </div>
-        <Checkbox checked={draft.enabled} disabled={!editable} label={t("transfers.enabled")} onChange={(enabled) => update({ enabled })} />
+        <Checkbox
+          checked={draft.enabled}
+          disabled={!editable}
+          label={t("transfers.enabled")}
+          onChange={(enabled) => update({ enabled })}
+        />
         <div className="field-grid">
           <label className="field">
             <span>{t("transfers.rclone_url")}</span>
-            <input type="url" value={draft.rclone_url} disabled={!editable} maxLength={2048} onChange={(event) => update({ rclone_url: event.target.value })} />
+            <input
+              type="url"
+              value={draft.rclone_url}
+              disabled={!editable}
+              maxLength={2048}
+              onChange={(event) => update({ rclone_url: event.target.value })}
+            />
           </label>
           <label className="field">
             <span>{t("transfers.rclone_user")}</span>
-            <input value={draft.rclone_user} disabled={!editable} maxLength={128} autoComplete="off" onChange={(event) => update({ rclone_user: event.target.value })} />
+            <input
+              value={draft.rclone_user}
+              disabled={!editable}
+              maxLength={128}
+              autoComplete="off"
+              onChange={(event) => update({ rclone_user: event.target.value })}
+            />
           </label>
           <label className="field">
             <span className="field-label-row">
@@ -198,7 +220,13 @@ export function TransferSettingsView({
               {t("transfers.staging")}
               <InfoPopover text={t("transfers.staging_help")} />
             </span>
-            <input aria-label={t("transfers.staging")} value={draft.staging_dir} disabled={!editable} maxLength={4096} onChange={(event) => update({ staging_dir: event.target.value })} />
+            <input
+              aria-label={t("transfers.staging")}
+              value={draft.staging_dir}
+              disabled={!editable}
+              maxLength={4096}
+              onChange={(event) => update({ staging_dir: event.target.value })}
+            />
           </label>
         </div>
         <div className="action-group" style={{ justifyContent: "space-between", alignItems: "center" }}>
@@ -209,18 +237,34 @@ export function TransferSettingsView({
               </span>
             )}
           </div>
-          <button type="button" className="btn btn-sm" disabled={testing || !draft.rclone_url.trim()} onClick={() => void testRclone()}>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={testing || !draft.rclone_url.trim()}
+            onClick={() => void testRclone()}
+          >
             <PlugZap size={13} aria-hidden="true" />
             <span>{t("settings.test_conn")}</span>
           </button>
         </div>
-        <MappingEditor tasks={draft.maintenance || []} mappings={draft.mappings || []} disabled={!editable} onChange={(mappings) => update({ mappings })} />
+        <MappingEditor
+          tasks={draft.maintenance || []}
+          mappings={draft.mappings || []}
+          disabled={!editable}
+          onChange={(mappings) => update({ mappings })}
+        />
         <div className="field-grid">
           <label className="field">
             <span>{t("transfers.stability")}</span>
-            <NumberStepper value={draft.stability_seconds || 30} min={5} max={3600} step={5}
-              ariaLabel={t("transfers.stability")} disabled={!editable}
-              onChange={(stability_seconds) => update({ stability_seconds })} />
+            <NumberStepper
+              value={draft.stability_seconds || 30}
+              min={5}
+              max={3600}
+              step={5}
+              ariaLabel={t("transfers.stability")}
+              disabled={!editable}
+              onChange={(stability_seconds) => update({ stability_seconds })}
+            />
           </label>
           <label className="field">
             <span>{t("transfers.minimum_age")}</span>
@@ -247,12 +291,14 @@ export function TransferSettingsView({
           </label>
         </div>
         <div className="field-grid">
-          {([
-            ["stall_timeout_seconds", 86400],
-            ["quota_cooldown_minutes", 43200],
-            ["account_error_cooldown_minutes", 43200],
-            ["request_cooldown_seconds", 3600],
-          ] as const).map(([field, max]) => (
+          {(
+            [
+              ["stall_timeout_seconds", 86400],
+              ["quota_cooldown_minutes", 43200],
+              ["account_error_cooldown_minutes", 43200],
+              ["request_cooldown_seconds", 3600],
+            ] as const
+          ).map(([field, max]) => (
             <label className="field" key={field}>
               <span className="field-label-row">
                 {t(`transfers.${field}`)}
@@ -269,8 +315,18 @@ export function TransferSettingsView({
             </label>
           ))}
         </div>
-        <Checkbox checked={!draft.webhook_only} disabled={!editable} label={t("transfers.reconcile")} onChange={(enabled) => update({ webhook_only: !enabled })} />
-        <Checkbox checked={draft.ignore_local_streams} disabled={!editable} label={t("transfers.ignore_local_streams")} onChange={(ignore_local_streams) => update({ ignore_local_streams })} />
+        <Checkbox
+          checked={!draft.webhook_only}
+          disabled={!editable}
+          label={t("transfers.reconcile")}
+          onChange={(enabled) => update({ webhook_only: !enabled })}
+        />
+        <Checkbox
+          checked={draft.ignore_local_streams}
+          disabled={!editable}
+          label={t("transfers.ignore_local_streams")}
+          onChange={(ignore_local_streams) => update({ ignore_local_streams })}
+        />
         <Checkbox
           checked={draft.active_hours != null}
           disabled={!editable}
@@ -329,13 +385,22 @@ export function TransferSettingsView({
                     min={0}
                     max={max}
                     disabled={!editable}
-                    onChange={(value) => update({ stream_limits: rates.map((entry, pos) => (pos === index ? { ...entry, [key]: value } : entry)) })}
+                    onChange={(value) =>
+                      update({
+                        stream_limits: rates.map((entry, pos) => (pos === index ? { ...entry, [key]: value } : entry)),
+                      })
+                    }
                   />
                 </label>
               ))}
             </div>
             <div className="modal-actions">
-              <button type="button" className="btn btn-ghost btn-sm" disabled={!editable} onClick={() => update({ stream_limits: rates.filter((_, pos) => pos !== index) })}>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                disabled={!editable}
+                onClick={() => update({ stream_limits: rates.filter((_, pos) => pos !== index) })}
+              >
                 <Trash2 size={14} aria-hidden="true" />
                 {t("queue.remove")}
               </button>
@@ -349,7 +414,15 @@ export function TransferSettingsView({
             disabled={!editable || rates.length >= 20}
             onClick={() =>
               update({
-                stream_limits: [...rates, { streams: (rates.at(-1)?.streams ?? -1) + 1, upload_kibps: 0, download_kibps: 0, torrent_upload_kibps: 0 }],
+                stream_limits: [
+                  ...rates,
+                  {
+                    streams: (rates.at(-1)?.streams ?? -1) + 1,
+                    upload_kibps: 0,
+                    download_kibps: 0,
+                    torrent_upload_kibps: 0,
+                  },
+                ],
               })
             }
           >
@@ -363,7 +436,11 @@ export function TransferSettingsView({
           <h3>{t("transfers.syncer")}</h3>
           <InfoPopover text={t("transfers.gui_help")} />
         </div>
-        <TaskEditor tasks={draft.maintenance || []} disabled={!editable} onChange={(maintenance) => update({ maintenance })} />
+        <TaskEditor
+          tasks={draft.maintenance || []}
+          disabled={!editable}
+          onChange={(maintenance) => update({ maintenance })}
+        />
         {error && (
           <p className="err-banner" role="alert">
             {error}

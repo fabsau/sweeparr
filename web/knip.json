@@ -1,0 +1,20 @@
+{
+  "$schema": "https://unpkg.com/knip@5/schema.json",
+  "entry": [
+    "src/main.tsx",
+    "src/__tests__/**/*.test.{ts,tsx}",
+    "pwa/sw.js",
+    "pwa/offline.js",
+    "pwa/plugin.ts",
+    "e2e/**/*.spec.ts"
+  ],
+  "project": [
+    "src/**/*.{ts,tsx}",
+    "pwa/**/*.{ts,js}",
+    "e2e/**/*.ts"
+  ],
+  "ignore": [
+    "src/generated/**"
+  ],
+  "ignoreBinaries": []
+}

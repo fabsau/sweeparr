@@ -1,15 +1,11 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowUpRight, Plus, Save, Trash2 } from "lucide-react";
+import { ArrowUpRight, Save } from "lucide-react";
 import { serverApi } from "../api";
 import { Checkbox, InfoPopover, NumberStepper } from "../components/Controls";
 import { LoadingState } from "../components/LoadingState";
 import { useSecurityVerification } from "../components/SecurityVerification";
-import type {
-  ArrConfig,
-  LibrarySummary,
-  User,
-} from "../types";
+import type { ArrConfig, LibrarySummary, User } from "../types";
 
 interface SettingsResponse {
   settings: ArrConfig;
@@ -21,9 +17,7 @@ function normalizeArrSettings(raw: ArrConfig): ArrConfig {
     ...inst,
     path_mappings: inst.path_mappings || [],
   }));
-  cfg.cleaner.ignore_patterns = (cfg.cleaner.ignore_patterns || [])
-    .map((s) => s.trim())
-    .filter(Boolean);
+  cfg.cleaner.ignore_patterns = (cfg.cleaner.ignore_patterns || []).map((s) => s.trim()).filter(Boolean);
   return cfg;
 }
 
@@ -84,9 +78,7 @@ export function ArrSettingsView({
     : undefined;
 
   const dirty = Boolean(
-    result?.settings &&
-      normalizedDraft &&
-      JSON.stringify(result.settings) !== JSON.stringify(normalizedDraft),
+    result?.settings && normalizedDraft && JSON.stringify(result.settings) !== JSON.stringify(normalizedDraft),
   );
 
   useEffect(() => {
@@ -114,15 +106,11 @@ export function ArrSettingsView({
   };
   const updateHunter = (patch: Partial<ArrConfig["hunter"]>) => {
     setError("");
-    setDraft((prev) =>
-      prev ? { ...prev, hunter: { ...prev.hunter, ...patch } } : prev,
-    );
+    setDraft((prev) => (prev ? { ...prev, hunter: { ...prev.hunter, ...patch } } : prev));
   };
   const updateCleaner = (patch: Partial<ArrConfig["cleaner"]>) => {
     setError("");
-    setDraft((prev) =>
-      prev ? { ...prev, cleaner: { ...prev.cleaner, ...patch } } : prev,
-    );
+    setDraft((prev) => (prev ? { ...prev, cleaner: { ...prev.cleaner, ...patch } } : prev));
   };
 
   async function save() {
@@ -130,12 +118,7 @@ export function ArrSettingsView({
     setSaving(true);
     setError("");
     try {
-      const next = await serverApi<SettingsResponse>(
-        serverId,
-        "/arr/settings",
-        "PUT",
-        normalizedDraft,
-      );
+      const next = await serverApi<SettingsResponse>(serverId, "/arr/settings", "PUT", normalizedDraft);
       const clean = normalizeArrSettings(next.settings);
       setResult({ ...next, settings: clean });
       setDraft(structuredClone(clean));
@@ -187,9 +170,7 @@ export function ArrSettingsView({
               max={1440}
               step={5}
               disabled={!editable}
-              onChange={(sync_interval_minutes) =>
-                update({ sync_interval_minutes })
-              }
+              onChange={(sync_interval_minutes) => update({ sync_interval_minutes })}
             />
           </label>
         </div>
@@ -236,9 +217,7 @@ export function ArrSettingsView({
               max={10080}
               step={5}
               disabled={!editable || !draft.hunter.missing_enabled}
-              onChange={(missing_interval_minutes) =>
-                updateHunter({ missing_interval_minutes })
-              }
+              onChange={(missing_interval_minutes) => updateHunter({ missing_interval_minutes })}
             />
           </label>
           <label className="field">
@@ -249,9 +228,7 @@ export function ArrSettingsView({
               min={1}
               max={50}
               disabled={!editable || !draft.hunter.missing_enabled}
-              onChange={(missing_burst_count) =>
-                updateHunter({ missing_burst_count })
-              }
+              onChange={(missing_burst_count) => updateHunter({ missing_burst_count })}
             />
           </label>
         </div>
@@ -272,9 +249,7 @@ export function ArrSettingsView({
               max={10080}
               step={5}
               disabled={!editable || !draft.hunter.cutoff_enabled}
-              onChange={(cutoff_interval_minutes) =>
-                updateHunter({ cutoff_interval_minutes })
-              }
+              onChange={(cutoff_interval_minutes) => updateHunter({ cutoff_interval_minutes })}
             />
           </label>
           <label className="field">
@@ -285,9 +260,7 @@ export function ArrSettingsView({
               min={1}
               max={50}
               disabled={!editable || !draft.hunter.cutoff_enabled}
-              onChange={(cutoff_burst_count) =>
-                updateHunter({ cutoff_burst_count })
-              }
+              onChange={(cutoff_burst_count) => updateHunter({ cutoff_burst_count })}
             />
           </label>
         </div>
@@ -320,9 +293,7 @@ export function ArrSettingsView({
               max={168}
               step={6}
               disabled={!editable}
-              onChange={(recent_grab_window_hours) =>
-                updateHunter({ recent_grab_window_hours })
-              }
+              onChange={(recent_grab_window_hours) => updateHunter({ recent_grab_window_hours })}
             />
           </label>
           <label className="field">
@@ -337,9 +308,7 @@ export function ArrSettingsView({
               max={168}
               step={1}
               disabled={!editable || !draft.hunter.skip_unreleased}
-              onChange={(post_release_grace_hours) =>
-                updateHunter({ post_release_grace_hours })
-              }
+              onChange={(post_release_grace_hours) => updateHunter({ post_release_grace_hours })}
             />
           </label>
         </div>
@@ -353,9 +322,7 @@ export function ArrSettingsView({
             <select
               value={draft.hunter.sonarr_search_mode || "smart"}
               disabled={!editable}
-              onChange={(e) =>
-                updateHunter({ sonarr_search_mode: e.target.value })
-              }
+              onChange={(e) => updateHunter({ sonarr_search_mode: e.target.value })}
             >
               <option value="smart">{t("arr.hunter.mode_smart")}</option>
               <option value="season">{t("arr.hunter.mode_season")}</option>
@@ -385,9 +352,7 @@ export function ArrSettingsView({
               min={0}
               max={120}
               disabled={!editable}
-              onChange={(search_delay_seconds) =>
-                updateHunter({ search_delay_seconds })
-              }
+              onChange={(search_delay_seconds) => updateHunter({ search_delay_seconds })}
             />
           </label>
         </div>
@@ -409,9 +374,7 @@ export function ArrSettingsView({
             checked={draft.hunter.respect_quiet_hours}
             disabled={!editable}
             label={t("arr.hunter.respect_quiet_hours")}
-            onChange={(respect_quiet_hours) =>
-              updateHunter({ respect_quiet_hours })
-            }
+            onChange={(respect_quiet_hours) => updateHunter({ respect_quiet_hours })}
           />
         </div>
       </section>
@@ -437,9 +400,7 @@ export function ArrSettingsView({
               min={1}
               max={1440}
               disabled={!editable}
-              onChange={(interval_minutes) =>
-                updateCleaner({ interval_minutes })
-              }
+              onChange={(interval_minutes) => updateCleaner({ interval_minutes })}
             />
           </label>
           <Checkbox
@@ -465,9 +426,7 @@ export function ArrSettingsView({
               min={1}
               max={50}
               disabled={!editable || !draft.cleaner.stalled_enabled}
-              onChange={(stalled_max_strikes) =>
-                updateCleaner({ stalled_max_strikes })
-              }
+              onChange={(stalled_max_strikes) => updateCleaner({ stalled_max_strikes })}
             />
           </label>
         </div>
@@ -487,9 +446,7 @@ export function ArrSettingsView({
               min={1}
               max={50}
               disabled={!editable || !draft.cleaner.slow_enabled}
-              onChange={(slow_max_strikes) =>
-                updateCleaner({ slow_max_strikes })
-              }
+              onChange={(slow_max_strikes) => updateCleaner({ slow_max_strikes })}
             />
           </label>
           <label className="field">
@@ -501,9 +458,7 @@ export function ArrSettingsView({
               max={1048576}
               step={50}
               disabled={!editable || !draft.cleaner.slow_enabled}
-              onChange={(slow_min_speed_kibps) =>
-                updateCleaner({ slow_min_speed_kibps })
-              }
+              onChange={(slow_min_speed_kibps) => updateCleaner({ slow_min_speed_kibps })}
             />
           </label>
           <label className="field">
@@ -515,9 +470,7 @@ export function ArrSettingsView({
               max={43200}
               step={60}
               disabled={!editable || !draft.cleaner.slow_enabled}
-              onChange={(slow_max_eta_minutes) =>
-                updateCleaner({ slow_max_eta_minutes })
-              }
+              onChange={(slow_max_eta_minutes) => updateCleaner({ slow_max_eta_minutes })}
             />
           </label>
         </div>
@@ -527,14 +480,18 @@ export function ArrSettingsView({
             checked={draft.cleaner.import_failed_enabled}
             disabled={!editable}
             label={t("arr.cleaner.import_enabled")}
-            onChange={(import_failed_enabled) =>
-              updateCleaner({ import_failed_enabled })
-            }
+            onChange={(import_failed_enabled) => updateCleaner({ import_failed_enabled })}
           />
           <label className="field">
             <span>{t("arr.cleaner.removal_limit")}</span>
-            <NumberStepper value={draft.cleaner.max_removals || 20} ariaLabel={t("arr.cleaner.removal_limit")}
-              min={1} max={100} disabled={!editable} onChange={(max_removals) => updateCleaner({ max_removals })} />
+            <NumberStepper
+              value={draft.cleaner.max_removals || 20}
+              ariaLabel={t("arr.cleaner.removal_limit")}
+              min={1}
+              max={100}
+              disabled={!editable}
+              onChange={(max_removals) => updateCleaner({ max_removals })}
+            />
           </label>
           <label className="field">
             <span className="field-label-row">
@@ -547,9 +504,7 @@ export function ArrSettingsView({
               min={1}
               max={50}
               disabled={!editable || !draft.cleaner.import_failed_enabled}
-              onChange={(import_failed_max_strikes) =>
-                updateCleaner({ import_failed_max_strikes })
-              }
+              onChange={(import_failed_max_strikes) => updateCleaner({ import_failed_max_strikes })}
             />
           </label>
           <label className="field">
@@ -560,9 +515,7 @@ export function ArrSettingsView({
             <select
               value={draft.cleaner.import_pattern_mode || "exclude"}
               disabled={!editable}
-              onChange={(e) =>
-                updateCleaner({ import_pattern_mode: e.target.value })
-              }
+              onChange={(e) => updateCleaner({ import_pattern_mode: e.target.value })}
             >
               <option value="exclude">{t("arr.cleaner.pattern_exclude")}</option>
               <option value="include">{t("arr.cleaner.pattern_include")}</option>
@@ -592,33 +545,25 @@ export function ArrSettingsView({
             checked={draft.cleaner.reset_strikes_on_progress}
             disabled={!editable}
             label={t("arr.settings.reset_on_progress")}
-            onChange={(reset_strikes_on_progress) =>
-              updateCleaner({ reset_strikes_on_progress })
-            }
+            onChange={(reset_strikes_on_progress) => updateCleaner({ reset_strikes_on_progress })}
           />
           <Checkbox
             checked={draft.cleaner.auto_force_import}
             disabled={!editable}
             label={t("arr.settings.auto_force_import")}
-            onChange={(auto_force_import) =>
-              updateCleaner({ auto_force_import })
-            }
+            onChange={(auto_force_import) => updateCleaner({ auto_force_import })}
           />
           <Checkbox
             checked={draft.cleaner.process_no_content_id}
             disabled={!editable}
             label={t("arr.settings.process_no_content_id")}
-            onChange={(process_no_content_id) =>
-              updateCleaner({ process_no_content_id })
-            }
+            onChange={(process_no_content_id) => updateCleaner({ process_no_content_id })}
           />
           <Checkbox
             checked={draft.cleaner.remove_from_client}
             disabled={!editable || draft.cleaner.change_category}
             label={t("arr.settings.remove_from_client")}
-            onChange={(remove_from_client) =>
-              updateCleaner({ remove_from_client })
-            }
+            onChange={(remove_from_client) => updateCleaner({ remove_from_client })}
           />
           <Checkbox
             checked={draft.cleaner.change_category}
@@ -635,17 +580,13 @@ export function ArrSettingsView({
             checked={draft.cleaner.blocklist_release}
             disabled={!editable}
             label={t("arr.settings.blocklist_release")}
-            onChange={(blocklist_release) =>
-              updateCleaner({ blocklist_release })
-            }
+            onChange={(blocklist_release) => updateCleaner({ blocklist_release })}
           />
           <Checkbox
             checked={draft.cleaner.trigger_redownload}
             disabled={!editable}
             label={t("arr.settings.trigger_redownload")}
-            onChange={(trigger_redownload) =>
-              updateCleaner({ trigger_redownload })
-            }
+            onChange={(trigger_redownload) => updateCleaner({ trigger_redownload })}
           />
         </div>
 
@@ -655,12 +596,7 @@ export function ArrSettingsView({
           </p>
         )}
         <div className="modal-actions">
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={!editable || !dirty}
-            onClick={() => void save()}
-          >
+          <button type="button" className="btn btn-primary" disabled={!editable || !dirty} onClick={() => void save()}>
             <Save size={14} aria-hidden="true" />
             {t("settings.save")}
           </button>

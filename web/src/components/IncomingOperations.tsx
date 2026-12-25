@@ -42,22 +42,14 @@ export function IncomingOperations({
     }
   }
   return (
-    <section
-      className="incoming-operations"
-      aria-label={t("arr.pending_heading")}
-    >
+    <section className="incoming-operations" aria-label={t("arr.pending_heading")}>
       <header className="section-head-row">
         <span className="field-label-row small muted">
           {t("arr.pending_heading")}
           <InfoPopover text={t("arr.pending.tip")} />
         </span>
         {canScan && (
-          <button
-            type="button"
-            className="btn btn-xs"
-            disabled={busy}
-            onClick={() => void flush()}
-          >
+          <button type="button" className="btn btn-xs" disabled={busy} onClick={() => void flush()}>
             <Play size={12} />
             {t("arr.flush_now")}
           </button>
@@ -70,17 +62,12 @@ export function IncomingOperations({
             <span className="badge st-queued">{trigger.source}</span>
             <strong title={trigger.dir}>{trigger.library}</strong>
             <span className="small muted">
-              {fmtNum(trigger.file_count)}{" "}
-              {t(trigger.file_count === 1 ? "arr.file_one" : "arr.file_many")}
+              {fmtNum(trigger.file_count)} {t(trigger.file_count === 1 ? "arr.file_one" : "arr.file_many")}
             </span>
             <span className="small muted tabular-nums">
               {trigger.state === "debouncing"
                 ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`
-                : t(
-                    trigger.state === "refreshing_plex"
-                      ? "arr.state_refreshing"
-                      : "arr.state_syncing",
-                  )}
+                : t(trigger.state === "refreshing_plex" ? "arr.state_refreshing" : "arr.state_syncing")}
             </span>
           </div>
         );

@@ -1,9 +1,12 @@
 export const de: Record<string, string> = {
   "access.oidc_verification": "SSO-Verifizierung",
-  "access.oidc_email_matching.tip": "Standardmäßig aus. Neue SSO-Identitäten benötigen eine bestätigte E-Mail vom Anbieter. Bei einem Treffer muss sich der Benutzer im bestehenden Konto anmelden und SSO dort verknüpfen. Der Abgleich gewährt keinen Zugriff und verknüpft nicht automatisch. Ohne Treffer gilt die Einstellung zur automatischen Kontoerstellung.",
+  "access.oidc_email_matching.tip":
+    "Standardmäßig aus. Neue SSO-Identitäten benötigen eine bestätigte E-Mail vom Anbieter. Bei einem Treffer muss sich der Benutzer im bestehenden Konto anmelden und SSO dort verknüpfen. Der Abgleich gewährt keinen Zugriff und verknüpft nicht automatisch. Ohne Treffer gilt die Einstellung zur automatischen Kontoerstellung.",
   "access.oidc_email_matching": "Bestehende Konten per E-Mail abgleichen",
-  "auth.oidc_account_match": "Ein Konto passt zu deiner bestätigten E-Mail. Melde dich dort an und wähle unter Konto „SSO verknüpfen“.",
-  "account.identity_change_help": "Änderungen an Benutzername oder E-Mail erfordern dein Passwort und die eingerichteten Faktoren. Deine SSO-Verknüpfung bleibt mit diesem Konto verbunden.",
+  "auth.oidc_account_match":
+    "Ein Konto passt zu deiner bestätigten E-Mail. Melde dich dort an und wähle unter Konto „SSO verknüpfen“.",
+  "account.identity_change_help":
+    "Änderungen an Benutzername oder E-Mail erfordern dein Passwort und die eingerichteten Faktoren. Deine SSO-Verknüpfung bleibt mit diesem Konto verbunden.",
   "auth.sso_failed": "SSO-Anmeldung fehlgeschlagen. Versuche es erneut.",
 
   "account.save_profile": "Änderungen speichern",
@@ -11,52 +14,68 @@ export const de: Record<string, string> = {
   "account.oidc_not_linked": "Nicht verknüpft",
   "account.oidc_unlink": "SSO-Verknüpfung entfernen",
   "account.oidc_unlink_confirm": "Die SSO-Verknüpfung dieses Kontos entfernen? Du wirst abgemeldet.",
-  "account.oidc_unlink_blocked": "Lege vor dem Entfernen der SSO-Verknüpfung ein erlaubtes Passwort oder einen Passkey an.",
-  "account.oidc_unavailable": "Ein Administrator muss unter Zugriff einen verfügbaren SSO-Anbieter konfigurieren, bevor du dein Konto verknüpfen kannst.",
+  "account.oidc_unlink_blocked":
+    "Lege vor dem Entfernen der SSO-Verknüpfung ein erlaubtes Passwort oder einen Passkey an.",
+  "account.oidc_unavailable":
+    "Ein Administrator muss unter Zugriff einen verfügbaren SSO-Anbieter konfigurieren, bevor du dein Konto verknüpfen kannst.",
 
   "access.policy_oidc_totp": "TOTP verlangen",
-  "access.policy_oidc_totp_help": "Nach der Anmeldung beim Identitätsanbieter einen lokalen Authenticator-Code verlangen. Das kann für SSO erforderlich sein, auch wenn TOTP bei anderen Anmeldemethoden optional ist.",
+  "access.policy_oidc_totp_help":
+    "Nach der Anmeldung beim Identitätsanbieter einen lokalen Authenticator-Code verlangen. Das kann für SSO erforderlich sein, auch wenn TOTP bei anderen Anmeldemethoden optional ist.",
   "access.policy_oidc_passkey": "Passkey verlangen",
-  "access.policy_oidc_passkey_help": "Nach der Anmeldung beim Identitätsanbieter einen lokalen Passkey bestätigen. Beide SSO-Optionen aktivieren, um zuerst einen Passkey und danach TOTP zu verlangen. Anforderungen für alle Konten gelten immer.",
+  "access.policy_oidc_passkey_help":
+    "Nach der Anmeldung beim Identitätsanbieter einen lokalen Passkey bestätigen. Beide SSO-Optionen aktivieren, um zuerst einen Passkey und danach TOTP zu verlangen. Anforderungen für alle Konten gelten immer.",
 
   "account.identity": "Konto",
   "account.email": "E-Mail-Adresse",
   "account.email_unset": "Keine E-Mail-Adresse gespeichert",
-  "account.email_help": "E-Mail-Adresse im Profil. Änderungen erfordern eine Identitätsprüfung. Eine Passwortwiederherstellung per E-Mail ist nicht verfügbar.",
+  "account.email_help":
+    "E-Mail-Adresse im Profil. Änderungen erfordern eine Identitätsprüfung. Eine Passwortwiederherstellung per E-Mail ist nicht verfügbar.",
   "account.change_password": "Passwort ändern",
   "account.set_password": "Passwort festlegen",
   "account.password_global_disabled": "Die Passwortanmeldung ist unter Zugriff für alle Konten deaktiviert.",
   "account.password_available": "Für dein Konto ist ein Passwort festgelegt.",
-  "account.password_unset": "Für dein Konto ist kein Passwort festgelegt. Bestätige eine vorhandene Anmeldemethode, um eines hinzuzufügen.",
+  "account.password_unset":
+    "Für dein Konto ist kein Passwort festgelegt. Bestätige eine vorhandene Anmeldemethode, um eines hinzuzufügen.",
   "account.global_policy_help": "Anmeldemethoden und erforderliche Faktoren werden unter Zugriff verwaltet.",
   "auth.verify_identity": "Identität bestätigen",
-  "auth.verify_identity_help": "Bestätige vor Sicherheitsänderungen dein aktiviertes Passwort und deine eingerichteten Authentifikatoren.",
+  "auth.verify_identity_help":
+    "Bestätige vor Sicherheitsänderungen dein aktiviertes Passwort und deine eingerichteten Authentifikatoren.",
   "auth.verify_sso": "Mit SSO bestätigen",
-  "auth.verify_sso_help": "Kehre nach der SSO-Bestätigung zu dieser Aktion zurück und bestätige sie innerhalb von fünf Minuten.",
+  "auth.verify_sso_help":
+    "Kehre nach der SSO-Bestätigung zu dieser Aktion zurück und bestätige sie innerhalb von fünf Minuten.",
   "auth.identity_verified": "Identität bestätigt. Du kannst die Sicherheitsänderung jetzt fortsetzen.",
   "auth.verification_cancelled": "Identitätsbestätigung abgebrochen",
   "auth.passkey_registered": "Passkey registriert",
   "access.authentication_policy": "Anmelderichtlinie",
-  "access.authentication_policy_help": "Diese Einstellungen gelten für alle Konten einschließlich Administratoren. Kontospezifische Anforderungen können den Schutz verstärken.",
+  "access.authentication_policy_help":
+    "Diese Einstellungen gelten für alle Konten einschließlich Administratoren. Kontospezifische Anforderungen können den Schutz verstärken.",
   "access.policy_password": "Passwort-Anmeldung",
-  "access.policy_password_help": "Erst deaktivieren, wenn jedes Konto einen nutzbaren Passkey oder eine verknüpfte SSO-Identität hat. Gespeicherte Passwörter bleiben erhalten und werden beim Aktivieren wieder nutzbar.",
-  "access.policy_direct_help": "Standardmäßig aktiv. Direkte Anmeldung per Passkey mit PIN oder biometrischer Bestätigung. Bei Deaktivierung können Passkeys weiterhin die Passwortanmeldung bestätigen.",
-  "access.policy_passkey_totp_help": "Konten mit Passkeys müssen auch TOTP einrichten. Die direkte Passkey-Anmeldung erfordert dann einen Code; die Passwortanmeldung kann diese Anforderung nicht umgehen.",
+  "access.policy_password_help":
+    "Erst deaktivieren, wenn jedes Konto einen nutzbaren Passkey oder eine verknüpfte SSO-Identität hat. Gespeicherte Passwörter bleiben erhalten und werden beim Aktivieren wieder nutzbar.",
+  "access.policy_direct_help":
+    "Standardmäßig aktiv. Direkte Anmeldung per Passkey mit PIN oder biometrischer Bestätigung. Bei Deaktivierung können Passkeys weiterhin die Passwortanmeldung bestätigen.",
+  "access.policy_passkey_totp_help":
+    "Konten mit Passkeys müssen auch TOTP einrichten. Die direkte Passkey-Anmeldung erfordert dann einen Code; die Passwortanmeldung kann diese Anforderung nicht umgehen.",
   "access.policy_totp": "TOTP verlangen",
   "access.policy_totp_help": "Nach Passwort-, Passkey- und SSO-Anmeldung einen Authenticator-Code verlangen.",
   "access.policy_passkey": "Passkey verlangen",
-  "access.policy_passkey_help": "Nach Passwort- oder SSO-Anmeldung einen Passkey bestätigen oder direkt per Passkey anmelden.",
-  "access.policy_enrollment_help": "Fehlende Pflichtfaktoren beschränken den Zugriff auf die Kontoeinrichtung. Eine Anmeldemethode kann nicht deaktiviert werden, wenn dadurch ein Konto den Zugang verliert. Speichern meldet alle Sitzungen ab, auch deine. Für SSO gelten dieselben Pflichtfaktoren.",
+  "access.policy_passkey_help":
+    "Nach Passwort- oder SSO-Anmeldung einen Passkey bestätigen oder direkt per Passkey anmelden.",
+  "access.policy_enrollment_help":
+    "Fehlende Pflichtfaktoren beschränken den Zugriff auf die Kontoeinrichtung. Eine Anmeldemethode kann nicht deaktiviert werden, wenn dadurch ein Konto den Zugang verliert. Speichern meldet alle Sitzungen ab, auch deine. Für SSO gelten dieselben Pflichtfaktoren.",
   "access.policy_saved": "Anmelderichtlinie gespeichert. Melde dich erneut an.",
 
   "transfers.advanced": "Erweiterte Zuordnungen und Sync-Aufgaben",
-  "transfers.advanced_help": "Zuordnungen, Dienstkonten-Remotes, Ausschlüsse und Sync-Aufgaben als JSON bearbeiten. Änderungen werden vor dem Speichern geprüft. Vorhandene Mounts und Zugangsdaten verwenden.",
+  "transfers.advanced_help":
+    "Zuordnungen, Dienstkonten-Remotes, Ausschlüsse und Sync-Aufgaben als JSON bearbeiten. Änderungen werden vor dem Speichern geprüft. Vorhandene Mounts und Zugangsdaten verwenden.",
   "transfers.invalid": "Gültiges JSON mit mappings- und maintenance-Arrays eingeben.",
   "transfers.heading": "Übertragungen",
   "transfers.uploader": "Uploader",
   "transfers.syncer": "Synchronisierung",
   "transfers.configure": "Aktiviere Uploads in der Serverkonfiguration, um die Einstellungen hier zu ändern.",
-  "transfers.managed": "YAML verwaltet Zugangsdaten und Mounts. Diese Formulare speichern lokale Richtlinienanpassungen.",
+  "transfers.managed":
+    "YAML verwaltet Zugangsdaten und Mounts. Diese Formulare speichern lokale Richtlinienanpassungen.",
   "transfers.reconcile": "Lokale Dateien mit Analysepflicht und lokaler Kopie automatisch einreihen",
   "transfers.minimum_age": "Mindestdateialter (Sekunden)",
   "transfers.staging": "Staging-Verzeichnis",
@@ -67,7 +86,8 @@ export const de: Record<string, string> = {
   "transfers.from_hour": "Startstunde",
   "transfers.until_hour": "Endstunde",
   "transfers.bandwidth": "Bandbreite und Download-Clients",
-  "transfers.bandwidth_help": "Es gilt die höchste passende Stream-Stufe. Null stellt das normale Client-Limit wieder her.",
+  "transfers.bandwidth_help":
+    "Es gilt die höchste passende Stream-Stufe. Null stellt das normale Client-Limit wieder her.",
   "transfers.streams": "Streams",
   "transfers.upload_rate": "Remote-Upload (KiB/s)",
   "transfers.download_rate": "Downloads (KiB/s)",
@@ -117,7 +137,8 @@ export const de: Record<string, string> = {
   "updates.history_unavailable": "Der Versionsverlauf ist vorübergehend nicht verfügbar.",
   "updates.dev_badge": "Dev",
   "settings.debug_logging": "Debug-Protokollierung",
-  "settings.debug_logging.tip": "Zusätzliche Diagnosedetails in den Container-Protokollen. Die Bereitstellung kann die Debug-Protokollierung aktiviert lassen.",
+  "settings.debug_logging.tip":
+    "Zusätzliche Diagnosedetails in den Container-Protokollen. Die Bereitstellung kann die Debug-Protokollierung aktiviert lassen.",
   "settings.cap_disabled_library": "Aktiviere diese Bibliothek, um ihre Funktionen zu bearbeiten.",
   "settings.playback_controls_disabled": "Aktiviere automatische Wiedergabepausen, um diese Einstellung zu ändern.",
   "settings.quiet_controls_disabled": "Aktiviere die Ruhezeiten, um den Zeitplan zu bearbeiten.",
@@ -133,12 +154,15 @@ export const de: Record<string, string> = {
   "access.active_api_keys": "Aktive API-Schlüssel",
   "access.all_libraries": "Alle Bibliotheken",
   "access.apikey_created": "API-Schlüssel erstellt",
-  "access.apikey_creation_disabled": "Das Erstellen von API-Schlüsseln wurde von einem Administrator für Ihr Konto deaktiviert.",
+  "access.apikey_creation_disabled":
+    "Das Erstellen von API-Schlüsseln wurde von einem Administrator für Ihr Konto deaktiviert.",
   "access.apikey_renamed": "API-Schlüssel umbenannt",
   "access.apikey_revoked": "API-Schlüssel widerrufen",
-  "access.apikeys.tip": "API-Schlüssel authentifizieren externe Dienste und Webhooks. Schränken Sie Schlüssel nach Berechtigung, Medienserver und optional einzelnen Bibliotheken ein.",
+  "access.apikeys.tip":
+    "API-Schlüssel authentifizieren externe Dienste und Webhooks. Schränken Sie Schlüssel nach Berechtigung, Medienserver und optional einzelnen Bibliotheken ein.",
   "access.can_create_keys": "API-Schlüssel",
-  "access.create_user.tip": "Erstellen Sie ein neues Sweeparr-Konto mit Rolle, Sicherheitsrichtlinien (MFA / Passkey) und Serverzugriff.",
+  "access.create_user.tip":
+    "Erstellen Sie ein neues Sweeparr-Konto mit Rolle, Sicherheitsrichtlinien (MFA / Passkey) und Serverzugriff.",
   "access.expired": "Abgelaufen",
   "access.expires_on": "Läuft ab am {{date}}",
   "access.expiry_days": "{{count}} Tage",
@@ -150,24 +174,29 @@ export const de: Record<string, string> = {
   "access.kill_sessions_msg": "Alle aktiven Sitzungen für „{{username}}“ sofort abmelden?",
   "access.kill_sessions_title": "Aktive Sitzungen beenden?",
   "access.library_access": "Bibliothekszugriff",
-  "access.library_scope.tip": "Beschränkt diesen API-Schlüssel auf bestimmte Bibliotheken unter /api/v1 oder erlaubt alle Bibliotheken.",
+  "access.library_scope.tip":
+    "Beschränkt diesen API-Schlüssel auf bestimmte Bibliotheken unter /api/v1 oder erlaubt alle Bibliotheken.",
   "access.mfa_active": "MFA ({{count}})",
   "access.mfa_enforced": "MFA erforderlich",
   "access.mfa_inactive": "Kein MFA",
   "access.mfa_reset_done": "MFA-Authentifikatoren zurückgesetzt",
   "access.no_api_keys": "Keine aktiven API-Schlüssel.",
   "access.oidc_enable.tip": "Anmeldung über den konfigurierten Anbieter erlauben.",
-  "access.oidc_auto_create.tip": "Beim ersten Anmelden ein Konto erstellen, wenn die Anbietergruppen eine Rolle zuweisen.",
+  "access.oidc_auto_create.tip":
+    "Beim ersten Anmelden ein Konto erstellen, wenn die Anbietergruppen eine Rolle zuweisen.",
   "access.oidc_issuer.tip": "Die Aussteller-URL aus dem Discovery-Dokument des Anbieters verwenden.",
   "access.oidc_redirect.tip": "Diese Rückruf-URL beim Anbieter registrieren.",
   "access.oidc_client_id.tip": "Die Client-ID der Anwendung beim Anbieter verwenden.",
   "access.oidc_client_secret.tip": "Leer lassen, um das gespeicherte Geheimnis zu behalten.",
   "access.oidc_groups_claim.tip": "Claim mit den Anbietergruppen des Benutzers.",
   "access.oidc_role_groups.tip": "Anbietergruppen für diese Rolle durch Kommas getrennt eingeben.",
-  "access.require_mfa.tip": "Nach Passwort-, Passkey- und SSO-Anmeldung einen lokalen TOTP-Code verlangen. Ergänzt die globale Richtlinie.",
-  "access.require_passkey.tip": "Nach Passwort- oder SSO-Anmeldung einen Passkey bestätigen oder, wenn erlaubt, direkt per Passkey anmelden. Ergänzt die globale Richtlinie.",
+  "access.require_mfa.tip":
+    "Nach Passwort-, Passkey- und SSO-Anmeldung einen lokalen TOTP-Code verlangen. Ergänzt die globale Richtlinie.",
+  "access.require_passkey.tip":
+    "Nach Passwort- oder SSO-Anmeldung einen Passkey bestätigen oder, wenn erlaubt, direkt per Passkey anmelden. Ergänzt die globale Richtlinie.",
   "access.oidc_managed.tip": "Diese Einstellungen werden durch die Bereitstellung verwaltet.",
-  "access.oidc.tip": "Konfigurieren Sie einen OpenID-Connect-Anbieter (z. B. Authentik, Authelia, Keycloak) für SSO-Anmeldung und optionale Gruppenzuordnung.",
+  "access.oidc.tip":
+    "Konfigurieren Sie einen OpenID-Connect-Anbieter (z. B. Authentik, Authelia, Keycloak) für SSO-Anmeldung und optionale Gruppenzuordnung.",
   "access.oidc_admin_groups": "Admin-Gruppen (kommagetrennt)",
   "access.oidc_auto_create": "Benutzer automatisch erstellen",
   "access.oidc_client_id": "Client-ID",
@@ -199,21 +228,25 @@ export const de: Record<string, string> = {
   "access.reset_mfa_msg": "Alle MFA-Authentifikatoren für „{{username}}“ entfernen und aktive Sitzungen abmelden?",
   "access.reset_mfa_title": "MFA-Authentifikatoren zurücksetzen?",
   "access.reset_passkey": "Passkeys zurücksetzen",
-  "access.reset_passkey_msg": "Alle Passkeys für „{{username}}“ entfernen, Passwort-Anmeldung aktivieren und aktive Sitzungen abmelden?",
+  "access.reset_passkey_msg":
+    "Alle Passkeys für „{{username}}“ entfernen, Passwort-Anmeldung aktivieren und aktive Sitzungen abmelden?",
   "access.reset_passkey_title": "Passkeys zurücksetzen?",
   "access.revoke": "Widerrufen",
   "access.revoke_oidc": "OIDC widerrufen",
-  "access.revoke_oidc_msg": "OIDC-Identität von „{{username}}“ trennen? Der Benutzer muss sich danach lokal anmelden oder OIDC erneut verknüpfen.",
+  "access.revoke_oidc_msg":
+    "OIDC-Identität von „{{username}}“ trennen? Der Benutzer muss sich danach lokal anmelden oder OIDC erneut verknüpfen.",
   "access.revoke_oidc_title": "OIDC-Verknüpfung aufheben",
   "access.revoke_user_keys": "Schlüssel widerrufen",
-  "access.revoke_user_keys_msg": "Alle API-Schlüssel von „{{username}}“ widerrufen? Alle Integrationen mit diesen Schlüsseln verlieren den Zugriff.",
+  "access.revoke_user_keys_msg":
+    "Alle API-Schlüssel von „{{username}}“ widerrufen? Alle Integrationen mit diesen Schlüsseln verlieren den Zugriff.",
   "access.revoke_user_keys_title": "Alle API-Schlüssel des Benutzers widerrufen",
   "access.role_label": "Rolle",
   "access.scope.admin.tip": "Verwaltungs-API nutzen. Nur für vertrauenswürdige Integrationen vergeben.",
   "access.scope.read.tip": "Server, Bibliotheken und Scannerstatus lesen.",
   "access.scope.scan.tip": "Scans steuern und Warteschlangen auf zugänglichen Servern ändern.",
   "access.scope.webhook.tip": "Import- oder Bibliotheksereignisse an Webhooks senden.",
-  "access.server_scope.tip": "Beschränkt diesen API-Schlüssel auf bestimmte Medienserver oder belässt den Zugriff auf allen Servern Ihres Kontos.",
+  "access.server_scope.tip":
+    "Beschränkt diesen API-Schlüssel auf bestimmte Medienserver oder belässt den Zugriff auf allen Servern Ihres Kontos.",
   "access.sessions_count": "{{count}} Sitzungen",
   "access.sessions_killed": "Aktive Sitzungen beendet",
   "access.sessions_many": "Sitzungen ({{count}})",
@@ -222,26 +255,37 @@ export const de: Record<string, string> = {
   "access.set_password_title": "Passwort für „{{username}}“ setzen",
   "access.user_keys_revoked": "Alle API-Schlüssel des Benutzers widerrufen",
   "access.user_saved": "Änderungen für {{username}} gespeichert",
-  "access.user_server_scope.tip": "Alle Server umfasst auch künftig hinzugefügte Server. Einzelne Server beschränken den Zugriff. Administratoren haben Zugriff auf alle Server.",
-  "access.users.tip": "Verwalten Sie bestehende Benutzer, Sicherheitsrichtlinien, Serverzugriffe, aktive Sitzungen und Zugangsdaten-Resets.",
-  "account.mfa.tip": "Fügen Sie eine oder mehrere TOTP-Authenticator-Apps (6-stellige Codes) zum Schutz Ihres Kontos hinzu.",
-  "account.oidc.tip": "Verknüpfen Sie Ihr Sweeparr-Konto mit Ihrem konfigurierten OpenID-Connect-Anbieter für Single Sign-On.",
+  "access.user_server_scope.tip":
+    "Alle Server umfasst auch künftig hinzugefügte Server. Einzelne Server beschränken den Zugriff. Administratoren haben Zugriff auf alle Server.",
+  "access.users.tip":
+    "Verwalten Sie bestehende Benutzer, Sicherheitsrichtlinien, Serverzugriffe, aktive Sitzungen und Zugangsdaten-Resets.",
+  "account.mfa.tip":
+    "Fügen Sie eine oder mehrere TOTP-Authenticator-Apps (6-stellige Codes) zum Schutz Ihres Kontos hinzu.",
+  "account.oidc.tip":
+    "Verknüpfen Sie Ihr Sweeparr-Konto mit Ihrem konfigurierten OpenID-Connect-Anbieter für Single Sign-On.",
   "account.oidc_heading": "OIDC / Single Sign-On",
   "account.oidc_link_btn": "Mit OIDC verknüpfen",
   "account.oidc_linked": "Verknüpft",
-  "account.oidc_linked_desc": "Ihr Konto ist mit einer OIDC-Identität verknüpft. Wenden Sie sich zum Trennen an einen Administrator.",
+  "account.oidc_linked_desc":
+    "Ihr Konto ist mit einer OIDC-Identität verknüpft. Wenden Sie sich zum Trennen an einen Administrator.",
   "account.oidc_linked_ok": "Konto erfolgreich mit OIDC verknüpft",
-  "account.oidc_unlinked_desc": "Verknüpfen Sie Ihr aktuelles Konto mit OIDC, um Single Sign-On ohne doppeltes Benutzerkonto zu nutzen.",
-  "account.passkeys.tip": "Registrieren Sie Sicherheitsschlüssel oder Geräte-Authentifikatoren (Touch ID, Windows Hello, Face ID) für Phishing-resistente Anmeldung.",
+  "account.oidc_unlinked_desc":
+    "Verknüpfen Sie Ihr aktuelles Konto mit OIDC, um Single Sign-On ohne doppeltes Benutzerkonto zu nutzen.",
+  "account.passkeys.tip":
+    "Registrieren Sie Sicherheitsschlüssel oder Geräte-Authentifikatoren (Touch ID, Windows Hello, Face ID) für Phishing-resistente Anmeldung.",
   "account.policy_notice_title": "Sicherheitsanforderung",
-  "account.policy_require_both": "Ihr Administrator verlangt sowohl MFA als auch einen Passkey für Ihr Konto. Bitte richten Sie beides unten ein.",
-  "account.policy_require_mfa": "Ihr Administrator verlangt MFA für Ihr Konto. Bitte richten Sie unten eine Authenticator-App ein.",
-  "account.policy_require_passkey": "Ihr Administrator verlangt einen Passkey für Ihr Konto. Bitte registrieren Sie unten einen Passkey.",
+  "account.policy_require_both":
+    "Ihr Administrator verlangt sowohl MFA als auch einen Passkey für Ihr Konto. Bitte richten Sie beides unten ein.",
+  "account.policy_require_mfa":
+    "Ihr Administrator verlangt MFA für Ihr Konto. Bitte richten Sie unten eine Authenticator-App ein.",
+  "account.policy_require_passkey":
+    "Ihr Administrator verlangt einen Passkey für Ihr Konto. Bitte registrieren Sie unten einen Passkey.",
   "arr.file_many": "Dateien",
   "arr.file_one": "Datei",
   "arr.flush_now": "Jetzt ausführen",
   "arr.flushed_toast": "Ausstehende Arr-Trigger sofort ausgelöst",
-  "arr.pending.tip": "Zusammengefasste Sonarr-/Radarr-/Lidarr-Importe warten auf das Entprellungsfenster, bevor ein gezielter Plex-Ordner-Refresh und die automatische Fähigkeitsanalyse starten.",
+  "arr.pending.tip":
+    "Zusammengefasste Sonarr-/Radarr-/Lidarr-Importe warten auf das Entprellungsfenster, bevor ein gezielter Plex-Ordner-Refresh und die automatische Fähigkeitsanalyse starten.",
   "arr.pending_heading": "Eingehende Arr-Auto-Scans",
   "arr.state_debouncing": "Sammeln",
   "arr.state_refreshing": "Plex wird aktualisiert…",
@@ -252,7 +296,8 @@ export const de: Record<string, string> = {
   "auth.demo": "Demomodus · Beispieldaten",
   "auth.demo_fill": "Demo-Zugangsdaten verwenden",
   "auth.display_name": "Anzeigename",
-  "auth.force_pw_desc": "Ein Administrator verlangt, dass Sie für „{{username}}“ vor dem Fortfahren ein neues Passwort festlegen.",
+  "auth.force_pw_desc":
+    "Ein Administrator verlangt, dass Sie für „{{username}}“ vor dem Fortfahren ein neues Passwort festlegen.",
   "auth.force_pw_title": "Passwortänderung erforderlich",
   "auth.mfa_code": "Authenticator-Code",
   "auth.mfa_subtitle": "Geben Sie den 6-stelligen Code aus Ihrer Authenticator-App ein",
@@ -260,11 +305,13 @@ export const de: Record<string, string> = {
   "auth.optional": "Optional",
   "auth.or": "oder",
   "auth.password": "Passwort",
-  "auth.password_hint": "Verwenden Sie mindestens {{min}} Zeichen mit Groß- und Kleinbuchstaben, Ziffern oder Sonderzeichen.",
+  "auth.password_hint":
+    "Verwenden Sie mindestens {{min}} Zeichen mit Groß- und Kleinbuchstaben, Ziffern oder Sonderzeichen.",
   "auth.password_min8": "Passwort (mind. 10 Zeichen)",
   "auth.pw_mismatch": "Die Passwörter stimmen nicht überein.",
   "auth.remember_me": "Auf diesem Gerät angemeldet bleiben",
-  "auth.setup_passkey_desc": "Registrieren Sie jetzt einen Passkey und deaktivieren Sie bei Bedarf die Passwort-Anmeldung.",
+  "auth.setup_passkey_desc":
+    "Registrieren Sie jetzt einen Passkey und deaktivieren Sie bei Bedarf die Passwort-Anmeldung.",
   "auth.setup_passkey_title": "Optionale Passkey-Einrichtung",
   "auth.setup_skip_btn": "Überspringen & zu Sweeparr wechseln",
   "auth.setup_subtitle": "Erstes Administratorkonto erstellen",
@@ -277,20 +324,23 @@ export const de: Record<string, string> = {
   "auth.verify_code": "Code bestätigen",
   "brand.title": "Sweeparr",
   "cap.ads": "Werbemarker",
-  "cap.ads.tip": "Beobachtung / DVR: Werbeunterbrechungs-Marker für Live-TV- & DVR-Aufnahmen (erfordert Plex Pass und einen eingerichteten DVR-Tuner; in regulären Film- und Serien-Mediatheken standardmäßig deaktiviert).",
+  "cap.ads.tip":
+    "Beobachtung / DVR: Werbeunterbrechungs-Marker für Live-TV- & DVR-Aufnahmen (erfordert Plex Pass und einen eingerichteten DVR-Tuner; in regulären Film- und Serien-Mediatheken standardmäßig deaktiviert).",
   "cap.all_complete": "Alle zutreffenden Fähigkeiten vollständig",
   "cap.chapters": "Kapitelvorschaubilder",
   "cap.chapters.tip": "Aktionsfähig: Erzeugt Kapitelmarker und Vorschaubilder für Videodateien.",
   "cap.credits": "Abspann-Marker",
   "cap.credits.tip": "Aktionsfähig: Erkennt Abspann-Abschnitte bei Filmen und Episoden.",
   "cap.deep_analysis": "Tiefenanalyse",
-  "cap.deep_analysis.tip": "Nur Beobachtung: Analyse von Bitratenspitzen und Bandbreitenbedarf während der geplanten Serverwartung.",
+  "cap.deep_analysis.tip":
+    "Nur Beobachtung: Analyse von Bitratenspitzen und Bandbreitenbedarf während der geplanten Serverwartung.",
   "cap.done": "fertig",
   "cap.intro": "Intro-Marker",
   "cap.intro.tip": "Aktionsfähig: Erkennt Serien-Intros, damit Player „Intro überspringen“ anbieten können.",
   "cap.left": "offen",
   "cap.loudness": "Audio-Lautheit",
-  "cap.loudness.tip": "Aktionsfähig: Misst Lautheit, Verstärkung und Spitzenpegel von Audiospuren für den Lautstärkeausgleich bei Filmen, Episoden und Musiktiteln.",
+  "cap.loudness.tip":
+    "Aktionsfähig: Misst Lautheit, Verstärkung und Spitzenpegel von Audiospuren für den Lautstärkeausgleich bei Filmen, Episoden und Musiktiteln.",
   "cap.previews": "Videovorschauen",
   "cap.previews.tip": "Beobachtung: Vorschaubilder für die Zeitleiste (BIF-Indizes).",
   "cap.sonic": "Sonic-Analyse",
@@ -299,47 +349,65 @@ export const de: Record<string, string> = {
   "cap.voice": "Sprachaktivität",
   "cap.voice.tip": "Aktionsfähig: Erkennt Sprach- und Dialogabschnitte in Video-Audiospuren.",
   "common.cancel": "Abbrechen",
-  "confirm.cleanup_msg": "Protokoll- und Verlaufseinträge, die älter als die konfigurierte Aufbewahrungsdauer sind, jetzt löschen?",
+  "confirm.cleanup_msg":
+    "Protokoll- und Verlaufseinträge, die älter als die konfigurierte Aufbewahrungsdauer sind, jetzt löschen?",
   "confirm.cleanup_title": "Aufbewahrungsbereinigung ausführen",
-  "confirm.clear_blocklist_msg": "Alle blockierten Elemente auf diesem Server wieder freigeben, damit sie erneut gescannt werden können?",
+  "confirm.clear_blocklist_msg":
+    "Alle blockierten Elemente auf diesem Server wieder freigeben, damit sie erneut gescannt werden können?",
   "confirm.clear_blocklist_title": "Blockliste leeren",
-  "confirm.clear_history_msg": "Alle aufgezeichneten Scan-Verlaufseinträge für diesen Server löschen? Dies kann nicht rückgängig gemacht werden.",
+  "confirm.clear_history_msg":
+    "Alle aufgezeichneten Scan-Verlaufseinträge für diesen Server löschen? Dies kann nicht rückgängig gemacht werden.",
   "confirm.clear_history_title": "Scan-Verlauf leeren",
   "confirm.clear_logs_msg": "Alle Aktivitätsprotokolle für diesen Server dauerhaft löschen?",
   "confirm.clear_logs_title": "Aktivitätsprotokolle leeren",
   "confirm.confirm_btn": "Bestätigen",
   "confirm.delete_mfa_msg": "Möchten Sie diesen Authenticator-Schlüssel wirklich von Ihrem Konto entfernen?",
   "confirm.delete_mfa_title": "Authenticator-Schlüssel entfernen?",
-  "confirm.delete_passkey_msg": "Möchten Sie diesen Passkey wirklich entfernen? Sie können sich damit nicht mehr anmelden.",
+  "confirm.delete_passkey_msg":
+    "Möchten Sie diesen Passkey wirklich entfernen? Sie können sich damit nicht mehr anmelden.",
   "confirm.delete_passkey_title": "Passkey entfernen?",
-  "confirm.delete_user_msg": "Möchten Sie den Benutzer „{{username}}“ dauerhaft löschen? Diese Aktion kann nicht rückgängig gemacht werden.",
+  "confirm.delete_user_msg":
+    "Möchten Sie den Benutzer „{{username}}“ dauerhaft löschen? Diese Aktion kann nicht rückgängig gemacht werden.",
   "confirm.delete_user_title": "Benutzer löschen?",
-  "confirm.ignore_msg": "Möchten Sie den aktiven Scan stoppen und diesen Eintrag auf die Sperrliste setzen, damit er künftig übersprungen wird?",
+  "confirm.ignore_msg":
+    "Möchten Sie den aktiven Scan stoppen und diesen Eintrag auf die Sperrliste setzen, damit er künftig übersprungen wird?",
   "confirm.ignore_title": "Aktuellen Eintrag sperren?",
   "confirm.interrupt_btn": "Aufgaben unterbrechen",
-  "confirm.interrupt_msg": "Möchten Sie alle derzeit laufenden abbrechbaren Analyseaufgaben auf dem Medienserver abbrechen?",
+  "confirm.interrupt_msg":
+    "Möchten Sie alle derzeit laufenden abbrechbaren Analyseaufgaben auf dem Medienserver abbrechen?",
   "confirm.interrupt_title": "Aktive Aufgaben unterbrechen?",
-  "confirm.retry_all_msg": "Wiederholungszähler zurücksetzen und alle fehlgeschlagenen oder wartenden Elemente erneut einreihen?",
+  "confirm.retry_all_msg":
+    "Wiederholungszähler zurücksetzen und alle fehlgeschlagenen oder wartenden Elemente erneut einreihen?",
   "confirm.retry_all_title": "Alle fehlgeschlagenen Elemente wiederholen",
-  "confirm.revoke_key_msg": "API-Schlüssel „{{name}}“ widerrufen? Alle Integrationen mit diesem Schlüssel verlieren sofort den Zugriff.",
+  "confirm.revoke_key_msg":
+    "API-Schlüssel „{{name}}“ widerrufen? Alle Integrationen mit diesem Schlüssel verlieren sofort den Zugriff.",
   "confirm.revoke_key_title": "API-Schlüssel widerrufen",
-  "confirm.scan_all_msg": "Möchten Sie alle unvollständigen Einträge in allen aktivierten Mediatheken priorisieren und sofort fortsetzen?",
+  "confirm.scan_all_msg":
+    "Möchten Sie alle unvollständigen Einträge in allen aktivierten Mediatheken priorisieren und sofort fortsetzen?",
   "confirm.scan_all_title": "Alle Mediatheken scannen?",
-  "confirm.scan_lib_msg": "Möchten Sie alle unvollständigen Einträge in „{{library}}“ priorisieren und sofort fortsetzen?",
+  "confirm.scan_lib_msg":
+    "Möchten Sie alle unvollständigen Einträge in „{{library}}“ priorisieren und sofort fortsetzen?",
   "confirm.scan_lib_title": "{{library}} scannen?",
-  "confirm.skip_msg": "Möchten Sie alle laufenden abbrechbaren Analyseaufgaben stoppen und sofort zum nächsten Eintrag wechseln?",
+  "confirm.skip_msg":
+    "Möchten Sie alle laufenden abbrechbaren Analyseaufgaben stoppen und sofort zum nächsten Eintrag wechseln?",
   "confirm.skip_title": "Aktuellen Scan überspringen?",
   "confirm.unsaved_leave": "Verwerfen & verlassen",
-  "confirm.unsaved_msg": "Sie haben ungespeicherte Änderungen. Möchten Sie diese Seite verlassen und Ihre Änderungen verwerfen?",
+  "confirm.unsaved_msg":
+    "Sie haben ungespeicherte Änderungen. Möchten Sie diese Seite verlassen und Ihre Änderungen verwerfen?",
   "confirm.unsaved_title": "Ungespeicherte Einstellungen",
-  "docs.arr_webhook.tip": "Fasst komplette Staffel- oder Album-Importe pro Ordner zusammen, aktualisiert gezielt nur diesen Ordner in Plex (z. B. wie Autoscan/Autopulse) und reiht die Analyse ein.",
-  "docs.auth.tip": "Alle Endpunkte außer /healthz erfordern eine Authentifizierung per Sitzungs-Cookie, X-Api-Key, Authorization: Bearer oder ?api_key= bei Webhooks.",
-  "docs.endpoints.tip": "Interaktive Liste der REST-v1-Endpunkte direkt aus /api/openapi.json. Klicken Sie auf eine Zeile für Details und ein cURL-Beispiel.",
+  "docs.arr_webhook.tip":
+    "Fasst komplette Staffel- oder Album-Importe pro Ordner zusammen, aktualisiert gezielt nur diesen Ordner in Plex (z. B. wie Autoscan/Autopulse) und reiht die Analyse ein.",
+  "docs.auth.tip":
+    "Alle Endpunkte außer /healthz erfordern eine Authentifizierung per Sitzungs-Cookie, X-Api-Key, Authorization: Bearer oder ?api_key= bei Webhooks.",
+  "docs.endpoints.tip":
+    "Interaktive Liste der REST-v1-Endpunkte direkt aus /api/openapi.json. Klicken Sie auf eine Zeile für Details und ein cURL-Beispiel.",
   "docs.endpoints_heading": "REST-Endpunkte",
   "docs.openapi_btn": "OpenAPI JSON",
-  "docs.plex_webhook.tip": "Empfängt Plex-Ereignisse (library.new), damit Sweeparr neu hinzugefügte Medien sofort nach dem Import analysiert.",
+  "docs.plex_webhook.tip":
+    "Empfängt Plex-Ereignisse (library.new), damit Sweeparr neu hinzugefügte Medien sofort nach dem Import analysiert.",
   "docs.subtitle": "Geschützte Multi-Server-REST- & Webhook-API mit OpenAPI-3.0.3-Spezifikation.",
-  "docs.sync_api.tip": "Löst einen Delta- oder vollständigen Katalog-Abgleich für den gewählten Server über einen API-Schlüssel mit dem Scope „scan“ aus.",
+  "docs.sync_api.tip":
+    "Löst einen Delta- oder vollständigen Katalog-Abgleich für den gewählten Server über einen API-Schlüssel mit dem Scope „scan“ aus.",
   "docs.title": "API-Dokumentation",
   "error.conn_title": "Verbindungsfehler",
   "error.no_servers": "Ihrem Konto sind keine zugänglichen Medienserver zugewiesen.",
@@ -385,7 +453,8 @@ export const de: Record<string, string> = {
   "explorer.skip_selected": "Auswahl sperren",
   "explorer.statuses": "Status",
   "explorer.unskip": "Entsperren",
-  "explorer.view_tip.text": "Die flache Ansicht zeigt jeden Film, jede Episode und jeden Titel einzeln. Die gruppierte Ansicht fasst Episoden nach Serie & Staffel, Titel nach Künstler & Album und Filme in Plex-Sammlungen nach Sammlung zusammen (einzelne Filme ohne Sammlung bleiben einzeln gelistet).",
+  "explorer.view_tip.text":
+    "Die flache Ansicht zeigt jeden Film, jede Episode und jeden Titel einzeln. Die gruppierte Ansicht fasst Episoden nach Serie & Staffel, Titel nach Künstler & Album und Filme in Plex-Sammlungen nach Sammlung zusammen (einzelne Filme ohne Sammlung bleiben einzeln gelistet).",
   "explorer.view_tip.title": "Flache vs. gruppierte Ansicht",
   "filter.all": "Alle",
   "filter.clear": "Leeren",
@@ -408,7 +477,8 @@ export const de: Record<string, string> = {
   "logs.col_level": "Protokollstufe",
   "logs.col_time": "Zeitpunkt",
   "logs.col_user": "Benutzer",
-  "logs.entries.tip": "Live-Ereignisse für Scans, Katalog-Syncs, Webhooks, Budgetgrenzen und Konfigurationsänderungen. Aufbewahrung unter Einstellungen konfigurierbar.",
+  "logs.entries.tip":
+    "Live-Ereignisse für Scans, Katalog-Syncs, Webhooks, Budgetgrenzen und Konfigurationsänderungen. Aufbewahrung unter Einstellungen konfigurierbar.",
   "logs.entries_heading": "Protokolleinträge ({{count}})",
   "logs.no_events": "Keine passenden Protokolleinträge.",
   "logs.refresh": "Aktualisieren",
@@ -429,7 +499,8 @@ export const de: Record<string, string> = {
   "modal.streams_transcode_yes": "Ja (Transkodierung)",
   "modal.streams_video": "Video",
   "modal.sync_delta": "Delta-Synchronisierung (Schnell)",
-  "modal.sync_desc": "Die Delta-Synchronisierung prüft neue oder geänderte Einträge (schnell). Die vollständige Neuindizierung prüft alle Streams, Kapitel und Marker erneut.",
+  "modal.sync_desc":
+    "Die Delta-Synchronisierung prüft neue oder geänderte Einträge (schnell). Die vollständige Neuindizierung prüft alle Streams, Kapitel und Marker erneut.",
   "modal.sync_full": "Vollständige Neuindizierung",
   "modal.sync_title": "Medienkatalog synchronisieren",
   "nav.access": "Zugriff",
@@ -437,7 +508,8 @@ export const de: Record<string, string> = {
   "nav.docs": "API-Dokumentation",
   "nav.logs": "Protokolle",
   "nav.uploads": "Übertragungen",
-  "upload.help": "Dateien aus konfigurierten lokalen Pfaden werden nach bestätigter Plex-Analyse zum Upload eingereiht.",
+  "upload.help":
+    "Dateien aus konfigurierten lokalen Pfaden werden nach bestätigter Plex-Analyse zum Upload eingereiht.",
   "upload.history": "Nur abgeschlossene",
   "upload.history_link": "Upload-Verlauf",
   "upload.demo": "Diese Demo verwendet Beispieldaten und kontaktiert kein externes Ziel.",
@@ -477,10 +549,12 @@ export const de: Record<string, string> = {
   "overview.all_libraries": "Alle Mediatheken",
   "overview.clear": "Leeren",
   "overview.complete_summary": "{{complete}} / {{total}} vollständig",
-  "overview.completeness.tip": "Ein Eintrag gilt als vollständig, sobald alle aktivierten aktionsfähigen Fähigkeiten für dessen Medientyp (Audio-Lautheit, Sprachaktivität, Kapitel, Intro, Abspann) analysiert wurden. Beobachtungsmetriken (Tiefenanalyse, Videovorschauen, Sonic-Analyse) werden je Medientyp erfasst, blockieren aber nicht den Abschluss.",
+  "overview.completeness.tip":
+    "Ein Eintrag gilt als vollständig, sobald alle aktivierten aktionsfähigen Fähigkeiten für dessen Medientyp (Audio-Lautheit, Sprachaktivität, Kapitel, Intro, Abspann) analysiert wurden. Beobachtungsmetriken (Tiefenanalyse, Videovorschauen, Sonic-Analyse) werden je Medientyp erfasst, blockieren aber nicht den Abschluss.",
   "overview.completeness.title": "Berechnung der Vollständigkeit",
   "overview.drive_budget": "Gleitendes Laufwerksbudget",
-  "overview.drive_budget.tip": "Begrenzt die gelesene Mediendatenmenge im konfigurierten Zeitfenster, damit die Hintergrundanalyse weder lokale Laufwerke noch Cloud-Speicher überlastet.",
+  "overview.drive_budget.tip":
+    "Begrenzt die gelesene Mediendatenmenge im konfigurierten Zeitfenster, damit die Hintergrundanalyse weder lokale Laufwerke noch Cloud-Speicher überlastet.",
   "overview.error_many": "{{count}} Fehler",
   "overview.error_one": "{{count}} Fehler",
   "overview.hours_count": "{{count}} Stunden",
@@ -488,9 +562,12 @@ export const de: Record<string, string> = {
   "overview.indefinitely": "Unbegrenzt",
   "overview.indexing_lib": "{{library}} wird indiziert…",
   "overview.interrupt": "Unterbrechen",
-  "overview.lib_tip.episode": "Serienmediathek: Prüft Audio-Lautheit, Sprachaktivität, Kapitel, Intro-Marker und Abspann-Marker für Episoden.",
-  "overview.lib_tip.movie": "Filmmediathek: Prüft Audio-Lautheit, Sprachaktivität, Kapitel und Abspann-Marker für Filme (serienexklusive Intro-Marker und musikexklusive Sonic-Analyse werden ausgeschlossen).",
-  "overview.lib_tip.track": "Musikmediathek: Prüft Audio-Lautheit und erfasst die Sonic-Analyse für Musiktitel. Reine Videofähigkeiten (Kapitel, Intros, Abspann, Videovorschauen, Tiefenanalyse) werden ausgeschlossen.",
+  "overview.lib_tip.episode":
+    "Serienmediathek: Prüft Audio-Lautheit, Sprachaktivität, Kapitel, Intro-Marker und Abspann-Marker für Episoden.",
+  "overview.lib_tip.movie":
+    "Filmmediathek: Prüft Audio-Lautheit, Sprachaktivität, Kapitel und Abspann-Marker für Filme (serienexklusive Intro-Marker und musikexklusive Sonic-Analyse werden ausgeschlossen).",
+  "overview.lib_tip.track":
+    "Musikmediathek: Prüft Audio-Lautheit und erfasst die Sonic-Analyse für Musiktitel. Reine Videofähigkeiten (Kapitel, Intros, Abspann, Videovorschauen, Tiefenanalyse) werden ausgeschlossen.",
   "overview.minutes_count": "{{count}} Minuten",
   "overview.no_errors": "Keine Fehler",
   "overview.pause": "Pausieren",
@@ -531,7 +608,8 @@ export const de: Record<string, string> = {
   "queue.active_heading": "Wird gerade gescannt",
   "queue.auto_empty": "Alles erledigt.",
   "queue.auto_heading": "Automatische nächste Einträge ({{count}})",
-  "queue.blocklist.tip": "Einträge, die vom automatischen Scannen ausgeschlossen sind. Heben Sie die Sperre auf, um sie wieder einzubeziehen.",
+  "queue.blocklist.tip":
+    "Einträge, die vom automatischen Scannen ausgeschlossen sind. Heben Sie die Sperre auf, um sie wieder einzubeziehen.",
   "queue.blocklist_empty": "Keine gesperrten Einträge.",
   "queue.blocklist_heading": "Sperrliste ({{count}})",
   "queue.clear_blocklist": "Sperrliste leeren",
@@ -546,7 +624,8 @@ export const de: Record<string, string> = {
   "queue.col_missing_error": "Fehlend / Fehler",
   "queue.col_source": "Quelle",
   "queue.currently_scanning": "Wird gerade gescannt",
-  "queue.history.tip": "Letzte Scan-Ergebnisse mit neu hinzugefügten (+), noch fehlenden (−) Funktionen oder Fehlern. Nach Status oder Info filterbar.",
+  "queue.history.tip":
+    "Letzte Scan-Ergebnisse mit neu hinzugefügten (+), noch fehlenden (−) Funktionen oder Fehlern. Nach Status oder Info filterbar.",
   "queue.history_column_down": "{{column}} nach unten",
   "queue.history_column_up": "{{column}} nach oben",
   "queue.history_columns": "Spalten",
@@ -558,7 +637,8 @@ export const de: Record<string, string> = {
   "queue.info_all_verified": "Alles geprüft",
   "queue.info_error": "Fehler",
   "queue.info_missing": "Fehlend",
-  "queue.list.tip": "Anstehende Scan-Warteschlange. Ziehen Sie Zeilen zum Umsortieren, nutzen Sie „Ganz nach oben“ oder sperren Sie Einträge.",
+  "queue.list.tip":
+    "Anstehende Scan-Warteschlange. Ziehen Sie Zeilen zum Umsortieren, nutzen Sie „Ganz nach oben“ oder sperren Sie Einträge.",
   "queue.move_to_top": "Ganz nach oben",
   "queue.no_active": "Derzeit wird kein Eintrag aktiv gescannt.",
   "queue.no_priority": "Keine manuell priorisierten Einträge.",
@@ -568,7 +648,8 @@ export const de: Record<string, string> = {
   "queue.retry_all_failed": "Alle fehlgeschlagenen wiederholen",
   "queue.retry_missing": "Nach der Prüfung fehlen weiterhin Funktionen.",
   "queue.source_system": "System",
-  "queue.subtitle": "Prüfen Sie den aktiven Scan, ordnen Sie die Prioritäts-Warteschlange per Ziehen neu an und sehen Sie Verlauf sowie Sperrliste ein.",
+  "queue.subtitle":
+    "Prüfen Sie den aktiven Scan, ordnen Sie die Prioritäts-Warteschlange per Ziehen neu an und sehen Sie Verlauf sowie Sperrliste ein.",
   "queue.tab_blocklist": "Sperrliste",
   "queue.tab_history": "Verlauf",
   "queue.tab_queue": "Warteschlange",
@@ -585,9 +666,11 @@ export const de: Record<string, string> = {
   "security.create_user": "Benutzer erstellen",
   "security.current_pw": "Aktuelles Passwort",
   "security.last_passkey_help": "Dies ist dein letzter nutzbarer Passkey. Füge vor dem Löschen einen weiteren hinzu.",
-  "security.last_mfa_help": "Dies ist dein letzter erforderlicher Authenticator. Füge vor dem Löschen einen weiteren hinzu.",
+  "security.last_mfa_help":
+    "Dies ist dein letzter erforderlicher Authenticator. Füge vor dem Löschen einen weiteren hinzu.",
   "security.password_saved": "Passwort gespeichert. Melde dich erneut an.",
-  "security.disable_pw_msg": "Sie können sich dann nur noch mit einem registrierten Passkey oder per OIDC anmelden. Stellen Sie sicher, dass Sie Zugriff auf mindestens einen Passkey haben.",
+  "security.disable_pw_msg":
+    "Sie können sich dann nur noch mit einem registrierten Passkey oder per OIDC anmelden. Stellen Sie sicher, dass Sie Zugriff auf mindestens einen Passkey haben.",
   "security.mfa_confirm_btn": "Bestätigen & aktivieren",
   "security.mfa_disable_btn": "MFA deaktivieren",
   "security.mfa_disable_placeholder": "6-stelliger Code zum Deaktivieren",
@@ -616,16 +699,19 @@ export const de: Record<string, string> = {
   "settings.accent_amber": "Bernstein",
   "settings.accent_blue": "Blau",
   "settings.accent_color": "Akzentfarbe",
-  "settings.accent_color.tip": "Wählen Sie die Akzentfarbe für primäre Aktionen, Auswahlen und aktive Markierungen im hellen und dunklen Design.",
+  "settings.accent_color.tip":
+    "Wählen Sie die Akzentfarbe für primäre Aktionen, Auswahlen und aktive Markierungen im hellen und dunklen Design.",
   "settings.accent_emerald": "Smaragd",
   "settings.accent_orange": "Orange",
   "settings.accent_rose": "Rose",
   "settings.accent_violet": "Violett",
   "settings.add_mapping": "Zuordnung hinzufügen",
   "settings.arr_autoscan_enabled": "Arr-Auto-Scan aktivieren",
-  "settings.arr_autoscan_enabled.tip": "Löst bei Sonarr-/Radarr-/Lidarr-Webhooks einen gezielten Plex-Ordner-Scan aus (z. B. wie Autoscan/Autopulse) und reiht neu erkannte Elemente automatisch zur Analyse ein.",
+  "settings.arr_autoscan_enabled.tip":
+    "Löst bei Sonarr-/Radarr-/Lidarr-Webhooks einen gezielten Plex-Ordner-Scan aus (z. B. wie Autoscan/Autopulse) und reiht neu erkannte Elemente automatisch zur Analyse ein.",
   "settings.arr_path_mappings": "Arr → Plex Pfadzuordnungen",
-  "settings.arr_path_mappings.tip": "Übersetzt von Sonarr/Radarr/Lidarr gemeldete Pfade in die Bibliothekspfade von Plex.",
+  "settings.arr_path_mappings.tip":
+    "Übersetzt von Sonarr/Radarr/Lidarr gemeldete Pfade in die Bibliothekspfade von Plex.",
   "settings.arr_path_placeholder": "Arr-Pfad (z. B. /data/tv)",
   "settings.behavior_debug": "Scan-Verhalten",
   "settings.behavior_safety": "Verhalten & Sicherheit",
@@ -634,113 +720,146 @@ export const de: Record<string, string> = {
   "settings.budget_window.tip": "Zeitfenster in Stunden, über das das Übertragungsbudget berechnet wird.",
   "settings.bulk_page_size": "Abruf-Seitengröße (50–500)",
   "settings.bulk_page_size.tip": "Anzahl der Metadateneinträge pro API-Anfrage während der Katalog-Indizierung.",
-  "settings.cap_disabled_server": "In den Mediathek-Einstellungen des Medienservers deaktiviert. Aktivieren Sie diese Funktion zuerst auf dem Server, damit Sweeparr sie analysieren oder zählen kann.",
+  "settings.cap_disabled_server":
+    "In den Mediathek-Einstellungen des Medienservers deaktiviert. Aktivieren Sie diese Funktion zuerst auf dem Server, damit Sweeparr sie analysieren oder zählen kann.",
   "settings.cap_recorded_only": "Nur Aufnahmen",
-  "settings.cap_recorded_only.tip": "Auf dem Medienserver nur für aufgenommene/DVR-Inhalte aktiviert. Sweeparr zählt und analysiert für diese Funktion ausschließlich Aufnahmen.",
+  "settings.cap_recorded_only.tip":
+    "Auf dem Medienserver nur für aufgenommene/DVR-Inhalte aktiviert. Sweeparr zählt und analysiert für diese Funktion ausschließlich Aufnahmen.",
   "settings.check_file_access": "Dateizugriff prüfen",
   "settings.check_path_placeholder": "Plex-Datei- oder Ordnerpfad testen…",
   "settings.check_server": "Server-Einstellungen prüfen",
-  "settings.check_server.tip": "Prüft geplante Aufgaben und Analyseeinstellungen des Medienservers auf Optionen, die Intro-, Abspann-, Lautheits- oder Kapitel-Erkennung behindern könnten.",
+  "settings.check_server.tip":
+    "Prüft geplante Aufgaben und Analyseeinstellungen des Medienservers auf Optionen, die Intro-, Abspann-, Lautheits- oder Kapitel-Erkennung behindern könnten.",
   "settings.check_server_title": "Server-Wartungs- & Analyseeinstellungen",
   "settings.circuit_breaker": "Fehler-Schwellenwert (Circuit Breaker)",
-  "settings.circuit_breaker.tip": "Anzahl aufeinanderfolgender Verbindungsfehler, nach der der Scanner automatisch pausiert.",
+  "settings.circuit_breaker.tip":
+    "Anzahl aufeinanderfolgender Verbindungsfehler, nach der der Scanner automatisch pausiert.",
   "settings.cleanup_done": "{{logs}} Protokoll(e) und {{history}} Verlaufseinträge bereinigt",
   "settings.cleanup_now": "Jetzt bereinigen",
   "settings.connected": "Verbunden",
   "settings.cooldown": "Pause zwischen Einträgen (Sekunden)",
-  "settings.cooldown.tip": "Wartezeit zwischen aufeinanderfolgenden Scans zur Reduzierung von CPU- und Festplattenlast.",
+  "settings.cooldown.tip":
+    "Wartezeit zwischen aufeinanderfolgenden Scans zur Reduzierung von CPU- und Festplattenlast.",
   "settings.datetime_locale": "Datumsformat",
   "settings.datetime_locale.tip": "Steuert die Datumsformatierung in Tabellen, Protokollen und im Verlauf.",
   "settings.default_page_size": "Standard-Seitengröße der Tabelle",
   "settings.default_page_size.tip": "Standardanzahl der pro Seite angezeigten Zeilen im Medien-Explorer.",
   "settings.delta_sync_interval": "Delta-Katalogaktualisierung (Minuten)",
-  "settings.delta_sync_interval.tip": "Neue und geänderte Katalogeinträge automatisch aktualisieren. 0 deaktiviert den Zeitplan; manuelle Aktualisierung und Webhooks bleiben verfügbar.",
-  "settings.discover.tip": "Fragt den Medienserver nach aktuellen Mediatheken ab und fügt neue Mediatheken mit aktivierten Standardfähigkeiten hinzu.",
-  "settings.discover_summary": "{{count}} Mediatheken auf dem Server gefunden (Einstellungen zum Übernehmen speichern):",
+  "settings.delta_sync_interval.tip":
+    "Neue und geänderte Katalogeinträge automatisch aktualisieren. 0 deaktiviert den Zeitplan; manuelle Aktualisierung und Webhooks bleiben verfügbar.",
+  "settings.discover.tip":
+    "Fragt den Medienserver nach aktuellen Mediatheken ab und fügt neue Mediatheken mit aktivierten Standardfähigkeiten hinzu.",
+  "settings.discover_summary":
+    "{{count}} Mediatheken auf dem Server gefunden (Einstellungen zum Übernehmen speichern):",
   "settings.discover_title": "Erkannte Mediatheken",
   "settings.drag_reorder": "Zum Sortieren ziehen",
   "settings.drive_budget_gib": "Laufwerksbudget (GiB)",
-  "settings.drive_budget_gib.tip": "Maximale gesamte Dateigröße (in GiB), die Sweeparr im gleitenden Zeitfenster analysieren darf, bevor automatisch pausiert wird.",
+  "settings.drive_budget_gib.tip":
+    "Maximale gesamte Dateigröße (in GiB), die Sweeparr im gleitenden Zeitfenster analysieren darf, bevor automatisch pausiert wird.",
   "settings.dry_run": "Testlauf-Modus (Aktionen protokollieren, ohne Analysen auszulösen)",
-  "settings.dry_run.tip": "Simuliert die Warteschlangenauswahl und protokolliert geplante Scans, ohne Anfragen an den Medienserver zu senden.",
+  "settings.dry_run.tip":
+    "Simuliert die Warteschlangenauswahl und protokolliert geplante Scans, ohne Anfragen an den Medienserver zu senden.",
   "settings.find_new_libs": "Mediatheken erkennen",
   "settings.full_sync_interval": "Vollständige Katalogaktualisierung (Stunden)",
-  "settings.full_sync_interval.tip": "Den gesamten Medienkatalog einschließlich entfernter Einträge aktualisieren. 0 deaktiviert den Zeitplan.",
+  "settings.full_sync_interval.tip":
+    "Den gesamten Medienkatalog einschließlich entfernter Einträge aktualisieren. 0 deaktiviert den Zeitplan.",
   "settings.history_retention_days": "Verlaufs-Aufbewahrung (Tage)",
   "settings.history_retention_days.tip": "Entfernt Scan-Verlaufseinträge automatisch nach Ablauf dieser Tage.",
   "settings.hold_active_files": "Aktive oder kürzlich geänderte Dateien zurückhalten",
-  "settings.hold_active_files.tip": "Überspringt Dateien, die gerade wiedergegeben oder noch geschrieben werden, und scannt sie erneut, sobald sie ruhen.",
+  "settings.hold_active_files.tip":
+    "Überspringt Dateien, die gerade wiedergegeben oder noch geschrieben werden, und scannt sie erneut, sobald sie ruhen.",
   "settings.hold_playing_items": "Laufende Wiedergaben zurückhalten",
-  "settings.hold_playing_items.tip": "Verschiebt das Scannen eines Elements, solange es aktiv auf Plex wiedergegeben wird.",
-  "settings.iac_banner_desc": "Medienserver, Mediatheken, Verhalten, Wiedergabeschutz sowie Wiederholungs- und Budgeteinstellungen werden über config.yaml gesteuert und sind hier schreibgeschützt. Sprache und Darstellung bleiben bearbeitbar.",
+  "settings.hold_playing_items.tip":
+    "Verschiebt das Scannen eines Elements, solange es aktiv auf Plex wiedergegeben wird.",
+  "settings.iac_banner_desc":
+    "Medienserver, Mediatheken, Verhalten, Wiedergabeschutz sowie Wiederholungs- und Budgeteinstellungen werden über config.yaml gesteuert und sind hier schreibgeschützt. Sprache und Darstellung bleiben bearbeitbar.",
   "settings.iac_banner_title": "Verwaltet durch config.yaml",
   "settings.language.tip": "Wählen Sie die Sprache der Benutzeroberfläche für Beschriftungen, Navigation und Hinweise.",
   "settings.libs_caps": "Mediatheken & Fähigkeiten",
   "settings.analysis_required": "Erforderlich",
   "settings.analysis_optional": "Optional",
   "settings.analysis_off": "Aus",
-  "settings.analysis_help": "Optionale Analysen werden einmal angefordert. Nach erneuter Plex-Prüfung dürfen fehlende Ergebnisse übersprungen werden. Erforderliche Ergebnisse müssen vor dem Transfer bestätigt sein.",
-  "settings.libs_caps.tip": "Ziehen Sie Mediatheken, um die Reihenfolge für die automatische Warteschlange festzulegen. Deaktivieren Sie eine Mediathek, um sie vom Hintergrundscan auszuschließen.",
+  "settings.analysis_help":
+    "Optionale Analysen werden einmal angefordert. Nach erneuter Plex-Prüfung dürfen fehlende Ergebnisse übersprungen werden. Erforderliche Ergebnisse müssen vor dem Transfer bestätigt sein.",
+  "settings.libs_caps.tip":
+    "Ziehen Sie Mediatheken, um die Reihenfolge für die automatische Warteschlange festzulegen. Deaktivieren Sie eine Mediathek, um sie vom Hintergrundscan auszuschließen.",
   "settings.local_path_placeholder": "Container-Pfad (z. B. /media)",
   "settings.localization_display": "Sprache & Darstellung",
   "settings.log_retention_days": "Protokoll-Aufbewahrung (Tage)",
   "settings.log_retention_days.tip": "Entfernt Protokolleinträge automatisch nach Ablauf dieser Tage.",
   "settings.max_attempts": "Maximale Versuche",
-  "settings.max_attempts.tip": "Maximale Anzahl von Scan-Versuchen für einen unvollständigen Eintrag, bevor er als „Fehlgeschlagen“ markiert wird.",
+  "settings.max_attempts.tip":
+    "Maximale Anzahl von Scan-Versuchen für einen unvollständigen Eintrag, bevor er als „Fehlgeschlagen“ markiert wird.",
   "settings.max_log_rows": "Maximale Protokolleinträge",
-  "settings.max_log_rows.tip": "Begrenzt die Anzahl gespeicherter Protokolleinträge pro Server, um SQLite kompakt zu halten.",
+  "settings.max_log_rows.tip":
+    "Begrenzt die Anzahl gespeicherter Protokolleinträge pro Server, um SQLite kompakt zu halten.",
   "settings.max_timeout": "Maximale Scan-Zeitüberschreitung (Minuten)",
   "settings.max_timeout.tip": "Maximale Wartezeit auf Hintergrund-Analyseaufgaben eines einzelnen Eintrags.",
   "settings.media_servers": "Medienserver ({{count}})",
-  "settings.media_servers.tip": "Verwalten Sie Plex-Medienserververbindungen, TLS-Überprüfung und Diagnosewerkzeuge direkt in der Weboberfläche.",
-  "settings.no_arr_path_mappings": "Keine Arr-Pfadzuordnungen konfiguriert. Webhook-Pfade werden direkt mit Plex-Pfaden abgeglichen.",
+  "settings.media_servers.tip":
+    "Verwalten Sie Plex-Medienserververbindungen, TLS-Überprüfung und Diagnosewerkzeuge direkt in der Weboberfläche.",
+  "settings.no_arr_path_mappings":
+    "Keine Arr-Pfadzuordnungen konfiguriert. Webhook-Pfade werden direkt mit Plex-Pfaden abgeglichen.",
   "settings.no_path_mappings": "Keine Pfadzuordnungen konfiguriert. Plex-Pfade werden direkt geprüft.",
   "settings.number_locale": "Zahlenformat",
   "settings.number_locale.tip": "Steuert Tausender- und Dezimaltrennzeichen in Zählern und Mediathek-Übersichten.",
   "settings.offline": "Offline",
   "settings.order_display": "Scan-Reihenfolge & Anzeige",
   "settings.order_strategy": "Scan-Reihenfolge",
-  "settings.order_strategy.tip": "Legt fest, welchen ausstehenden Eintrag der automatische Scanner auswählt, wenn die manuelle Prioritäts-Warteschlange leer ist.",
+  "settings.order_strategy.tip":
+    "Legt fest, welchen ausstehenden Eintrag der automatische Scanner auswählt, wenn die manuelle Prioritäts-Warteschlange leer ist.",
   "settings.path_accessible": "Zugänglich",
   "settings.path_inaccessible": "Nicht zugänglich",
   "settings.path_mappings": "Remote → Lokal Pfadzuordnungen",
-  "settings.path_mappings.tip": "Plex-Dateipfade für Uploads und Zugriffsprüfungen in eingebundene Pfade übersetzen. Scans benötigen keinen lokalen Dateizugriff.",
+  "settings.path_mappings.tip":
+    "Plex-Dateipfade für Uploads und Zugriffsprüfungen in eingebundene Pfade übersetzen. Scans benötigen keinen lokalen Dateizugriff.",
   "settings.pause_streams": "Automatisch pausieren, wenn aktive Streams den Schwellenwert erreichen",
-  "settings.pause_streams.tip": "Unterbricht Hintergrundscans bei aktiver Wiedergabe, damit es nicht zu Pufferungen kommt.",
+  "settings.pause_streams.tip":
+    "Unterbricht Hintergrundscans bei aktiver Wiedergabe, damit es nicht zu Pufferungen kommt.",
   "settings.pause_transcodes": "Nur bei aktiven Transkodierungen pausieren (Direct Play erlauben)",
-  "settings.pause_transcodes.tip": "Erlaubt Hintergrundscans während ressourcenschonender Direct-Play-Wiedergaben und pausiert nur bei aktiver Transkodierung.",
+  "settings.pause_transcodes.tip":
+    "Erlaubt Hintergrundscans während ressourcenschonender Direct-Play-Wiedergaben und pausiert nur bei aktiver Transkodierung.",
   "settings.playback_quiet": "Wiedergabeschutz & Ruhezeiten",
   "settings.plex_path_placeholder": "Plex-Pfad (z. B. /media/tv)",
   "settings.primary_server": "Primärer Server",
   "settings.quiet_enable": "Ruhezeiten aktivieren (Scans zur Hauptnutzungszeit pausieren)",
-  "settings.quiet_enable.tip": "Pausiert Hintergrundscans zwischen der konfigurierten Start- und Endstunde (lokale Serverzeit).",
+  "settings.quiet_enable.tip":
+    "Pausiert Hintergrundscans zwischen der konfigurierten Start- und Endstunde (lokale Serverzeit).",
   "settings.quiet_end": "Ende der Ruhezeit (Stunden, 0–23)",
   "settings.quiet_end.tip": "Tagesstunde (0–23), zu der die Ruhezeit endet.",
   "settings.quiet_start": "Beginn der Ruhezeit (Stunden, 0–23)",
   "settings.quiet_start.tip": "Tagesstunde (0–23), zu der die Ruhezeit beginnt.",
   "settings.remote_path_placeholder": "Plex-Pfad (z. B. /data/media)",
   "settings.respect_lib": "Mediathek-Einstellungen berücksichtigen (deaktivierte Funktionen überspringen)",
-  "settings.respect_lib.tip": "Liest die Einstellungen jeder Mediathek vom Medienserver und ignoriert dort deaktivierte Fähigkeiten.",
+  "settings.respect_lib.tip":
+    "Liest die Einstellungen jeder Mediathek vom Medienserver und ignoriert dort deaktivierte Fähigkeiten.",
   "settings.retention_heading": "Protokoll- & Verlaufsaufbewahrung",
   "settings.retries_indexing": "Wiederholungen, Zuverlässigkeit & Indizierung",
   "settings.retry_initial": "Anfängliche Wartezeit vor Wiederholung (Sekunden)",
-  "settings.retry_initial.tip": "Basis-Wartezeit nach einem unvollständigen Scan-Versuch (verdoppelt sich pro Versuch).",
+  "settings.retry_initial.tip":
+    "Basis-Wartezeit nach einem unvollständigen Scan-Versuch (verdoppelt sich pro Versuch).",
   "settings.retry_max": "Maximale Wartezeit vor Wiederholung (Sekunden)",
   "settings.retry_max.tip": "Obergrenze für die exponentielle Wartezeit zwischen Wiederholungsversuchen.",
   "settings.retry_policy": "Wiederholungsrichtlinie",
   "settings.rolling_window": "Gleitendes Zeitfenster (Stunden)",
-  "settings.rolling_window.tip": "Zeitraum, über den analysierte Datenmengen auf das Laufwerksbudget angerechnet werden.",
+  "settings.rolling_window.tip":
+    "Zeitraum, über den analysierte Datenmengen auf das Laufwerksbudget angerechnet werden.",
   "settings.save": "Einstellungen speichern",
   "settings.session_duration": "Sitzungsdauer (Stunden)",
-  "settings.session_duration.tip": "Maximale Dauer neuer Sitzungen. Bei dauerhafter Anmeldung bleibt das Cookie bis zum Ablauf gespeichert.",
+  "settings.session_duration.tip":
+    "Maximale Dauer neuer Sitzungen. Bei dauerhafter Anmeldung bleibt das Cookie bis zum Ablauf gespeichert.",
   "settings.session_ip_binding": "Sitzungs-IP-Bindung",
-  "settings.session_ip_binding.tip": "Bindet Browser-Sitzungen an die Client-IP-Adresse. Bei einem IP-Wechsel wird die Sitzung automatisch ungültig.",
+  "settings.session_ip_binding.tip":
+    "Bindet Browser-Sitzungen an die Client-IP-Adresse. Bei einem IP-Wechsel wird die Sitzung automatisch ungültig.",
   "settings.stream_threshold": "Stream-Schwellenwert für Pause",
-  "settings.stream_threshold.tip": "Mindestanzahl gleichzeitiger Streams (oder Transkodierungen), die eine automatische Pause auslöst.",
-  "settings.subtitle": "Konfigurieren Sie Medienserver, Mediathek-Priorität, Scan-Fähigkeiten, Taktung und Sicherheitsgrenzen.",
+  "settings.stream_threshold.tip":
+    "Mindestanzahl gleichzeitiger Streams (oder Transkodierungen), die eine automatische Pause auslöst.",
+  "settings.subtitle":
+    "Konfigurieren Sie Medienserver, Mediathek-Priorität, Scan-Fähigkeiten, Taktung und Sicherheitsgrenzen.",
   "settings.switch": "Wechseln",
   "settings.test_conn": "Verbindung testen",
-  "settings.test_conn.tip": "Prüft Netzwerkverbindung, Token-Authentifizierung und erreichbare Mediatheken auf dem Medienserver.",
+  "settings.test_conn.tip":
+    "Prüft Netzwerkverbindung, Token-Authentifizierung und erreichbare Mediatheken auf dem Medienserver.",
   "settings.test_conn_title": "Verbindungstest",
   "settings.theme": "Design",
   "settings.theme.tip": "Wählen Sie die Akzentfarbe und Oberflächengestaltung.",
@@ -750,7 +869,8 @@ export const de: Record<string, string> = {
   "settings.time_12h": "12-Stunden (2:30 PM)",
   "settings.time_24h": "24-Stunden (14:30)",
   "settings.time_format": "Zeitformat",
-  "settings.time_format.tip": "Wählen Sie zwischen 24-Stunden- und 12-Stunden-Anzeige (AM/PM) für Tabellen, Protokolle und Ruhezeiten.",
+  "settings.time_format.tip":
+    "Wählen Sie zwischen 24-Stunden- und 12-Stunden-Anzeige (AM/PM) für Tabellen, Protokolle und Ruhezeiten.",
   "settings.title": "Einstellungen",
   "settings.tls_internal": "Intern / Selbstsigniert",
   "settings.tls_verified": "Verifiziert",
@@ -759,7 +879,8 @@ export const de: Record<string, string> = {
   "settings.trig.ads": "Werbemarker (DVR)",
   "settings.trig.ads.tip": "Prüft Werbeunterbrechungs-Marker bei DVR-Aufnahmen.",
   "settings.trig.analyze": "Analyse (Sprache + Lautheit)",
-  "settings.trig.analyze.tip": "Fordert eine Medienanalyse für Audio- und Videostreams an, damit Sprachaktivität und Lautheit berechnet werden.",
+  "settings.trig.analyze.tip":
+    "Fordert eine Medienanalyse für Audio- und Videostreams an, damit Sprachaktivität und Lautheit berechnet werden.",
   "settings.trig.chapters": "Kapitelvorschaubilder",
   "settings.trig.chapters.tip": "Prüft Kapitelmarker und Kapitelvorschaubilder bei Videoeinträgen.",
   "settings.trig.intros": "Intro- & Abspann-Marker",
@@ -768,19 +889,26 @@ export const de: Record<string, string> = {
   "settings.trig.loudness.tip": "Prüft, ob Audiospuren Messwerte für Lautheit, Verstärkung und Spitzenpegel enthalten.",
   "settings.unsaved_badge": "Ungespeicherte Änderungen",
   "settings.update_check_enabled": "Nach Updates suchen",
-  "settings.update_check_enabled.tip": "Prüft alle 6 Stunden die GitHub-Releases (fabsau/sweeparr) und weist Administratoren auf neuere Versionen hin.",
-  "settings.update_check_offline.tip": "Die Update-Prüfung ist standardmäßig deaktiviert, damit Sweeparr keinerlei ausgehende Internetverbindungen herstellt.",
+  "settings.update_check_enabled.tip":
+    "Prüft alle 6 Stunden die GitHub-Releases (fabsau/sweeparr) und weist Administratoren auf neuere Versionen hin.",
+  "settings.update_check_offline.tip":
+    "Die Update-Prüfung ist standardmäßig deaktiviert, damit Sweeparr keinerlei ausgehende Internetverbindungen herstellt.",
   "settings.update_check_offline_badge": "Offline — Abgeschottet",
   "settings.webhook_debounce_seconds": "Staffel- / Album-Entprellung (Sekunden)",
-  "settings.webhook_debounce_seconds.tip": "Gleitendes Zeitfenster pro Ordner, damit komplette Staffeln oder Alben in einem einzigen Plex-Refresh zusammengefasst werden.",
+  "settings.webhook_debounce_seconds.tip":
+    "Gleitendes Zeitfenster pro Ordner, damit komplette Staffeln oder Alben in einem einzigen Plex-Refresh zusammengefasst werden.",
   "settings.webhook_hold_seconds": "Webhook-Verzögerung (Sekunden)",
-  "settings.webhook_hold_seconds.tip": "Mindestwartezeit nach Eingang eines Webhooks vor dem Scan, damit Importe oder Remuxes sauber abschließen können.",
+  "settings.webhook_hold_seconds.tip":
+    "Mindestwartezeit nach Eingang eines Webhooks vor dem Scan, damit Importe oder Remuxes sauber abschließen können.",
   "settings.webhook_max_wait_seconds": "Maximale Sammelzeit (Sekunden)",
-  "settings.webhook_max_wait_seconds.tip": "Maximale Wartezeit für laufende Importe, bevor ein Plex-Refresh erzwungen wird.",
+  "settings.webhook_max_wait_seconds.tip":
+    "Maximale Wartezeit für laufende Importe, bevor ein Plex-Refresh erzwungen wird.",
   "settings.webhook_pickup_wait_seconds": "Plex-Aufnahmezeit (Sekunden)",
-  "settings.webhook_pickup_wait_seconds.tip": "Wartezeit nach dem Plex-Ordner-Refresh, bevor Sweeparr die Bibliothek abgleicht und neue Elemente einreiht.",
+  "settings.webhook_pickup_wait_seconds.tip":
+    "Wartezeit nach dem Plex-Ordner-Refresh, bevor Sweeparr die Bibliothek abgleicht und neue Elemente einreiht.",
   "settings.webhook_prioritize_top": "Webhook-Einträge ganz oben einreihen",
-  "settings.webhook_prioritize_top.tip": "Setzt neu über Plex- oder Arr-Webhooks gemeldete Medien direkt hinter den laufenden Scan an den Anfang der Warteschlange.",
+  "settings.webhook_prioritize_top.tip":
+    "Setzt neu über Plex- oder Arr-Webhooks gemeldete Medien direkt hinter den laufenden Scan an den Anfang der Warteschlange.",
   "settings.webhooks_protection": "Webhooks & Schutz aktiver Dateien",
   "sidebar.active_server": "Aktiver Server",
   "sidebar.language": "Sprache",
@@ -841,24 +969,28 @@ export const de: Record<string, string> = {
   "updates.nightly": "Diese Instanz verwendet eine Testversion.",
   "updates.nightly_badge": "Nightly",
   "updates.no_notes": "Für diese Version gibt es keine Hinweise.",
-  "updates.offline_help": "Die Update-Prüfung ist aus. Aktivieren Sie sie, um die neueste stabile Version und die Hinweise von GitHub abzurufen.",
+  "updates.offline_help":
+    "Die Update-Prüfung ist aus. Aktivieren Sie sie, um die neueste stabile Version und die Hinweise von GitHub abzurufen.",
   "updates.refresh": "Aktualisieren",
   "updates.title": "Version und Updates",
   "access.key_created": "Erstellt",
   "access.key_last_used": "Zuletzt verwendet",
   "access.key_never_used": "Noch nie verwendet",
   "access.revoke_session": "Sitzung beenden",
-  "modal.streams_offline": "Der Plex-Server ist nicht erreichbar. Streaminformationen erscheinen wieder, sobald die Verbindung hergestellt ist.",
+  "modal.streams_offline":
+    "Der Plex-Server ist nicht erreichbar. Streaminformationen erscheinen wieder, sobald die Verbindung hergestellt ist.",
   "updates.stable_badge": "Stabil",
   "upload.action_done": "Übertragungsaktion abgeschlossen",
   "settings.plex_edit": "Verbindung bearbeiten",
   "settings.plex_verify_tls": "TLS-Zertifikat prüfen",
-  "settings.plex_verify_tls.tip": "Für HTTPS aktiviert lassen. Nur bei einem vertrauenswürdigen Server mit selbstsigniertem Zertifikat deaktivieren.",
+  "settings.plex_verify_tls.tip":
+    "Für HTTPS aktiviert lassen. Nur bei einem vertrauenswürdigen Server mit selbstsigniertem Zertifikat deaktivieren.",
   "settings.plex_keep_token": "Leer lassen, um das gespeicherte Token beizubehalten",
   "settings.connection_saved": "Verbindung gespeichert",
   "settings.connection_test_ok": "Verbindung geprüft",
   "settings.deployment_security": "Bereitstellung & Verschlüsselung",
-  "settings.deployment_security.tip": "Über Container-Umgebungsvariablen verwaltet (5 Bootstrap-Variablen plus PUID/PGID). Nach Änderungen an Umgebungsvariablen neu starten.",
+  "settings.deployment_security.tip":
+    "Über Container-Umgebungsvariablen verwaltet (5 Bootstrap-Variablen plus PUID/PGID). Nach Änderungen an Umgebungsvariablen neu starten.",
   "settings.trusted_proxies": "Vertrauenswürdige Proxys",
   "settings.proxy_auth_origins": "Ursprünge der Proxy-Authentifizierung",
   "settings.direct_http": "Direktes HTTP",
@@ -869,16 +1001,19 @@ export const de: Record<string, string> = {
   "transfers.source": "Lokales Quellverzeichnis",
   "transfers.remote": "rclone-Remote",
   "transfers.destination": "Zielpfad",
-  "transfers.verified_mount_help": "Optionaler Cloud-Mount zur Inhaltsprüfung vor dem Löschen der lokalen Kopie. Leer lassen, um lokale Dateien zu behalten.",
+  "transfers.verified_mount_help":
+    "Optionaler Cloud-Mount zur Inhaltsprüfung vor dem Löschen der lokalen Kopie. Leer lassen, um lokale Dateien zu behalten.",
   "transfers.list_help": "Ein Ausschlussmuster pro Zeile. Passende Pfade werden übersprungen.",
   "transfers.add_mapping": "Quellzuordnung hinzufügen",
   "transfers.task": "Synchronisierungsauftrag",
   "transfers.allow_unanalyzed_media": "Medien ohne Plex-Analyse verschieben",
   "transfers.task_name": "Auftragsname",
   "transfers.every_minutes": "Intervall (Minuten)",
-  "transfers.interval_help": "0 deaktiviert den Zeitplan. Für automatische Ausführung 15–43200 Minuten verwenden; manuelle Ausführung bleibt möglich.",
+  "transfers.interval_help":
+    "0 deaktiviert den Zeitplan. Für automatische Ausführung 15–43200 Minuten verwenden; manuelle Ausführung bleibt möglich.",
   "transfers.delete_limit": "Löschlimit",
-  "transfers.delete_limit_help": "Spiegelungs- und Whiteout-Aufträge benötigen ein Limit von 1–1000 Löschungen. Vor dem Löschen zuerst einen Testlauf durchführen.",
+  "transfers.delete_limit_help":
+    "Spiegelungs- und Whiteout-Aufträge benötigen ein Limit von 1–1000 Löschungen. Vor dem Löschen zuerst einen Testlauf durchführen.",
   "transfers.marker_dir": "Whiteout-Markierungsverzeichnis",
   "transfers.source_remote": "Quell-Remote",
   "transfers.source_prefix": "Quellpfad",
@@ -894,24 +1029,31 @@ export const de: Record<string, string> = {
   "status.paused": "Pausiert",
   "upload.kind.move": "Remote-Verschiebung",
   "transfers.start_size_gib": "Startschwelle (GiB)",
-  "transfers.start_size_gib_help": "Startet, sobald der bekannte lokale Upload-Rückstand diese Größe erreicht. Begonnene Stapel werden abgearbeitet. 0 startet sofort.",
+  "transfers.start_size_gib_help":
+    "Startet, sobald der bekannte lokale Upload-Rückstand diese Größe erreicht. Begonnene Stapel werden abgearbeitet. 0 startet sofort.",
   "transfers.check_interval_minutes": "Schwellenprüfung (Minuten)",
-  "transfers.check_interval_minutes_help": "Intervall für die Größenprüfung. 0 verwendet eine Minute. Keine Dateisystemdurchsuchung.",
+  "transfers.check_interval_minutes_help":
+    "Intervall für die Größenprüfung. 0 verwendet eine Minute. Keine Dateisystemdurchsuchung.",
   "transfers.remove_empty_dir_depth": "Tiefe der Leerordnerbereinigung",
-  "transfers.remove_empty_dir_depth_help": "Nach verifizierter lokaler Entfernung leere Elternordner ab dieser Tiefe löschen. 0 deaktiviert die Bereinigung; der Quellordner bleibt erhalten.",
+  "transfers.remove_empty_dir_depth_help":
+    "Nach verifizierter lokaler Entfernung leere Elternordner ab dieser Tiefe löschen. 0 deaktiviert die Bereinigung; der Quellordner bleibt erhalten.",
   "transfers.unthrottled": "Diese Quelle nicht drosseln",
   "transfers.ignore_local_streams": "Lokale Plex-Streams bei Bandbreitenstufen ignorieren",
   "transfers.stall_timeout_seconds": "Stillstandszeitlimit (Sekunden)",
-  "transfers.stall_timeout_seconds_help": "Laufende Übertragung nach dieser Zeit ohne Bytefortschritt stoppen und erneut versuchen. 0 deaktiviert die Erkennung.",
+  "transfers.stall_timeout_seconds_help":
+    "Laufende Übertragung nach dieser Zeit ohne Bytefortschritt stoppen und erneut versuchen. 0 deaktiviert die Erkennung.",
   "transfers.quota_cooldown_minutes": "Kontingent-Wartezeit (Minuten)",
-  "transfers.quota_cooldown_minutes_help": "Konto nach Erreichen des Upload-Kontingents überspringen und das nächste versuchen. Die Wartezeit bleibt nach Neustarts erhalten.",
+  "transfers.quota_cooldown_minutes_help":
+    "Konto nach Erreichen des Upload-Kontingents überspringen und das nächste versuchen. Die Wartezeit bleibt nach Neustarts erhalten.",
   "transfers.rclone_options": "rclone-Übertragungsoptionen",
-  "transfers.rclone_options_help": "RC-Optionen pro Vorgang: Transfers, Checkers, BufferSize, MultiThreadStreams oder UseListR. Namen und Typen werden geprüft; UseListR ist der RC-Name für --fast-list. Anfrage-, Speicher- und Verbindungslimits sowie Zeitlimits gehören in die eigene rclone-Bereitstellung. Verifikation und Löschregeln bleiben geschützt.",
+  "transfers.rclone_options_help":
+    "RC-Optionen pro Vorgang: Transfers, Checkers, BufferSize, MultiThreadStreams oder UseListR. Namen und Typen werden geprüft; UseListR ist der RC-Name für --fast-list. Anfrage-, Speicher- und Verbindungslimits sowie Zeitlimits gehören in die eigene rclone-Bereitstellung. Verifikation und Löschregeln bleiben geschützt.",
   "transfers.option_name": "Optionsname",
   "transfers.option_value": "Wert",
   "transfers.add_option": "Option hinzufügen",
   "transfers.error_rules": "Fehler-Warteregeln",
-  "transfers.error_rules_help": "Erkennt zurückgegebene rclone-Auftragsfehler, ohne deren Inhalt zu speichern. Wiederholte Treffer im Zeitfenster pausieren das Konto; ein anderes kann fortfahren.",
+  "transfers.error_rules_help":
+    "Erkennt zurückgegebene rclone-Auftragsfehler, ohne deren Inhalt zu speichern. Wiederholte Treffer im Zeitfenster pausieren das Konto; ein anderes kann fortfahren.",
   "transfers.error_pattern": "Zu suchender Fehlertext",
   "transfers.rule_count": "Trefferzahl",
   "transfers.rule_window_seconds": "Zeitfenster (Sekunden)",
@@ -923,12 +1065,14 @@ export const de: Record<string, string> = {
   "status.quiet_hours": "Ruhezeiten",
   "status.paused_streams": "Wegen Wiedergabe pausiert",
   "status.starting": "Startet",
-  "access.demo_sessions": "Sitzungsadressen und Browserdaten werden in der gemeinsamen Demo maskiert. Sitzungen können weiterhin beendet werden.",
+  "access.demo_sessions":
+    "Sitzungsadressen und Browserdaten werden in der gemeinsamen Demo maskiert. Sitzungen können weiterhin beendet werden.",
   "operation.analysis": "Medienanalyse",
   "operation.transfers": "Rclone-Transfers",
   "operation.pause_all": "Alles pausieren",
   "operation.resume_all": "Alles fortsetzen",
-  "operation.pause_all_help": "Analyse und Transfers auf diesem Medienserver pausieren. Laufende Vorgänge werden sicher beendet; neue Arbeit startet nicht. Die Steuerung im jeweiligen Bereich pausiert nur diese Engine.",
+  "operation.pause_all_help":
+    "Analyse und Transfers auf diesem Medienserver pausieren. Laufende Vorgänge werden sicher beendet; neue Arbeit startet nicht. Die Steuerung im jeweiligen Bereich pausiert nur diese Engine.",
   "operation.pause_analysis": "Analyse pausieren",
   "operation.resume_analysis": "Analyse fortsetzen",
   "operation.pause_transfers": "Transfers pausieren",
@@ -969,8 +1113,10 @@ export const de: Record<string, string> = {
   "operation.status.quiet_hours": "Ruhezeit",
   "operation.status.paused_streams": "Aktive Streams",
   "operation.status.starting": "Startet",
-  "operation.history_help": "Analyse- und Transferergebnisse teilen diesen Verlauf. Filter und Exporte gelten für beide.",
-  "operation.clear_history_help": "Analyse- und abgeschlossene Transferdatensätze löschen? Wartende und laufende Vorgänge sowie Mediendateien bleiben erhalten.",
+  "operation.history_help":
+    "Analyse- und Transferergebnisse teilen diesen Verlauf. Filter und Exporte gelten für beide.",
+  "operation.clear_history_help":
+    "Analyse- und abgeschlossene Transferdatensätze löschen? Wartende und laufende Vorgänge sowie Mediendateien bleiben erhalten.",
   "operation.ready_analysis": "Wartet auf Analyse",
   "operation.ready_transfer": "Wartet auf nächsten Transfer",
   "auth.demo_use_role": "{{role}}-Zugangsdaten verwenden",
@@ -979,17 +1125,21 @@ export const de: Record<string, string> = {
   "auth.demo_simulated": "Simuliert",
   "auth.demo_changed": "Geändert — zum Wiederherstellen zurücksetzen",
   "updates.channels": "Release-Kanäle",
-  "updates.channels_help": "Filtert die hier angezeigten Versionshinweise. Standardmäßig ist Stable ausgewählt; Nightly und Dev enthalten Vorabversionen. Automatische Update-Prüfungen bleiben unverändert.",
+  "updates.channels_help":
+    "Filtert die hier angezeigten Versionshinweise. Standardmäßig ist Stable ausgewählt; Nightly und Dev enthalten Vorabversionen. Automatische Update-Prüfungen bleiben unverändert.",
   "updates.no_channels": "Kanäle auswählen",
   "auth.demo_reset_login": "Demo zurücksetzen",
-  "auth.demo_reset_confirm": "Alle Demo-Daten, Einstellungen und Konten zurücksetzen? Alle werden abgemeldet und neue Beispiel-Zugangsdaten werden erstellt.",
+  "auth.demo_reset_confirm":
+    "Alle Demo-Daten, Einstellungen und Konten zurücksetzen? Alle werden abgemeldet und neue Beispiel-Zugangsdaten werden erstellt.",
   "transfers.analysis_mode": "Upload-Freigabe",
   "transfers.analysis_required": "Nach der Medienanalyse",
   "transfers.analysis_none": "Nach dem Plex-Import",
-  "transfers.analysis_mode_help": "Legt fest, wann Dateien dieser Quelle hochgeladen werden dürfen. Medienanalyse wartet auf alle aktivierten Fähigkeiten. Plex-Import überspringt diese Anforderungen; exklusive Dateisperren, Mindestalter und Identitätsprüfungen gelten weiterhin.",
+  "transfers.analysis_mode_help":
+    "Legt fest, wann Dateien dieser Quelle hochgeladen werden dürfen. Medienanalyse wartet auf alle aktivierten Fähigkeiten. Plex-Import überspringt diese Anforderungen; exklusive Dateisperren, Mindestalter und Identitätsprüfungen gelten weiterhin.",
   "transfers.stability": "Stabilitätsintervall der Datei (Sekunden)",
   "arr.cleaner.removal_limit": "Maximale Entfernungen je Instanz und Durchlauf",
-  "upload.preview": "Geschätzte neue Dateien: {{files}} ({{size}}). Mehrere Plex-Versionen: {{ambiguous}}. Belegte Dateien: {{busy}}. Erneut prüfen und geeignete Dateien einreihen?",
+  "upload.preview":
+    "Geschätzte neue Dateien: {{files}} ({{size}}). Mehrere Plex-Versionen: {{ambiguous}}. Belegte Dateien: {{busy}}. Erneut prüfen und geeignete Dateien einreihen?",
   "evidence.metadata": "Letzte Plex-Metadatenabfrage",
   "evidence.verifying": "Remote-Kopie wird geprüft",
   "evidence.cleanup": "Leere Ordner werden entfernt",
@@ -1019,19 +1169,24 @@ export const de: Record<string, string> = {
   "transfers.attempt_count": "Versuche: {{count}}",
   "transfers.more_files": "Weitere Dateien",
   "transfers.account_rotation": "Kontowechsel",
-  "transfers.account_rotation_help": "Verwendet konfigurierte rclone-Aliasse für dasselbe Ziel. Ein verfügbares Konto bleibt ausgewählt; gesperrte Konten werden auch nach Neustarts übersprungen. Uploads sowie sichere Kopier- und Verschiebevorgänge wechseln automatisch. Fehlgeschlagene Spiegelungen müssen vor einem neuen Auftrag geprüft werden. Zugangsdaten bleiben in rclone.",
+  "transfers.account_rotation_help":
+    "Verwendet konfigurierte rclone-Aliasse für dasselbe Ziel. Ein verfügbares Konto bleibt ausgewählt; gesperrte Konten werden auch nach Neustarts übersprungen. Uploads sowie sichere Kopier- und Verschiebevorgänge wechseln automatisch. Fehlgeschlagene Spiegelungen müssen vor einem neuen Auftrag geprüft werden. Zugangsdaten bleiben in rclone.",
   "transfers.account_pool": "Kontopool",
   "transfers.selected_account": "Zuletzt gewähltes Konto",
   "transfers.account": "Konto",
   "transfers.reset_cooldown": "Wartezeit zurücksetzen",
   "transfers.account_blocked": "Gesperrt",
   "transfers.account_available": "Verfügbar",
-  "transfers.account_retry_help": "Wiederholungszeiten sind Schätzungen. Das Zurücksetzen erlaubt einen neuen Versuch und hebt keine Anbietersperre auf. Gemeinsame Projekt-, Quell- und Ziellimits pausieren den Pool, statt alle Konten durchzuwechseln.",
-  "transfers.accounts_help": "Ein konfigurierter rclone-Alias pro Zeile, nach Priorität. Alle müssen dasselbe Zielverzeichnis und dieselbe Kodierung mit eigenen Zugangsdaten verwenden. Das Haupt-Remote ist der letzte Ersatz. Bei Google Drive stop_on_upload_limit=true im Drive-Backend setzen, auch unter crypt/alias, damit Kontingentfehler zeitnah gemeldet werden.",
+  "transfers.account_retry_help":
+    "Wiederholungszeiten sind Schätzungen. Das Zurücksetzen erlaubt einen neuen Versuch und hebt keine Anbietersperre auf. Gemeinsame Projekt-, Quell- und Ziellimits pausieren den Pool, statt alle Konten durchzuwechseln.",
+  "transfers.accounts_help":
+    "Ein konfigurierter rclone-Alias pro Zeile, nach Priorität. Alle müssen dasselbe Zielverzeichnis und dieselbe Kodierung mit eigenen Zugangsdaten verwenden. Das Haupt-Remote ist der letzte Ersatz. Bei Google Drive stop_on_upload_limit=true im Drive-Backend setzen, auch unter crypt/alias, damit Kontingentfehler zeitnah gemeldet werden.",
   "transfers.account_error_cooldown_minutes": "Kontofehler-Wartezeit (Minuten)",
-  "transfers.account_error_cooldown_minutes_help": "Konto nach einem erkannten Anmeldefehler überspringen. Zugangsdaten in rclone korrigieren; Wartezeit für einen früheren Versuch zurücksetzen.",
+  "transfers.account_error_cooldown_minutes_help":
+    "Konto nach einem erkannten Anmeldefehler überspringen. Zugangsdaten in rclone korrigieren; Wartezeit für einen früheren Versuch zurücksetzen.",
   "transfers.request_cooldown_seconds": "Anfrage-Wartezeit (Sekunden)",
-  "transfers.request_cooldown_seconds_help": "Kurze Pause bei Anfragelimits. Gemeinsame Limits pausieren den Zielpool; kontobezogene Limits überspringen nur dieses Konto.",
+  "transfers.request_cooldown_seconds_help":
+    "Kurze Pause bei Anfragelimits. Gemeinsame Limits pausieren den Zielpool; kontobezogene Limits überspringen nur dieses Konto.",
   "transfers.account_reason.upload_quota": "Upload-Kontingent",
   "transfers.account_reason.account_rate_limit": "Konto-Anfragelimit",
   "transfers.account_reason.authentication": "Anmeldung",
@@ -1042,41 +1197,52 @@ export const de: Record<string, string> = {
   "transfers.account_reason.source_limit": "Quell-Downloadlimit",
   "transfers.account_reason.all_accounts_blocked": "Alle Konten gesperrt",
   "recovery.title": "Wiederherstellungscodes",
-  "recovery.store_help": "Bewahre diese Codes sicher auf. Sie werden nur einmal angezeigt. Jeder Code kann verlorene Authentifikatoren einmal zurücksetzen.",
+  "recovery.store_help":
+    "Bewahre diese Codes sicher auf. Sie werden nur einmal angezeigt. Jeder Code kann verlorene Authentifikatoren einmal zurücksetzen.",
   "recovery.download": "Codes herunterladen",
   "recovery.saved": "Ich habe meine Wiederherstellungscodes gesichert",
-  "recovery.help": "Einmalige Ersatzcodes stellen den Zugang bei Verlust von TOTP oder Passkeys wieder her. Bewahre sie getrennt von deinen Geräten auf.",
+  "recovery.help":
+    "Einmalige Ersatzcodes stellen den Zugang bei Verlust von TOTP oder Passkeys wieder her. Bewahre sie getrennt von deinen Geräten auf.",
   "recovery.remaining": "Unbenutzte Codes: {{count}}",
   "recovery.replace": "Wiederherstellungscodes ersetzen",
   "recovery.generate": "Wiederherstellungscodes erstellen",
   "recovery.replace_help": "Ein neuer Satz macht alle bisherigen Codes sofort ungültig.",
   "recovery.enroll_first": "Füge zuerst TOTP oder einen Passkey hinzu.",
   "recovery.sign_in": "Konto wiederherstellen",
-  "recovery.reset_help": "Ein Code meldet alle Sitzungen ab, widerruft API-Schlüssel und setzt TOTP und Passkeys zurück. Vor dem App-Zugriff musst du neue einrichten.",
+  "recovery.reset_help":
+    "Ein Code meldet alle Sitzungen ab, widerruft API-Schlüssel und setzt TOTP und Passkeys zurück. Vor dem App-Zugriff musst du neue einrichten.",
   "recovery.code": "Wiederherstellungscode",
   "recovery.use_code": "Wiederherstellungscode verwenden",
   "auth.setup_security_title": "Konto absichern",
-  "auth.setup_security_desc": "Füge einen Passkey, TOTP oder beides hinzu. Sichere die Wiederherstellungscodes beim Einrichten der ersten Methode.",
-  "settings.server_api_name_help": "Der API-Name wird beim Hinzufügen aus dem Servernamen erstellt. Doppelte API-Namen werden abgelehnt. Umbenennen behält den API-Pfad bei.",
+  "auth.setup_security_desc":
+    "Füge einen Passkey, TOTP oder beides hinzu. Sichere die Wiederherstellungscodes beim Einrichten der ersten Methode.",
+  "settings.server_api_name_help":
+    "Der API-Name wird beim Hinzufügen aus dem Servernamen erstellt. Doppelte API-Namen werden abgelehnt. Umbenennen behält den API-Pfad bei.",
   "transfers.enabled": "Transfers aktivieren",
   "transfers.rclone_url": "rclone-RC-URL",
   "transfers.rclone_user": "rclone-Benutzername",
   "transfers.rclone_password": "rclone-Passwort",
-  "transfers.password_help": "Wird verschlüsselt gespeichert. Leer lassen, um das aktuelle Passwort oder die Secret-Datei beizubehalten.",
-  "transfers.staging_help": "Absoluter privater Staging-Pfad, den auch rclone sieht. Die Container-Mounts müssen Zugriff bereitstellen.",
-  "transfers.gui_help": "Aktiviere und konfiguriere rclone hier. Einstellungen werden im lokalen Zustand verschlüsselt gespeichert und überschreiben YAML-Vorgaben. rclone-Remotes und gemeinsame Mounts werden im Deployment konfiguriert.",
-  "recovery.primary_help": "Ein Wiederherstellungscode ersetzt einen verlorenen Authentifikator. Melde dich zuerst mit Passwort oder SSO an; eine kürzliche Anmeldung wird wiederverwendet. Behalte ein erlaubtes Passwort oder verknüpftes SSO zur Wiederherstellung.",
+  "transfers.password_help":
+    "Wird verschlüsselt gespeichert. Leer lassen, um das aktuelle Passwort oder die Secret-Datei beizubehalten.",
+  "transfers.staging_help":
+    "Absoluter privater Staging-Pfad, den auch rclone sieht. Die Container-Mounts müssen Zugriff bereitstellen.",
+  "transfers.gui_help":
+    "Aktiviere und konfiguriere rclone hier. Einstellungen werden im lokalen Zustand verschlüsselt gespeichert und überschreiben YAML-Vorgaben. rclone-Remotes und gemeinsame Mounts werden im Deployment konfiguriert.",
+  "recovery.primary_help":
+    "Ein Wiederherstellungscode ersetzt einen verlorenen Authentifikator. Melde dich zuerst mit Passwort oder SSO an; eine kürzliche Anmeldung wird wiederverwendet. Behalte ein erlaubtes Passwort oder verknüpftes SSO zur Wiederherstellung.",
   "nav.arr": "Arr-Stack",
   "logs.cat.arr": "Arr-Stack",
   "settings.ssl_verify": "TLS-Zertifikate prüfen",
   "arr.enabled": "Aktiviert",
   "arr.disabled": "Deaktiviert",
   "arr.no_instances": "Keine Sonarr-/Radarr-Instanzen konfiguriert",
-  "arr.configure_prompt": "Konfiguriere Sonarr- und Radarr-Instanzen in den Einstellungen, um fehlende Medien, Custom-Format-Cutoffs und hängende Downloads zu verwalten.",
+  "arr.configure_prompt":
+    "Konfiguriere Sonarr- und Radarr-Instanzen in den Einstellungen, um fehlende Medien, Custom-Format-Cutoffs und hängende Downloads zu verwalten.",
   "arr.open_settings": "Arr-Stack konfigurieren",
   "arr.never_searched": "Nie",
   "arr.panel.title": "Arr-Automatisierung",
-  "arr.panel.tip": "Importiert Sonarr-/Radarr-Kataloge, sucht periodisch in kleinen Bursts nach fehlenden und Cutoff-unerreichten Medien und entfernt hängende Downloads nach konfigurierbaren Strikes über Sonarr/Radarr.",
+  "arr.panel.tip":
+    "Importiert Sonarr-/Radarr-Kataloge, sucht periodisch in kleinen Bursts nach fehlenden und Cutoff-unerreichten Medien und entfernt hängende Downloads nach konfigurierbaren Strikes über Sonarr/Radarr.",
   "arr.panel.actions": "Aktionen für Arr-Automatisierung",
   "arr.state.syncing": "Synchronisiere Katalog",
   "arr.state.hunting": "Such-Burst läuft",
@@ -1089,14 +1255,18 @@ export const de: Record<string, string> = {
   "arr.tab.upgrades": "Cutoff unerreicht",
   "arr.tab.cleaner": "Queue-Cleaner",
   "arr.tab.history": "Verlauf",
-  "arr.missing.tip": "Aus Sonarr/Radarr importierte Filme und Episoden, die noch nicht vorhanden sind. Intelligente Such-Bursts durchlaufen überwachte, veröffentlichte Inhalte fair im Wechsel.",
+  "arr.missing.tip":
+    "Aus Sonarr/Radarr importierte Filme und Episoden, die noch nicht vorhanden sind. Intelligente Such-Bursts durchlaufen überwachte, veröffentlichte Inhalte fair im Wechsel.",
   "arr.missing.empty": "Keine fehlenden Einträge aus Sonarr/Radarr importiert.",
-  "arr.upgrades.tip": "Vorhandene Medien, deren Custom-Format-Score oder Qualität unter dem Sonarr-/Radarr-Profil-Cutoff liegt.",
+  "arr.upgrades.tip":
+    "Vorhandene Medien, deren Custom-Format-Score oder Qualität unter dem Sonarr-/Radarr-Profil-Cutoff liegt.",
   "arr.upgrades.empty": "Alle erfassten Medien erfüllen ihren Qualitäts- und Custom-Format-Cutoff.",
-  "arr.cleaner.tip": "Überwacht Sonarr-/Radarr-Download-Warteschlangen, vergibt Strikes bei stockenden, langsamen oder blockierten Importen und entfernt sowie lädt über Sonarr/Radarr neu.",
+  "arr.cleaner.tip":
+    "Überwacht Sonarr-/Radarr-Download-Warteschlangen, vergibt Strikes bei stockenden, langsamen oder blockierten Importen und entfernt sowie lädt über Sonarr/Radarr neu.",
   "arr.cleaner.empty": "Keine aktiven Downloads in den Sonarr-/Radarr-Warteschlangen.",
   "arr.cleaner.title": "Queue-Cleaner",
-  "arr.cleaner.help": "Stockende Downloads, langsame Übertragungen und fehlgeschlagene/blockierte Importe sammeln Strikes, bevor sie über Sonarr/Radarr entfernt und neu geladen werden.",
+  "arr.cleaner.help":
+    "Stockende Downloads, langsame Übertragungen und fehlgeschlagene/blockierte Importe sammeln Strikes, bevor sie über Sonarr/Radarr entfernt und neu geladen werden.",
   "arr.cleaner.enabled": "Automatischen Queue-Cleaner aktivieren",
   "arr.cleaner.interval": "Prüfintervall (Minuten)",
   "arr.cleaner.dry_run": "Testlauf (Strikes erfassen ohne zu entfernen)",
@@ -1108,9 +1278,11 @@ export const de: Record<string, string> = {
   "arr.cleaner.slow_max_eta": "Maximale Restzeit (Minuten, 0 = aus)",
   "arr.cleaner.import_enabled": "Strikes für fehlgeschlagene/blockierte Importe",
   "arr.cleaner.import_strikes": "Max. Strikes (Import)",
-  "arr.cleaner.import_strikes_help": "Für vorübergehende und gemischte Importwarnungen gilt dieser Grenzwert. Wird jede Datei eines abgeschlossenen Downloads ausdrücklich als fehlendes Upgrade abgelehnt, kann die Bereinigung ihn bei der ersten Prüfung ohne Ersatzsuche entfernen.",
+  "arr.cleaner.import_strikes_help":
+    "Für vorübergehende und gemischte Importwarnungen gilt dieser Grenzwert. Wird jede Datei eines abgeschlossenen Downloads ausdrücklich als fehlendes Upgrade abgelehnt, kann die Bereinigung ihn bei der ersten Prüfung ohne Ersatzsuche entfernen.",
   "arr.cleaner.ignore_patterns": "Ignorierte Meldungs-/Titelmuster (eine pro Zeile)",
-  "arr.cleaner.ignore_patterns_help": "Downloads, deren Titel oder Sonarr-/Radarr-Statusmeldung einen dieser Begriffe enthält, erhalten keine Strikes.",
+  "arr.cleaner.ignore_patterns_help":
+    "Downloads, deren Titel oder Sonarr-/Radarr-Statusmeldung einen dieser Begriffe enthält, erhalten keine Strikes.",
   "arr.cleaner.stalled": "Stockend",
   "arr.cleaner.slow": "Langsam",
   "arr.cleaner.import": "Import",
@@ -1165,7 +1337,8 @@ export const de: Record<string, string> = {
   "arr.action_type.cleanup_remove": "Cleaner-Entfernung",
   "arr.action_type.manual_remove": "Manuelle Entfernung",
   "arr.hunter.title": "Intelligente Suche",
-  "arr.hunter.help": "Sucht periodisch in kleinen Round-Robin-Bursts nach fehlenden und Cutoff-unerreichten Medien mit Abkühlzeit pro Eintrag, um Indexer zu schonen.",
+  "arr.hunter.help":
+    "Sucht periodisch in kleinen Round-Robin-Bursts nach fehlenden und Cutoff-unerreichten Medien mit Abkühlzeit pro Eintrag, um Indexer zu schonen.",
   "arr.hunter.enabled": "Periodische Such-Bursts aktivieren",
   "arr.hunter.missing_enabled": "Fehlende Medien suchen",
   "arr.hunter.missing_interval": "Intervall für Fehlende (Minuten)",
@@ -1174,20 +1347,25 @@ export const de: Record<string, string> = {
   "arr.hunter.cutoff_interval": "Intervall für Cutoff-Upgrades (Minuten)",
   "arr.hunter.cutoff_burst": "Burst-Größe (Cutoff)",
   "arr.hunter.cooldown_hours": "Abkühlzeit pro Eintrag (Stunden)",
-  "arr.hunter.cooldown_help": "Mindeststunden, bevor derselbe Film oder dieselbe Episode erneut automatisch gesucht wird.",
+  "arr.hunter.cooldown_help":
+    "Mindeststunden, bevor derselbe Film oder dieselbe Episode erneut automatisch gesucht wird.",
   "arr.hunter.max_queue": "Max. aktive Warteschlange (0 = aus)",
-  "arr.hunter.max_queue_help": "Überspringt Such-Bursts für eine Instanz, wenn deren Download-Warteschlange mindestens diese Anzahl enthält.",
+  "arr.hunter.max_queue_help":
+    "Überspringt Such-Bursts für eine Instanz, wenn deren Download-Warteschlange mindestens diese Anzahl enthält.",
   "arr.hunter.search_delay": "Verzögerung zwischen Suchen (Sekunden)",
   "arr.hunter.monitored_only": "Nur überwachte Einträge",
   "arr.hunter.skip_unreleased": "Unveröffentlichte / unausgestrahlte überspringen",
   "arr.hunter.respect_quiet_hours": "Bursts während Scanner-Ruhezeiten pausieren",
   "arr.settings.heading": "Arr-Stack",
   "arr.settings.instances_title": "Sonarr- & Radarr-Instanzen",
-  "arr.settings.instances_help": "Verbinde Sonarr- und Radarr-v3+-Instanzen zum Importieren fehlender Medien, Custom-Format-Scores, Cutoffs und Warteschlangen. API-Schlüssel werden verschlüsselt gespeichert.",
-  "arr.settings.yaml_managed": "Die Arr-Stack-Einstellungen werden über config.yaml verwaltet und sind hier schreibgeschützt.",
+  "arr.settings.instances_help":
+    "Verbinde Sonarr- und Radarr-v3+-Instanzen zum Importieren fehlender Medien, Custom-Format-Scores, Cutoffs und Warteschlangen. API-Schlüssel werden verschlüsselt gespeichert.",
+  "arr.settings.yaml_managed":
+    "Die Arr-Stack-Einstellungen werden über config.yaml verwaltet und sind hier schreibgeschützt.",
   "arr.settings.enabled": "Arr-Stack-Integration aktivieren",
   "arr.settings.sync_interval": "Katalog-Sync-Intervall (Minuten)",
-  "arr.settings.sync_interval_help": "Wie oft Sweeparr Filme, Episoden, Custom-Format-Scores und Score-Cutoffs aus Sonarr/Radarr importiert.",
+  "arr.settings.sync_interval_help":
+    "Wie oft Sweeparr Filme, Episoden, Custom-Format-Scores und Score-Cutoffs aus Sonarr/Radarr importiert.",
   "arr.settings.instance_name": "Instanzname",
   "arr.settings.instance_kind": "Anwendung",
   "arr.settings.instance_url": "Basis-URL",
@@ -1199,7 +1377,8 @@ export const de: Record<string, string> = {
   "arr.settings.library_help": "Ordnet diese Instanz einer Plex-Mediathek zu, um Zuordnung und Filter zu verbessern.",
   "arr.settings.library_auto": "Automatisch zuordnen",
   "arr.settings.path_mappings": "Pfadzuordnungen (Arr → Plex)",
-  "arr.settings.path_mappings_help": "Übersetzt Dateipfade aus diesem Arr-Container in die Pfade von Plex, falls diese abweichen.",
+  "arr.settings.path_mappings_help":
+    "Übersetzt Dateipfade aus diesem Arr-Container in die Pfade von Plex, falls diese abweichen.",
   "arr.settings.arr_path": "Arr-Pfadpräfix",
   "arr.settings.plex_path": "Plex-Pfadpräfix",
   "arr.settings.add_mapping": "Pfadzuordnung hinzufügen",
@@ -1218,16 +1397,20 @@ export const de: Record<string, string> = {
   "arr.toast.strikes_reset": "Queue-Strikes zurückgesetzt",
   "arr.toast.removed": "Download über Sonarr/Radarr entfernt",
   "arr.hunter.recent_grab_window": "Duplikatschutz nach Grab (Stunden)",
-  "arr.hunter.recent_grab_window_help": "Überspringt Filme oder Episoden, die Sonarr/Radarr innerhalb dieser Stunden bereits gegrabbt hat (0 = aus).",
+  "arr.hunter.recent_grab_window_help":
+    "Überspringt Filme oder Episoden, die Sonarr/Radarr innerhalb dieser Stunden bereits gegrabbt hat (0 = aus).",
   "arr.hunter.post_release_grace": "Wartezeit nach Veröffentlichung (Stunden)",
-  "arr.hunter.post_release_grace_help": "Wartet nach Release- oder Ausstrahlungszeit diese Stunden ab, bevor gesucht wird (0 = aus).",
+  "arr.hunter.post_release_grace_help":
+    "Wartet nach Release- oder Ausstrahlungszeit diese Stunden ab, bevor gesucht wird (0 = aus).",
   "arr.hunter.sonarr_search_mode": "Sonarr-Suchstrategie",
-  "arr.hunter.sonarr_search_mode_help": "Smart nutzt SeasonSearch, wenn mehrere Episoden derselben Staffel im Burst liegen; Staffel sucht ganze Staffeln; Episode sucht einzeln.",
+  "arr.hunter.sonarr_search_mode_help":
+    "Smart nutzt SeasonSearch, wenn mehrere Episoden derselben Staffel im Burst liegen; Staffel sucht ganze Staffeln; Episode sucht einzeln.",
   "arr.hunter.mode_smart": "Smart (Staffel bei mehreren Episoden)",
   "arr.hunter.mode_season": "Staffelsuche",
   "arr.hunter.mode_episode": "Episodensuche",
   "arr.cleaner.pattern_mode": "Import-Musterabgleich",
-  "arr.cleaner.pattern_mode_help": "Ausschließen ignoriert passende Einträge. Einschließen verwarnt Importfehler nur, wenn eine Meldung einem Muster entspricht.",
+  "arr.cleaner.pattern_mode_help":
+    "Ausschließen ignoriert passende Einträge. Einschließen verwarnt Importfehler nur, wenn eine Meldung einem Muster entspricht.",
   "arr.cleaner.pattern_exclude": "Passende Muster ausschließen",
   "arr.cleaner.pattern_include": "Nur passende Muster verwarnen",
   "arr.settings.auto_force_import": "Sichere ID-/Sample-Blockaden automatisch importieren",
@@ -1237,20 +1420,23 @@ export const de: Record<string, string> = {
   "settings.category.general": "Allgemein",
   "settings.category.connections": "Verbindungen",
   "settings.saved": "Einstellungen gespeichert",
-  "settings.url_change_secret_hint": "Aus Sicherheitsgründen erfordert das Ändern von Schema, Host oder Port einer URL die erneute Eingabe des Geheimnisses.",
+  "settings.url_change_secret_hint":
+    "Aus Sicherheitsgründen erfordert das Ändern von Schema, Host oder Port einer URL die erneute Eingabe des Geheimnisses.",
   "settings.manage_in_connections": "In Verbindungen verwalten",
   "general.system_heading": "System & Wartung",
   "general.deployment_heading": "Bereitstellung & Verschlüsselung",
   "general.master_key_file": "Hauptschlüssel: Secret-Datei",
   "general.master_key_env": "Hauptschlüssel: Umgebungsvariable",
   "general.master_key_ephemeral": "Hauptschlüssel: Temporär (Arbeitsspeicher)",
-  "general.ephemeral_warning": "Warnung: Sweeparr hat einen temporären Hauptschlüssel im Arbeitsspeicher erzeugt, da SWEEPARR_MASTER_KEY_FILE / SWEEPARR_MASTER_KEY nicht gesetzt ist. Verschlüsselte Geheimnisse überstehen keinen Neustart, bis ein dauerhafter Schlüssel konfiguriert wird.",
+  "general.ephemeral_warning":
+    "Warnung: Sweeparr hat einen temporären Hauptschlüssel im Arbeitsspeicher erzeugt, da SWEEPARR_MASTER_KEY_FILE / SWEEPARR_MASTER_KEY nicht gesetzt ist. Verschlüsselte Geheimnisse überstehen keinen Neustart, bis ein dauerhafter Schlüssel konfiguriert wird.",
   "general.data_dir": "Datenverzeichnis",
   "general.public_url": "Öffentliche URL",
   "general.local_default": "Lokal (automatisch erkannt)",
   "general.rp_id": "WebAuthn RP ID",
   "connections.download_clients": "Download-Clients",
-  "connections.download_clients.tip": "Konfigurieren Sie Torrent- und NZB-Download-Clients für Warteschlangen-Überwachung und Stream-basierte Bandbreitenbegrenzung.",
+  "connections.download_clients.tip":
+    "Konfigurieren Sie Torrent- und NZB-Download-Clients für Warteschlangen-Überwachung und Stream-basierte Bandbreitenbegrenzung.",
   "connections.add_download_client": "Download-Client hinzufügen",
   "connections.no_download_clients": "Keine Download-Clients konfiguriert.",
   "connections.no_arr_instances": "Keine Sonarr- oder Radarr-Instanzen konfiguriert.",
@@ -1263,33 +1449,44 @@ export const de: Record<string, string> = {
   "connections.save_dl": "Download-Clients speichern",
   "connections.save_paths": "Pfadzuordnungen speichern",
   "connections.delete_server_title": "Medienserver entfernen",
-  "connections.delete_server_msg": "\"{{name}}\" und die zugehörige Scanner-Konfiguration wirklich aus Sweeparr entfernen?",
+  "connections.delete_server_msg":
+    '"{{name}}" und die zugehörige Scanner-Konfiguration wirklich aus Sweeparr entfernen?',
   "connections.server_deleted": "Medienserver entfernt",
   "arr.settings.automation_title": "Arr-Automatisierungsrichtlinie",
   "access.session_security_heading": "Sitzungs- & Netzwerksicherheit",
-  "access.session_security.tip": "Legen Sie Sitzungsdauer, IP-Bindung und externe Reverse-Proxy-Authentifizierungsursprünge fest.",
+  "access.session_security.tip":
+    "Legen Sie Sitzungsdauer, IP-Bindung und externe Reverse-Proxy-Authentifizierungsursprünge fest.",
   "access.external_proxy_auth_origins": "Externe Proxy-Auth-Ursprünge (CSP)",
-  "access.external_proxy_auth_origins.tip": "Ein genauer https://-Ursprung pro Zeile (z. B. Authelia oder Authentik). Wird sofort ohne Neustart in Content-Security-Policy übernommen; konfigurierte OIDC-Issuer werden automatisch erlaubt.",
+  "access.external_proxy_auth_origins.tip":
+    "Ein genauer https://-Ursprung pro Zeile (z. B. Authelia oder Authentik). Wird sofort ohne Neustart in Content-Security-Policy übernommen; konfigurierte OIDC-Issuer werden automatisch erlaubt.",
   "pwa.title": "App installieren",
-  "pwa.intro": "Installiere Sweeparr, um es über den Startbildschirm, die App-Übersicht oder das Dock in einem eigenen App-Fenster zu öffnen.",
+  "pwa.intro":
+    "Installiere Sweeparr, um es über den Startbildschirm, die App-Übersicht oder das Dock in einem eigenen App-Fenster zu öffnen.",
   "pwa.install": "Sweeparr installieren",
-  "pwa.installed": "Installation abgeschlossen. Öffne Sweeparr über den Startbildschirm, die App-Übersicht oder das Dock, um das App-Fenster zu verwenden.",
+  "pwa.installed":
+    "Installation abgeschlossen. Öffne Sweeparr über den Startbildschirm, die App-Übersicht oder das Dock, um das App-Fenster zu verwenden.",
   "pwa.secure": "Die Installation benötigt HTTPS oder eine unterstützte localhost-Verbindung.",
   "pwa.failed": "Der Browser konnte die Installation nicht öffnen. Verwende sein Menü wie unten beschrieben.",
-  "pwa.android": "Öffne diese Seite im Browser und wähle im Menü App installieren oder nutze die Schaltfläche oben, wenn sie verfügbar ist. Wähle die Installation statt einer Lesezeichen-Verknüpfung. Chrome und Edge unterstützen diesen Ablauf.",
-  "pwa.ios": "Öffne diese Seite in Safari. Wähle Teilen → Zum Home-Bildschirm. Lass Als Web-App öffnen aktiviert, falls angezeigt, und tippe auf Hinzufügen.",
+  "pwa.android":
+    "Öffne diese Seite im Browser und wähle im Menü App installieren oder nutze die Schaltfläche oben, wenn sie verfügbar ist. Wähle die Installation statt einer Lesezeichen-Verknüpfung. Chrome und Edge unterstützen diesen Ablauf.",
+  "pwa.ios":
+    "Öffne diese Seite in Safari. Wähle Teilen → Zum Home-Bildschirm. Lass Als Web-App öffnen aktiviert, falls angezeigt, und tippe auf Hinzufügen.",
   "pwa.desktop": "Windows, macOS, Linux / ChromeOS",
-  "pwa.computer": "Chrome oder Edge: Nutze das Installationssymbol in der Adressleiste oder das App-Installationsmenü. Safari auf dem Mac: Ablage → Zum Dock hinzufügen. Firefox unter Windows: Nutze die Web-App-Schaltfläche in der Adressleiste, falls verfügbar. Andere Browser bieten möglicherweise nur Lesezeichen.",
+  "pwa.computer":
+    "Chrome oder Edge: Nutze das Installationssymbol in der Adressleiste oder das App-Installationsmenü. Safari auf dem Mac: Ablage → Zum Dock hinzufügen. Firefox unter Windows: Nutze die Web-App-Schaltfläche in der Adressleiste, falls verfügbar. Andere Browser bieten möglicherweise nur Lesezeichen.",
   "pwa.launch": "Über das installierte App-Symbol starten.",
-  "pwa.help": "Browser-Tabs und Lesezeichen behalten die Browserleisten. Eine installierte App nutzt ein eigenes Fenster; Systemleisten können sichtbar bleiben. Externe Anmeldeseiten können Browserleisten anzeigen, bis du zu Sweeparr zurückkehrst. Öffnet eine alte Verknüpfung weiter einen Tab, entferne diese Verknüpfung und installiere die App erneut. Die Unterstützung hängt von Browser und Betriebssystem ab.",
+  "pwa.help":
+    "Browser-Tabs und Lesezeichen behalten die Browserleisten. Eine installierte App nutzt ein eigenes Fenster; Systemleisten können sichtbar bleiben. Externe Anmeldeseiten können Browserleisten anzeigen, bis du zu Sweeparr zurückkehrst. Öffnet eine alte Verknüpfung weiter einen Tab, entferne diese Verknüpfung und installiere die App erneut. Die Unterstützung hängt von Browser und Betriebssystem ab.",
   "pwa.offline_title": "Sweeparr ist nicht erreichbar",
-  "pwa.offline_body": "Prüfe deine Verbindung oder dein VPN. Diese Seite verbindet sich wieder, sobald der Server erreichbar ist. Konto- und Mediendaten werden nicht offline gespeichert.",
+  "pwa.offline_body":
+    "Prüfe deine Verbindung oder dein VPN. Diese Seite verbindet sich wieder, sobald der Server erreichbar ist. Konto- und Mediendaten werden nicht offline gespeichert.",
   "pwa.retry": "Erneut versuchen",
   "analysis_slot.provider": "Anbieter: {{provider}}",
   "analysis_slot.attempt": "Versuch {{count}}",
   "analysis_slot.activity_unavailable": "Aktivitätsprüfung nicht verfügbar",
   "preview_provider.title": "Vorschau-Anbieter",
-  "preview_provider.tip": "Wähle Plex (Standard) oder eine optionale Media-Preview-Generator-Instanz für Videovorschauen sowie – falls vom Worker unterstützt – Marker oder Lautstärke. Alle anderen Analysen bleiben in Plex.",
+  "preview_provider.tip":
+    "Wähle Plex (Standard) oder eine optionale Media-Preview-Generator-Instanz für Videovorschauen sowie – falls vom Worker unterstützt – Marker oder Lautstärke. Alle anderen Analysen bleiben in Plex.",
   "preview_provider.demo_notice": "Aufrufe an externe Vorschau-Anbieter sind im Demo-Modus deaktiviert.",
   "preview_provider.provider_label": "Anbieter",
   "preview_provider.plex_default": "Plex (Standard)",
@@ -1302,7 +1499,8 @@ export const de: Record<string, string> = {
   "preview_provider.server_id": "Server-ID",
   "preview_provider.media_root": "Medien-Stammverzeichnis",
   "preview_provider.capabilities": "Ausgelagerte Funktionen",
-  "preview_provider.capabilities_tip": "Videovorschauen funktionieren auf jedem Media-Preview-Generator-Worker. Intro und Abspann teilen sich einen Marker-Job und erfordern ebenso wie Lautstärke Zugriff auf die Plex-Datenbank und entsprechende Server-Unterstützung. Nutze Verbindung testen zur Prüfung.",
+  "preview_provider.capabilities_tip":
+    "Videovorschauen funktionieren auf jedem Media-Preview-Generator-Worker. Intro und Abspann teilen sich einen Marker-Job und erfordern ebenso wie Lautstärke Zugriff auf die Plex-Datenbank und entsprechende Server-Unterstützung. Nutze Verbindung testen zur Prüfung.",
   "preview_provider.path_mappings": "Pfadzuordnungen",
   "preview_provider.add_mapping": "Zuordnung hinzufügen",
   "preview_provider.mpg_path_placeholder": "/media/pfad (im Anbieter)",

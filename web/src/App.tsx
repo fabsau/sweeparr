@@ -1,11 +1,25 @@
 import { LoadingState } from "./components/LoadingState";
 import { DemoResetButton } from "./components/DemoResetButton";
 import { InstallApp } from "./components/InstallApp";
-import { Component, Suspense, lazy, useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import {
+  Component,
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import { useTranslation } from "react-i18next";
 import {
   Activity,
-  Plug, ScanLine, SlidersHorizontal, ArrowRightLeft, Shield,
+  Plug,
+  ScanLine,
+  SlidersHorizontal,
+  ArrowRightLeft,
+  Shield,
   BookOpen,
   Home,
   Layers,
@@ -38,7 +52,7 @@ import { AddPlexServer } from "./components/AddPlexServer";
 import { AuthGate } from "./components/AuthGate";
 import { LanguageMenu, ServerMenu, ThemeMenu } from "./components/Controls";
 import { ConfirmModal, StreamsModal, SyncModal } from "./components/Modals";
-import { type Lang } from "./i18n";
+import type { Lang } from "./i18n";
 import type { AuthStatus, DisplayPreferences, ServerStatus, ServerSummary, VersionInfo } from "./types";
 const AccessView = lazy(() => import("./views/AccessView").then((module) => ({ default: module.AccessView })));
 const AccountView = lazy(() => import("./views/AccountView").then((module) => ({ default: module.AccountView })));
@@ -46,9 +60,15 @@ const ApiDocsView = lazy(() => import("./views/ApiDocsView").then((module) => ({
 const OverviewView = lazy(() => import("./views/OverviewView").then((module) => ({ default: module.OverviewView })));
 const QueueView = lazy(() => import("./views/QueueView").then((module) => ({ default: module.QueueView })));
 const ArrView = lazy(() => import("./views/ArrView").then((module) => ({ default: module.ArrView })));
-const ArrSettingsView = lazy(() => import("./views/ArrSettingsView").then((module) => ({ default: module.ArrSettingsView })));
-const TransferSettingsView = lazy(() => import("./views/TransferSettingsView").then((module) => ({ default: module.TransferSettingsView })));
-const ConnectionsSettingsView = lazy(() => import("./views/ConnectionsSettingsView").then((module) => ({ default: module.ConnectionsSettingsView })));
+const ArrSettingsView = lazy(() =>
+  import("./views/ArrSettingsView").then((module) => ({ default: module.ArrSettingsView })),
+);
+const TransferSettingsView = lazy(() =>
+  import("./views/TransferSettingsView").then((module) => ({ default: module.TransferSettingsView })),
+);
+const ConnectionsSettingsView = lazy(() =>
+  import("./views/ConnectionsSettingsView").then((module) => ({ default: module.ConnectionsSettingsView })),
+);
 const SettingsView = lazy(() => import("./views/SettingsView").then((module) => ({ default: module.SettingsView })));
 
 type View =
@@ -62,8 +82,8 @@ type View =
   | "access"
   | "account"
   | "docs";
-export type ActivityTab = "queue" | "history" | "blocklist" | "logs";
-export type ArrTab = "missing" | "upgrades" | "cleaner" | "history";
+type ActivityTab = "queue" | "history" | "blocklist" | "logs";
+type ArrTab = "missing" | "upgrades" | "cleaner" | "history";
 
 const VIEW_PATHS: Record<View, string> = {
   overview: "/overview",
@@ -194,13 +214,13 @@ function AppInner() {
   });
   const [status, setStatus] = useState<ServerStatus | null>(null);
   const [view, setView] = useState<View>(() =>
-    typeof window !== "undefined" ? viewFromPathname(window.location.pathname) : "overview"
+    typeof window !== "undefined" ? viewFromPathname(window.location.pathname) : "overview",
   );
   const [activityTab, setActivityTab] = useState<ActivityTab>(() =>
-    typeof window !== "undefined" ? activityTabFromPathname(window.location.pathname) : "queue"
+    typeof window !== "undefined" ? activityTabFromPathname(window.location.pathname) : "queue",
   );
   const [arrTab, setArrTab] = useState<ArrTab>(() =>
-    typeof window !== "undefined" ? arrTabFromPathname(window.location.pathname) : "missing"
+    typeof window !== "undefined" ? arrTabFromPathname(window.location.pathname) : "missing",
   );
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [versionInfo, setVersionInfo] = useState<VersionInfo | null>(null);
@@ -247,9 +267,21 @@ function AppInner() {
     const id = Date.now() + Math.floor(Math.random() * 10000);
     const low = msg.toLowerCase();
     const inferredTone: ToastTone =
-      low.includes("fail") || low.includes("error") || low.includes("denied") || low.includes("invalid") || low.includes("required")
+      low.includes("fail") ||
+      low.includes("error") ||
+      low.includes("denied") ||
+      low.includes("invalid") ||
+      low.includes("required")
         ? "error"
-        : low.includes("saved") || low.includes("created") || low.includes("updated") || low.includes("registered") || low.includes("completed") || low.includes("resumed") || low.includes("removed") || low.includes("cleaned") || low.includes("terminated")
+        : low.includes("saved") ||
+            low.includes("created") ||
+            low.includes("updated") ||
+            low.includes("registered") ||
+            low.includes("completed") ||
+            low.includes("resumed") ||
+            low.includes("removed") ||
+            low.includes("cleaned") ||
+            low.includes("terminated")
           ? "success"
           : "info";
     setToasts((cur) => [...cur.slice(-3), { id, message: msg, tone: explicitTone || inferredTone }]);
@@ -263,10 +295,7 @@ function AppInner() {
     if (!active) return;
     const target = Math.max(
       0,
-      Math.min(
-        nav.scrollWidth - nav.clientWidth,
-        active.offsetLeft - (nav.clientWidth - active.offsetWidth) / 2,
-      ),
+      Math.min(nav.scrollWidth - nav.clientWidth, active.offsetLeft - (nav.clientWidth - active.offsetWidth) / 2),
     );
     const reduced = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     nav.scrollTo?.({ left: target, behavior: reduced ? "auto" : "smooth" });
@@ -281,7 +310,11 @@ function AppInner() {
       setDemoSeconds(remaining);
       if (remaining === 0 && !refreshing) {
         refreshing = true;
-        void refreshAuth().catch(() => {}).finally(() => { refreshing = false; });
+        void refreshAuth()
+          .catch(() => {})
+          .finally(() => {
+            refreshing = false;
+          });
       }
     };
     tick();
@@ -356,14 +389,16 @@ function AppInner() {
       }));
       setVersionInfo(null);
     };
-    const onPolicyChange = () => { void refreshAuth(); };
-    window.addEventListener("sweeparr:auth-policy-changed",onPolicyChange);
+    const onPolicyChange = () => {
+      void refreshAuth();
+    };
+    window.addEventListener("sweeparr:auth-policy-changed", onPolicyChange);
     window.addEventListener("popstate", onPop);
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
     window.addEventListener("sweeparr:unauthorized", onUnauthorized);
     return () => {
-      window.removeEventListener("sweeparr:auth-policy-changed",onPolicyChange);
+      window.removeEventListener("sweeparr:auth-policy-changed", onPolicyChange);
       window.removeEventListener("popstate", onPop);
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
@@ -374,7 +409,9 @@ function AppInner() {
   useEffect(() => {
     const loadVersion = () => {
       if (authStatus?.authenticated) {
-        void api<VersionInfo>("/api/version").then(setVersionInfo).catch(() => {});
+        void api<VersionInfo>("/api/version")
+          .then(setVersionInfo)
+          .catch(() => {});
       } else {
         setVersionInfo(null);
       }
@@ -416,10 +453,15 @@ function AppInner() {
     window.history.pushState({ view: "arr", tab }, "", `/arr/${tab}`);
   }
 
-  function navigateToActivity(tab:"queue"|"history",operation="",status="") {
-    setActivityTab(tab);setHasUnsavedChanges(false);setMobileMenuOpen(false);setView("queue");
-    const query=new URLSearchParams();if(operation)query.set("operation",operation);if(status)query.set("status",status);
-    window.history.pushState({view:"queue",tab},"",`/activity/${tab}${query.size?`?${query}`:""}`);
+  function navigateToActivity(tab: "queue" | "history", operation = "", status = "") {
+    setActivityTab(tab);
+    setHasUnsavedChanges(false);
+    setMobileMenuOpen(false);
+    setView("queue");
+    const query = new URLSearchParams();
+    if (operation) query.set("operation", operation);
+    if (status) query.set("status", status);
+    window.history.pushState({ view: "queue", tab }, "", `/activity/${tab}${query.size ? `?${query}` : ""}`);
   }
 
   function navigateTo(next: View, e?: MouseEvent, category?: "general" | "scanner") {
@@ -532,7 +574,13 @@ function AppInner() {
   }, []);
 
   useEffect(() => {
-    if (!authStatus?.authenticated || authStatus.user?.enrollment_required || authStatus.user?.must_change_password || !serverId) return;
+    if (
+      !authStatus?.authenticated ||
+      authStatus.user?.enrollment_required ||
+      authStatus.user?.must_change_password ||
+      !serverId
+    )
+      return;
     const es = new EventSource(serverPath(serverId, "/stream"));
     es.addEventListener("status", (ev) => {
       try {
@@ -545,7 +593,12 @@ function AppInner() {
       void refreshStatus(serverId).catch(() => {});
     };
     return () => es.close();
-  }, [authStatus?.authenticated, authStatus?.user?.enrollment_required, authStatus?.user?.must_change_password, serverId]);
+  }, [
+    authStatus?.authenticated,
+    authStatus?.user?.enrollment_required,
+    authStatus?.user?.must_change_password,
+    serverId,
+  ]);
 
   if (loadError) {
     return (
@@ -575,19 +628,44 @@ function AppInner() {
         status={authStatus}
         onSuccess={async () => {
           const st = await refreshAuth();
-          if (st.authenticated && !st.user?.must_change_password && !st.user?.enrollment_required) await refreshServers();
+          if (st.authenticated && !st.user?.must_change_password && !st.user?.enrollment_required)
+            await refreshServers();
         }}
       />
     );
   }
 
   if (authStatus.user.must_change_password || authStatus.user.enrollment_required) {
-    return <main className="auth-shell"><div className="security-setup">
-      <h1>{t("account.policy_notice_title")}</h1>
-      <Suspense fallback={<LoadingState />}><AccountView user={authStatus.user} authenticationPolicy={authStatus.authentication_policy}
-        oidcEnabled={authStatus.oidc_enabled} onUserRefresh={async () => { const next = await refreshAuth(); if (next.authenticated && !next.user?.enrollment_required && !next.user?.must_change_password) await refreshServers(); }} toast={toast} /></Suspense>
-      <button type="button" className="btn btn-ghost" onClick={async () => { await api("/api/auth/logout","POST"); await refreshAuth(); }}>{t("sidebar.sign_out")}</button>
-    </div></main>;
+    return (
+      <main className="auth-shell">
+        <div className="security-setup">
+          <h1>{t("account.policy_notice_title")}</h1>
+          <Suspense fallback={<LoadingState />}>
+            <AccountView
+              user={authStatus.user}
+              authenticationPolicy={authStatus.authentication_policy}
+              oidcEnabled={authStatus.oidc_enabled}
+              onUserRefresh={async () => {
+                const next = await refreshAuth();
+                if (next.authenticated && !next.user?.enrollment_required && !next.user?.must_change_password)
+                  await refreshServers();
+              }}
+              toast={toast}
+            />
+          </Suspense>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={async () => {
+              await api("/api/auth/logout", "POST");
+              await refreshAuth();
+            }}
+          >
+            {t("sidebar.sign_out")}
+          </button>
+        </div>
+      </main>
+    );
   }
 
   const canScan = authStatus.user.role === "admin" || authStatus.user.role === "operator";
@@ -634,10 +712,16 @@ function AppInner() {
       confirmLabel: t("confirm.interrupt_btn"),
       onConfirm: () => {
         setConfirmState((s) => ({ ...s, open: false }));
-        void serverApi<{ cancelled: number; non_cancellable?: number }>(serverId, "/plex/activities/cancel-all", "POST").then((r) => {
+        void serverApi<{ cancelled: number; non_cancellable?: number }>(
+          serverId,
+          "/plex/activities/cancel-all",
+          "POST",
+        ).then((r) => {
           const nc = r.non_cancellable || 0;
           if (nc > 0) {
-            toast(`Paused scanner (${r.cancelled ?? 0} cancelled; ${nc} non-cancellable Plex task(s) finishing in background)`);
+            toast(
+              `Paused scanner (${r.cancelled ?? 0} cancelled; ${nc} non-cancellable Plex task(s) finishing in background)`,
+            );
           } else {
             toast(`Interrupted ${r.cancelled ?? 0} active task(s) and paused scanner`);
           }
@@ -693,496 +777,535 @@ function AppInner() {
             >
               <Menu size={18} strokeWidth={1.5} aria-hidden="true" />
             </button>
-            <button
-              type="button"
-              className="sidebar-brand"
-              onClick={() => navigateTo("overview")}
-            >
+            <button type="button" className="sidebar-brand" onClick={() => navigateTo("overview")}>
               <Activity size={20} strokeWidth={1.75} style={{ color: "var(--accent-ink)" }} aria-hidden="true" />
               <span className="brand-title">{t("brand.title")}</span>
             </button>
           </div>
         </header>
 
-      <div
-        className={`sidebar-backdrop ${mobileMenuOpen ? "open" : ""}`}
-        aria-hidden="true"
-        onClick={() => setMobileMenuOpen(false)}
-      />
+        <div
+          className={`sidebar-backdrop ${mobileMenuOpen ? "open" : ""}`}
+          aria-hidden="true"
+          onClick={() => setMobileMenuOpen(false)}
+        />
 
-      {/* Collapsible Left Sidebar / Mobile Slide-Over Drawer */}
-      <aside
-        className={`sidebar ${sidebarCollapsed ? "collapsed" : ""} ${mobileMenuOpen ? "mobile-open" : ""}`}
-        aria-label={t("a11y.primary_sidebar")}
-      >
-        <div className="sidebar-head-row">
-          <button
-            type="button"
-            className="sidebar-brand"
-            aria-label={t("nav.overview")}
-            onClick={() => navigateTo("overview")}
-          >
-            <Activity size={22} strokeWidth={1.75} style={{ color: "var(--accent-ink)", flexShrink: 0 }} aria-hidden="true" />
-            {(!sidebarCollapsed || mobileMenuOpen) && (
-              <div className="brand-title">{t("brand.title")}</div>
-            )}
-          </button>
-          <button
-            type="button"
-            className="sidebar-collapse-btn"
-            aria-label={sidebarCollapsed ? t("a11y.expand_sidebar") : t("a11y.collapse_sidebar")}
-            aria-expanded={!sidebarCollapsed}
-            onClick={toggleSidebar}
-          >
-            {sidebarCollapsed ? <PanelLeftOpen size={16} strokeWidth={1.5} aria-hidden="true" /> : <PanelLeftClose size={16} strokeWidth={1.5} aria-hidden="true" />}
-          </button>
-          <button
-            type="button"
-            className="mobile-close-btn"
-            aria-label={t("a11y.close_menu")}
-            onClick={() => setMobileMenuOpen(false)}
-          >
-            <X size={16} strokeWidth={1.5} aria-hidden="true" />
-          </button>
-        </div>
+        {/* Collapsible Left Sidebar / Mobile Slide-Over Drawer */}
+        <aside
+          className={`sidebar ${sidebarCollapsed ? "collapsed" : ""} ${mobileMenuOpen ? "mobile-open" : ""}`}
+          aria-label={t("a11y.primary_sidebar")}
+        >
+          <div className="sidebar-head-row">
+            <button
+              type="button"
+              className="sidebar-brand"
+              aria-label={t("nav.overview")}
+              onClick={() => navigateTo("overview")}
+            >
+              <Activity
+                size={22}
+                strokeWidth={1.75}
+                style={{ color: "var(--accent-ink)", flexShrink: 0 }}
+                aria-hidden="true"
+              />
+              {(!sidebarCollapsed || mobileMenuOpen) && <div className="brand-title">{t("brand.title")}</div>}
+            </button>
+            <button
+              type="button"
+              className="sidebar-collapse-btn"
+              aria-label={sidebarCollapsed ? t("a11y.expand_sidebar") : t("a11y.collapse_sidebar")}
+              aria-expanded={!sidebarCollapsed}
+              onClick={toggleSidebar}
+            >
+              {sidebarCollapsed ? (
+                <PanelLeftOpen size={16} strokeWidth={1.5} aria-hidden="true" />
+              ) : (
+                <PanelLeftClose size={16} strokeWidth={1.5} aria-hidden="true" />
+              )}
+            </button>
+            <button
+              type="button"
+              className="mobile-close-btn"
+              aria-label={t("a11y.close_menu")}
+              onClick={() => setMobileMenuOpen(false)}
+            >
+              <X size={16} strokeWidth={1.5} aria-hidden="true" />
+            </button>
+          </div>
 
           {authStatus.demo_credentials?.reset_at && (
             <div className="demo-reset-pill demo-reset-controls" title={t("auth.demo_resets")}>
-              {!sidebarCollapsed || mobileMenuOpen ? `${t("auth.demo_reset") } · ` : ""}
-              <span className="tabular-nums">{Math.floor(demoSeconds / 60)}:{String(demoSeconds % 60).padStart(2, "0")}</span>
-              <DemoResetButton/>
+              {!sidebarCollapsed || mobileMenuOpen ? `${t("auth.demo_reset")} · ` : ""}
+              <span className="tabular-nums">
+                {Math.floor(demoSeconds / 60)}:{String(demoSeconds % 60).padStart(2, "0")}
+              </span>
+              <DemoResetButton />
             </div>
           )}
 
-        {/* Grouped Workspace Preferences: Theme -> Language -> Account */}
-        <div className="sidebar-section-group">
-          {(!sidebarCollapsed || mobileMenuOpen) && (
-            <div className="sidebar-section-title">{t("sidebar.workspace")}</div>
-          )}
-          <ThemeMenu mode={themeMode} collapsed={sidebarCollapsed && !mobileMenuOpen} direction="down" onChange={updateThemeMode} />
-          <LanguageMenu collapsed={sidebarCollapsed && !mobileMenuOpen} direction="down" />
+          {/* Grouped Workspace Preferences: Theme -> Language -> Account */}
+          <div className="sidebar-section-group">
+            {(!sidebarCollapsed || mobileMenuOpen) && (
+              <div className="sidebar-section-title">{t("sidebar.workspace")}</div>
+            )}
+            <ThemeMenu
+              mode={themeMode}
+              collapsed={sidebarCollapsed && !mobileMenuOpen}
+              direction="down"
+              onChange={updateThemeMode}
+            />
+            <LanguageMenu collapsed={sidebarCollapsed && !mobileMenuOpen} direction="down" />
+          </div>
 
-        </div>
-
-        {/* Styled Active Server Switcher */}
-        {servers.length > 0 && (
-          <ServerMenu
-            collapsed={sidebarCollapsed && !mobileMenuOpen}
-            servers={servers.map((server) => server.id === status?.server.id ? status.server : server)}
-            serverId={serverId}
-            onSelect={(id) => {
-              selectServer(id);
-              setMobileMenuOpen(false);
-            }}
-          />
-        )}
-
-        <nav className="sidebar-nav" aria-label={t("a11y.main_nav")}>
-          <a
-            href={VIEW_PATHS.overview}
-            className={`nav-item ${view === "overview" ? "active" : ""}`}
-            aria-label={t("nav.overview")}
-            aria-current={view === "overview" ? "page" : undefined}
-            onClick={(e) => navigateTo("overview", e)}
-          >
-            <Home size={17} strokeWidth={1.5} aria-hidden="true" />
-            {(!sidebarCollapsed || mobileMenuOpen) && <span>{t("nav.overview")}</span>}
-          </a>
-          <a
-            href={`/activity/${activityTab}`}
-            className={`nav-item ${view === "queue" ? "active" : ""}`}
-            aria-label={t("nav.queue")}
-            aria-current={view === "queue" ? "page" : undefined}
-            onClick={(e) => navigateTo("queue", e)}
-          >
-            <Layers size={17} strokeWidth={1.5} aria-hidden="true" />
-            {(!sidebarCollapsed || mobileMenuOpen) && <span>{t("nav.queue")}</span>}
-          </a>
-          <a
-            href={`/arr/${arrTab}`}
-            className={`nav-item ${view === "arr" ? "active" : ""}`}
-            aria-label={t("nav.arr")}
-            aria-current={view === "arr" ? "page" : undefined}
-            onClick={(e) => navigateTo("arr", e)}
-          >
-            <Radar size={17} strokeWidth={1.5} aria-hidden="true" />
-            {(!sidebarCollapsed || mobileMenuOpen) && <span>{t("nav.arr")}</span>}
-          </a>
-          <a
-            href={VIEW_PATHS.settings}
-            className={`nav-item ${["settings", "connections-settings", "arr-settings", "transfer-settings", "access"].includes(view) ? "active" : ""}`}
-            aria-label={t("nav.settings")}
-            aria-current={["settings", "connections-settings", "arr-settings", "transfer-settings", "access"].includes(view) ? "page" : undefined}
-            onClick={(e) => navigateTo("settings", e, "general")}
-          >
-            <Settings size={17} strokeWidth={1.5} aria-hidden="true" />
-            {(!sidebarCollapsed || mobileMenuOpen) && <span>{t("nav.settings")}</span>}
-          </a>
-        </nav>
-
-        <div className="sidebar-foot">
-          <InstallApp showText={!sidebarCollapsed || mobileMenuOpen} />
-          <a
-            href={VIEW_PATHS.docs}
-            className={`nav-item ${view === "docs" ? "active" : ""}`}
-            aria-label={t("nav.docs")}
-            aria-current={view === "docs" ? "page" : undefined}
-            onClick={(e) => navigateTo("docs", e)}
-          >
-            <BookOpen size={17} strokeWidth={1.5} aria-hidden="true" />
-            {(!sidebarCollapsed || mobileMenuOpen) && <span>{t("nav.docs")}</span>}
-          </a>
-          {versionInfo && (
-            <VersionStatus
-              info={versionInfo}
-              showText={!sidebarCollapsed || mobileMenuOpen}
-              canManage={isAdmin}
-              demo={Boolean(authStatus.demo_credentials)}
-              onUpdate={setVersionInfo}
+          {/* Styled Active Server Switcher */}
+          {servers.length > 0 && (
+            <ServerMenu
+              collapsed={sidebarCollapsed && !mobileMenuOpen}
+              servers={servers.map((server) => (server.id === status?.server.id ? status.server : server))}
+              serverId={serverId}
+              onSelect={(id) => {
+                selectServer(id);
+                setMobileMenuOpen(false);
+              }}
             />
           )}
-          <div className="sidebar-account-row">
-          <a
-            href={VIEW_PATHS.account}
-            className={`nav-item ${view === "account" ? "active" : ""}`}
-            aria-label={t("nav.account")}
-            aria-current={view === "account" ? "page" : undefined}
-            title={sidebarCollapsed && !mobileMenuOpen ? `${t("nav.account")} (${authStatus.user.username})` : undefined}
-            onClick={(e) => navigateTo("account", e)}
-          >
-            <UserIcon size={17} strokeWidth={1.6} aria-hidden="true" />
-            {(!sidebarCollapsed || mobileMenuOpen) && (
-              <>
-                <span className="sidebar-item-label">{authStatus.user.username} <span className="muted small">({t(`role.${authStatus.user.role}`)})</span></span>
 
-              </>
-            )}
-          </a>
-            <button type="button" className="btn btn-sm btn-signout" aria-label={t("sidebar.sign_out")}
-              title={t("sidebar.sign_out")} onClick={() => setConfirmSignOut(true)}>
-              <LogOut size={15} aria-hidden="true" />
-            </button>
-          </div>
-        </div>
-      </aside>
-
-      <main id="main-content" className="app-main" tabIndex={-1}>
-        {!isOnline && (
-          <div className="err-banner" role="status" style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <WifiOff size={15} aria-hidden="true" />
-            <span>Offline or poor network connection — retrying automatically when connectivity returns…</span>
-          </div>
-        )}
-        {view === "overview" && (
-          <header className="topbar">
-            <h1 className="topbar-title">{t(VIEW_TITLE_KEYS[view])}</h1>
-            <div className="topbar-actions">
-              <button
-                type="button"
-                className="pill"
-                aria-label={t("a11y.inspect_streams")}
-                onClick={() => setStreamsOpen(true)}
-              >
-                <span className={`dot ${status && !status.plex.connected ? "offline" : (status?.plex.active_streams || 0) > 0 ? "live" : ""}`} aria-hidden="true" />
-                <span className={status && !status.plex.connected ? "offline-text" : undefined}>
-                  {status && !status.plex.connected ? t("status.disconnected")
-                    : status?.plex.streams_available === false || !status ? t("topbar.streams_unavailable")
-                    : status.plex.active_streams === 1
-                    ? t("topbar.stream_one", { count: localeFmt.fmtNum(1) as unknown as number })
-                    : t("topbar.stream_many", { count: localeFmt.fmtNum(status?.plex.active_streams || 0) as unknown as number })}
-                </span>
-              </button>
-            </div>
-          </header>
-        )}
-
-        {serversLoaded &&
-          servers.length === 0 &&
-          (view === "overview" ||
-            view === "queue" ||
-            view === "arr" ||
-            view === "arr-settings" ||
-            view === "transfer-settings" ||
-            (view === "settings" && settingsCategory === "scanner")) && (
-            <div className="card" role="status" style={{ padding: 20 }}>
-              <h3 style={{ marginTop: 0 }}>{t("error.no_servers")}</h3>
-              {isAdmin && (
-                <div className="modal-actions">
-                  <AddPlexServer
-                    user={authStatus.user}
-                    demo={Boolean(authStatus.demo_credentials)}
-                    enabled={true}
-                    onAdded={async () => {
-                      await refreshServers();
-                    }}
-                  />
-                </div>
-              )}
-            </div>
-          )}
-        {["settings", "connections-settings", "arr-settings", "transfer-settings", "access"].includes(view) && (
-          <nav ref={settingsTabsRef} className="tab-bar settings-tabs" aria-label={t("nav.settings")}>
+          <nav className="sidebar-nav" aria-label={t("a11y.main_nav")}>
             <a
-              className={`tab-btn ${view === "settings" && settingsCategory === "general" ? "active" : ""}`}
-              href="/settings/general"
-              aria-current={view === "settings" && settingsCategory === "general" ? "page" : undefined}
-              onClick={(event) => navigateTo("settings", event, "general")}
+              href={VIEW_PATHS.overview}
+              className={`nav-item ${view === "overview" ? "active" : ""}`}
+              aria-label={t("nav.overview")}
+              aria-current={view === "overview" ? "page" : undefined}
+              onClick={(e) => navigateTo("overview", e)}
             >
-              <SlidersHorizontal size={15} aria-hidden="true" />
-              {t("settings.category.general")}
+              <Home size={17} strokeWidth={1.5} aria-hidden="true" />
+              {(!sidebarCollapsed || mobileMenuOpen) && <span>{t("nav.overview")}</span>}
             </a>
             <a
-              className={`tab-btn ${view === "connections-settings" ? "active" : ""}`}
-              href={VIEW_PATHS["connections-settings"]}
-              aria-current={view === "connections-settings" ? "page" : undefined}
-              onClick={(event) => navigateTo("connections-settings", event)}
+              href={`/activity/${activityTab}`}
+              className={`nav-item ${view === "queue" ? "active" : ""}`}
+              aria-label={t("nav.queue")}
+              aria-current={view === "queue" ? "page" : undefined}
+              onClick={(e) => navigateTo("queue", e)}
             >
-              <Plug size={15} aria-hidden="true" />
-              {t("settings.category.connections")}
+              <Layers size={17} strokeWidth={1.5} aria-hidden="true" />
+              {(!sidebarCollapsed || mobileMenuOpen) && <span>{t("nav.queue")}</span>}
             </a>
             <a
-              className={`tab-btn ${view === "settings" && settingsCategory === "scanner" ? "active" : ""}`}
-              href="/settings/scanner"
-              aria-current={view === "settings" && settingsCategory === "scanner" ? "page" : undefined}
-              onClick={(event) => navigateTo("settings", event, "scanner")}
+              href={`/arr/${arrTab}`}
+              className={`nav-item ${view === "arr" ? "active" : ""}`}
+              aria-label={t("nav.arr")}
+              aria-current={view === "arr" ? "page" : undefined}
+              onClick={(e) => navigateTo("arr", e)}
             >
-              <ScanLine size={15} aria-hidden="true" />
-              {t("settings.category.scanner")}
+              <Radar size={17} strokeWidth={1.5} aria-hidden="true" />
+              {(!sidebarCollapsed || mobileMenuOpen) && <span>{t("nav.arr")}</span>}
             </a>
             <a
-              className={`tab-btn ${view === "arr-settings" ? "active" : ""}`}
-              href={VIEW_PATHS["arr-settings"]}
-              aria-current={view === "arr-settings" ? "page" : undefined}
-              onClick={(event) => navigateTo("arr-settings", event)}
+              href={VIEW_PATHS.settings}
+              className={`nav-item ${["settings", "connections-settings", "arr-settings", "transfer-settings", "access"].includes(view) ? "active" : ""}`}
+              aria-label={t("nav.settings")}
+              aria-current={
+                ["settings", "connections-settings", "arr-settings", "transfer-settings", "access"].includes(view)
+                  ? "page"
+                  : undefined
+              }
+              onClick={(e) => navigateTo("settings", e, "general")}
             >
-              <Radar size={15} aria-hidden="true" />
-              {t("arr.settings.heading")}
-            </a>
-            <a
-              className={`tab-btn ${view === "transfer-settings" ? "active" : ""}`}
-              href={VIEW_PATHS["transfer-settings"]}
-              aria-current={view === "transfer-settings" ? "page" : undefined}
-              onClick={(event) => navigateTo("transfer-settings", event)}
-            >
-              <ArrowRightLeft size={15} aria-hidden="true" />
-              {t("transfers.heading")}
-            </a>
-            <a
-              className={`tab-btn ${view === "access" ? "active" : ""}`}
-              href={VIEW_PATHS.access}
-              aria-current={view === "access" ? "page" : undefined}
-              onClick={(event) => navigateTo("access", event)}
-            >
-              <Shield size={15} aria-hidden="true" />
-              {t("nav.access")}
+              <Settings size={17} strokeWidth={1.5} aria-hidden="true" />
+              {(!sidebarCollapsed || mobileMenuOpen) && <span>{t("nav.settings")}</span>}
             </a>
           </nav>
+
+          <div className="sidebar-foot">
+            <InstallApp showText={!sidebarCollapsed || mobileMenuOpen} />
+            <a
+              href={VIEW_PATHS.docs}
+              className={`nav-item ${view === "docs" ? "active" : ""}`}
+              aria-label={t("nav.docs")}
+              aria-current={view === "docs" ? "page" : undefined}
+              onClick={(e) => navigateTo("docs", e)}
+            >
+              <BookOpen size={17} strokeWidth={1.5} aria-hidden="true" />
+              {(!sidebarCollapsed || mobileMenuOpen) && <span>{t("nav.docs")}</span>}
+            </a>
+            {versionInfo && (
+              <VersionStatus
+                info={versionInfo}
+                showText={!sidebarCollapsed || mobileMenuOpen}
+                canManage={isAdmin}
+                demo={Boolean(authStatus.demo_credentials)}
+                onUpdate={setVersionInfo}
+              />
+            )}
+            <div className="sidebar-account-row">
+              <a
+                href={VIEW_PATHS.account}
+                className={`nav-item ${view === "account" ? "active" : ""}`}
+                aria-label={t("nav.account")}
+                aria-current={view === "account" ? "page" : undefined}
+                title={
+                  sidebarCollapsed && !mobileMenuOpen ? `${t("nav.account")} (${authStatus.user.username})` : undefined
+                }
+                onClick={(e) => navigateTo("account", e)}
+              >
+                <UserIcon size={17} strokeWidth={1.6} aria-hidden="true" />
+                {(!sidebarCollapsed || mobileMenuOpen) && (
+                  <>
+                    <span className="sidebar-item-label">
+                      {authStatus.user.username}{" "}
+                      <span className="muted small">({t(`role.${authStatus.user.role}`)})</span>
+                    </span>
+                  </>
+                )}
+              </a>
+              <button
+                type="button"
+                className="btn btn-sm btn-signout"
+                aria-label={t("sidebar.sign_out")}
+                title={t("sidebar.sign_out")}
+                onClick={() => setConfirmSignOut(true)}
+              >
+                <LogOut size={15} aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        </aside>
+
+        <main id="main-content" className="app-main" tabIndex={-1}>
+          {!isOnline && (
+            <div className="err-banner" role="status" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <WifiOff size={15} aria-hidden="true" />
+              <span>Offline or poor network connection — retrying automatically when connectivity returns…</span>
+            </div>
+          )}
+          {view === "overview" && (
+            <header className="topbar">
+              <h1 className="topbar-title">{t(VIEW_TITLE_KEYS[view])}</h1>
+              <div className="topbar-actions">
+                <button
+                  type="button"
+                  className="pill"
+                  aria-label={t("a11y.inspect_streams")}
+                  onClick={() => setStreamsOpen(true)}
+                >
+                  <span
+                    className={`dot ${status && !status.plex.connected ? "offline" : (status?.plex.active_streams || 0) > 0 ? "live" : ""}`}
+                    aria-hidden="true"
+                  />
+                  <span className={status && !status.plex.connected ? "offline-text" : undefined}>
+                    {status && !status.plex.connected
+                      ? t("status.disconnected")
+                      : status?.plex.streams_available === false || !status
+                        ? t("topbar.streams_unavailable")
+                        : status.plex.active_streams === 1
+                          ? t("topbar.stream_one", { count: localeFmt.fmtNum(1) as unknown as number })
+                          : t("topbar.stream_many", {
+                              count: localeFmt.fmtNum(status?.plex.active_streams || 0) as unknown as number,
+                            })}
+                  </span>
+                </button>
+              </div>
+            </header>
+          )}
+
+          {serversLoaded &&
+            servers.length === 0 &&
+            (view === "overview" ||
+              view === "queue" ||
+              view === "arr" ||
+              view === "arr-settings" ||
+              view === "transfer-settings" ||
+              (view === "settings" && settingsCategory === "scanner")) && (
+              <div className="card" role="status" style={{ padding: 20 }}>
+                <h3 style={{ marginTop: 0 }}>{t("error.no_servers")}</h3>
+                {isAdmin && (
+                  <div className="modal-actions">
+                    <AddPlexServer
+                      user={authStatus.user}
+                      demo={Boolean(authStatus.demo_credentials)}
+                      enabled={true}
+                      onAdded={async () => {
+                        await refreshServers();
+                      }}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+          {["settings", "connections-settings", "arr-settings", "transfer-settings", "access"].includes(view) && (
+            <nav ref={settingsTabsRef} className="tab-bar settings-tabs" aria-label={t("nav.settings")}>
+              <a
+                className={`tab-btn ${view === "settings" && settingsCategory === "general" ? "active" : ""}`}
+                href="/settings/general"
+                aria-current={view === "settings" && settingsCategory === "general" ? "page" : undefined}
+                onClick={(event) => navigateTo("settings", event, "general")}
+              >
+                <SlidersHorizontal size={15} aria-hidden="true" />
+                {t("settings.category.general")}
+              </a>
+              <a
+                className={`tab-btn ${view === "connections-settings" ? "active" : ""}`}
+                href={VIEW_PATHS["connections-settings"]}
+                aria-current={view === "connections-settings" ? "page" : undefined}
+                onClick={(event) => navigateTo("connections-settings", event)}
+              >
+                <Plug size={15} aria-hidden="true" />
+                {t("settings.category.connections")}
+              </a>
+              <a
+                className={`tab-btn ${view === "settings" && settingsCategory === "scanner" ? "active" : ""}`}
+                href="/settings/scanner"
+                aria-current={view === "settings" && settingsCategory === "scanner" ? "page" : undefined}
+                onClick={(event) => navigateTo("settings", event, "scanner")}
+              >
+                <ScanLine size={15} aria-hidden="true" />
+                {t("settings.category.scanner")}
+              </a>
+              <a
+                className={`tab-btn ${view === "arr-settings" ? "active" : ""}`}
+                href={VIEW_PATHS["arr-settings"]}
+                aria-current={view === "arr-settings" ? "page" : undefined}
+                onClick={(event) => navigateTo("arr-settings", event)}
+              >
+                <Radar size={15} aria-hidden="true" />
+                {t("arr.settings.heading")}
+              </a>
+              <a
+                className={`tab-btn ${view === "transfer-settings" ? "active" : ""}`}
+                href={VIEW_PATHS["transfer-settings"]}
+                aria-current={view === "transfer-settings" ? "page" : undefined}
+                onClick={(event) => navigateTo("transfer-settings", event)}
+              >
+                <ArrowRightLeft size={15} aria-hidden="true" />
+                {t("transfers.heading")}
+              </a>
+              <a
+                className={`tab-btn ${view === "access" ? "active" : ""}`}
+                href={VIEW_PATHS.access}
+                aria-current={view === "access" ? "page" : undefined}
+                onClick={(event) => navigateTo("access", event)}
+              >
+                <Shield size={15} aria-hidden="true" />
+                {t("nav.access")}
+              </a>
+            </nav>
+          )}
+          {!status &&
+            servers.length > 0 &&
+            (view === "overview" || (view === "settings" && settingsCategory === "scanner")) && <LoadingState />}
+          <Suspense fallback={<LoadingState />}>
+            {view === "overview" && status && (
+              <OverviewView
+                key={serverId}
+                serverId={serverId}
+                status={status}
+                displayPrefs={displayPrefs}
+                canScan={canScan}
+                onOpenSync={() => setSyncOpen(true)}
+                onConfirmSkip={openConfirmSkip}
+                onConfirmIgnoreCurrent={openConfirmIgnoreCurrent}
+                onConfirmInterrupt={openConfirmInterrupt}
+                onConfirmScanLib={openConfirmScanLib}
+                onNavigateActivity={navigateToActivity}
+                onNavigateArr={navigateToArr}
+                canManage={isAdmin}
+                onRefreshStatus={() => void refreshStatus()}
+                toast={toast}
+              />
+            )}
+            {view === "arr" && serverId && (
+              <ArrView
+                key={serverId}
+                serverId={serverId}
+                libraries={status?.libraries || []}
+                arrState={status?.arr}
+                version={status?.version || 0}
+                canScan={canScan}
+                activeTab={arrTab}
+                onTabChange={handleArrTabChange}
+                onOpenSettings={isAdmin ? () => navigateTo("arr-settings") : undefined}
+                onRefreshStatus={() => void refreshStatus()}
+                toast={toast}
+              />
+            )}
+            {view === "arr-settings" && (
+              <ArrSettingsView
+                key={serverId}
+                serverId={serverId}
+                libraries={status?.libraries || []}
+                isAdmin={isAdmin}
+                user={authStatus.user}
+                onDirtyChange={setHasUnsavedChanges}
+                onOpenConnections={() => navigateTo("connections-settings")}
+                onSaved={() => void refreshStatus()}
+                toast={toast}
+              />
+            )}
+            {view === "queue" && serverId && (
+              <QueueView
+                key={serverId}
+                serverId={serverId}
+                libraries={status?.libraries || []}
+                catalogVersion={status?.catalog_version || 0}
+                canScan={canScan}
+                activeTab={activityTab}
+                onTabChange={handleActivityTabChange}
+                canManage={isAdmin}
+                version={status?.version || 0}
+                uploadState={status?.uploads}
+                pendingTriggers={status?.daemon.pending_triggers || []}
+                onConfirmSkip={openConfirmSkip}
+                toast={toast}
+              />
+            )}
+            {view === "transfer-settings" && (
+              <TransferSettingsView
+                accountRevision={status?.uploads?.accounts_version ?? 0}
+                user={authStatus.user}
+                key={serverId}
+                serverId={serverId}
+                isAdmin={isAdmin}
+                onDirtyChange={setHasUnsavedChanges}
+                onOpenConnections={() => navigateTo("connections-settings")}
+                toast={toast}
+              />
+            )}
+            {view === "connections-settings" && (
+              <ConnectionsSettingsView
+                key={serverId || "no-server"}
+                serverId={serverId}
+                servers={servers}
+                status={status}
+                isAdmin={isAdmin}
+                canScan={canScan}
+                demo={Boolean(authStatus.demo_credentials)}
+                user={authStatus.user}
+                onSelectServer={(id) => {
+                  selectServer(id);
+                  toast("Switched active server");
+                }}
+                onServersChanged={async () => {
+                  await refreshServers();
+                  await refreshStatus();
+                }}
+                onDirtyChange={setHasUnsavedChanges}
+                toast={toast}
+              />
+            )}
+            {view === "settings" && (settingsCategory === "general" || status) && (
+              <SettingsView
+                category={settingsCategory}
+                user={authStatus.user}
+                key={serverId || "general"}
+                serverId={serverId}
+                status={status}
+                displayPrefs={displayPrefs}
+                isAdmin={isAdmin}
+                canScan={canScan}
+                themeMode={themeMode}
+                accentColor={accentColor}
+                onThemeModeChange={updateThemeMode}
+                onAccentColorChange={updateAccentColor}
+                onDisplayPrefsSaved={setDisplayPrefs}
+                onDirtyChange={setHasUnsavedChanges}
+                onServersChanged={async () => {
+                  await refreshServers();
+                  await refreshStatus();
+                }}
+                toast={toast}
+              />
+            )}
+            {view === "access" && (
+              <AccessView
+                demoMode={Boolean(authStatus.demo_credentials)}
+                user={authStatus.user}
+                servers={servers}
+                onDirtyChange={setHasUnsavedChanges}
+                toast={toast}
+              />
+            )}
+            {view === "account" && (
+              <AccountView
+                user={authStatus.user}
+                authenticationPolicy={authStatus.authentication_policy}
+                demoMode={Boolean(authStatus.demo_credentials)}
+                oidcEnabled={authStatus.oidc_enabled}
+                onDirtyChange={setHasUnsavedChanges}
+                onUserRefresh={async () => {
+                  await refreshAuth();
+                  await refreshServers();
+                }}
+                toast={toast}
+              />
+            )}
+            {view === "docs" && <ApiDocsView serverId={serverId} servers={servers} />}
+          </Suspense>
+        </main>
+
+        <ConfirmModal
+          open={confirmState.open}
+          title={confirmState.title}
+          message={confirmState.message}
+          confirmLabel={confirmState.confirmLabel}
+          onConfirm={confirmState.onConfirm}
+          onCancel={() => setConfirmState((s) => ({ ...s, open: false }))}
+        />
+
+        <SyncModal
+          open={syncOpen}
+          onCancel={() => setSyncOpen(false)}
+          onDelta={() => {
+            setSyncOpen(false);
+            void serverApi(serverId, "/control/refresh", "POST").then(() => {
+              toast("Delta sync queued");
+              void refreshStatus();
+            });
+          }}
+          onFull={() => {
+            setSyncOpen(false);
+            void serverApi(serverId, "/control/refresh?full=true", "POST").then(() => {
+              toast("Full re-index queued");
+              void refreshStatus();
+            });
+          }}
+        />
+
+        <StreamsModal
+          open={streamsOpen}
+          serverId={serverId}
+          server={activeServer}
+          connected={Boolean(status?.plex.connected)}
+          sessions={status?.plex.connected ? status.plex.sessions || [] : []}
+          transcodes={status?.plex.active_transcodes || 0}
+          onClose={() => setStreamsOpen(false)}
+        />
+
+        <ConfirmModal
+          open={confirmSignOut}
+          title={t("sidebar.sign_out")}
+          message={t("sidebar.sign_out_confirm")}
+          confirmLabel={t("sidebar.sign_out")}
+          onCancel={() => setConfirmSignOut(false)}
+          onConfirm={async () => {
+            try {
+              await api("/api/auth/logout", "POST");
+              setConfirmSignOut(false);
+              setStatus(null);
+              await refreshAuth();
+            } catch (error) {
+              if (error instanceof Error) toast(error.message, "error");
+            }
+          }}
+        />
+
+        {toasts.length > 0 && (
+          <div className="toast-stack" role="region" aria-label={t("notifications.title")}>
+            {toasts.map((item) => (
+              <Toast key={item.id} {...item} dismiss={dismissToast} />
+            ))}
+          </div>
         )}
-        {!status && servers.length > 0 && (view === "overview" || (view === "settings" && settingsCategory === "scanner")) && <LoadingState />}
-        <Suspense fallback={<LoadingState />}>
-          {view === "overview" && status && (
-            <OverviewView
-              key={serverId}
-              serverId={serverId}
-              status={status}
-              displayPrefs={displayPrefs}
-              canScan={canScan}
-              onOpenSync={() => setSyncOpen(true)}
-              onConfirmSkip={openConfirmSkip}
-              onConfirmIgnoreCurrent={openConfirmIgnoreCurrent}
-              onConfirmInterrupt={openConfirmInterrupt}
-              onConfirmScanLib={openConfirmScanLib}
-              onNavigateActivity={navigateToActivity}
-              onNavigateArr={navigateToArr}
-              canManage={isAdmin}
-              onRefreshStatus={() => void refreshStatus()}
-              toast={toast}
-            />
-          )}
-          {view === "arr" && serverId && (
-            <ArrView
-              key={serverId}
-              serverId={serverId}
-              libraries={status?.libraries || []}
-              arrState={status?.arr}
-              version={status?.version || 0}
-              canScan={canScan}
-              activeTab={arrTab}
-              onTabChange={handleArrTabChange}
-              onOpenSettings={isAdmin ? () => navigateTo("arr-settings") : undefined}
-              onRefreshStatus={() => void refreshStatus()}
-              toast={toast}
-            />
-          )}
-          {view === "arr-settings" && (
-            <ArrSettingsView
-              key={serverId}
-              serverId={serverId}
-              libraries={status?.libraries || []}
-              isAdmin={isAdmin}
-              user={authStatus.user}
-              onDirtyChange={setHasUnsavedChanges}
-              onOpenConnections={() => navigateTo("connections-settings")}
-              onSaved={() => void refreshStatus()}
-              toast={toast}
-            />
-          )}
-          {view === "queue" && serverId && (
-            <QueueView
-              key={serverId}
-              serverId={serverId}
-              libraries={status?.libraries || []}
-              catalogVersion={status?.catalog_version || 0}
-              canScan={canScan}
-              activeTab={activityTab}
-              onTabChange={handleActivityTabChange}
-              canManage={isAdmin}
-              version={status?.version || 0}
-              uploadState={status?.uploads}
-              pendingTriggers={status?.daemon.pending_triggers||[]}
-              onConfirmSkip={openConfirmSkip}
-              toast={toast}
-            />
-          )}
-          {view === "transfer-settings" && (
-            <TransferSettingsView
-              accountRevision={status?.uploads?.accounts_version ?? 0}
-              user={authStatus.user}
-              key={serverId}
-              serverId={serverId}
-              isAdmin={isAdmin}
-              onDirtyChange={setHasUnsavedChanges}
-              onOpenConnections={() => navigateTo("connections-settings")}
-              toast={toast}
-            />
-          )}
-          {view === "connections-settings" && (
-            <ConnectionsSettingsView
-              key={serverId || "no-server"}
-              serverId={serverId}
-              servers={servers}
-              status={status}
-              isAdmin={isAdmin}
-              canScan={canScan}
-              demo={Boolean(authStatus.demo_credentials)}
-              user={authStatus.user}
-              onSelectServer={(id) => {
-                selectServer(id);
-                toast("Switched active server");
-              }}
-              onServersChanged={async () => {
-                await refreshServers();
-                await refreshStatus();
-              }}
-              onDirtyChange={setHasUnsavedChanges}
-              toast={toast}
-            />
-          )}
-          {view === "settings" && (settingsCategory === "general" || status) && (
-            <SettingsView
-              category={settingsCategory}
-              user={authStatus.user}
-              key={serverId || "general"}
-              serverId={serverId}
-              status={status}
-              displayPrefs={displayPrefs}
-              isAdmin={isAdmin}
-              canScan={canScan}
-              themeMode={themeMode}
-              accentColor={accentColor}
-              onThemeModeChange={updateThemeMode}
-              onAccentColorChange={updateAccentColor}
-              onDisplayPrefsSaved={setDisplayPrefs}
-              onDirtyChange={setHasUnsavedChanges}
-              onServersChanged={async () => {
-                await refreshServers();
-                await refreshStatus();
-              }}
-              toast={toast}
-            />
-          )}
-          {view === "access" && (
-            <AccessView
-              demoMode={Boolean(authStatus.demo_credentials)}
-              user={authStatus.user}
-              servers={servers}
-              onDirtyChange={setHasUnsavedChanges}
-              toast={toast}
-            />
-          )}
-          {view === "account" && (
-            <AccountView
-              user={authStatus.user}
-              authenticationPolicy={authStatus.authentication_policy}
-              demoMode={Boolean(authStatus.demo_credentials)}
-              oidcEnabled={authStatus.oidc_enabled}
-              onDirtyChange={setHasUnsavedChanges}
-              onUserRefresh={async () => {
-                await refreshAuth();
-                await refreshServers();
-              }}
-              toast={toast}
-            />
-          )}
-          {view === "docs" && <ApiDocsView serverId={serverId} servers={servers} />}
-        </Suspense>
-      </main>
-
-      <ConfirmModal
-        open={confirmState.open}
-        title={confirmState.title}
-        message={confirmState.message}
-        confirmLabel={confirmState.confirmLabel}
-        onConfirm={confirmState.onConfirm}
-        onCancel={() => setConfirmState((s) => ({ ...s, open: false }))}
-      />
-
-      <SyncModal
-        open={syncOpen}
-        onCancel={() => setSyncOpen(false)}
-        onDelta={() => {
-          setSyncOpen(false);
-          void serverApi(serverId, "/control/refresh", "POST").then(() => {
-            toast("Delta sync queued");
-            void refreshStatus();
-          });
-        }}
-        onFull={() => {
-          setSyncOpen(false);
-          void serverApi(serverId, "/control/refresh?full=true", "POST").then(() => {
-            toast("Full re-index queued");
-            void refreshStatus();
-          });
-        }}
-      />
-
-      <StreamsModal
-        open={streamsOpen}
-        serverId={serverId}
-        server={activeServer}
-        connected={Boolean(status?.plex.connected)}
-        sessions={status?.plex.connected ? status.plex.sessions || [] : []}
-        transcodes={status?.plex.active_transcodes || 0}
-        onClose={() => setStreamsOpen(false)}
-      />
-
-      <ConfirmModal open={confirmSignOut} title={t("sidebar.sign_out")} message={t("sidebar.sign_out_confirm")}
-        confirmLabel={t("sidebar.sign_out")} onCancel={() => setConfirmSignOut(false)} onConfirm={async () => {
-          try {
-            await api("/api/auth/logout", "POST");
-            setConfirmSignOut(false);
-            setStatus(null);
-            await refreshAuth();
-          } catch (error) {
-            if (error instanceof Error) toast(error.message, "error");
-          }
-        }} />
-
-      {toasts.length > 0 && (
-        <div className="toast-stack" role="region" aria-label={t("notifications.title")}>
-          {toasts.map((item) => <Toast key={item.id} {...item} dismiss={dismissToast} />)}
-        </div>
-      )}
       </div>
     </LocaleFormatProvider>
   );

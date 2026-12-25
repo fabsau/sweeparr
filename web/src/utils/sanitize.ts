@@ -2,6 +2,7 @@
  * Client-side input sanitization helpers (defense-in-depth alongside backend validation).
  */
 
+// biome-ignore lint/suspicious/noControlCharactersInRegex: intentional ASCII control-character stripping
 const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F]/g;
 
 /** Strips ASCII/C0 control characters (including NUL, CR, LF) and bounds length. */

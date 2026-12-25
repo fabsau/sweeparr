@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { SettingsView } from "../views/SettingsView";
 import type { DisplayPreferences, ServerStatus, User } from "../types";
@@ -10,7 +10,10 @@ vi.mock("react-i18next", () => ({
   }),
   initReactI18next: { type: "3rdParty", init: () => {} },
 }));
-vi.mock("../api", async (original) => ({ ...await original<typeof import("../api")>(), api: vi.fn().mockResolvedValue({}) }));
+vi.mock("../api", async (original) => ({
+  ...(await original<typeof import("../api")>()),
+  api: vi.fn().mockResolvedValue({}),
+}));
 vi.mock("../components/SecurityVerification", () => ({
   useSecurityVerification: () => ({ verify: vi.fn().mockResolvedValue(true), dialog: null }),
 }));
@@ -24,7 +27,12 @@ const defaultPrefs: DisplayPreferences = {
 
 it("disables Save after a library order round trip from an implicit default order", () => {
   const status = {
-    config: { library_priority: [], enabled_libraries: ["Movies", "Series"], library_capabilities: {}, path_mappings: [] },
+    config: {
+      library_priority: [],
+      enabled_libraries: ["Movies", "Series"],
+      library_capabilities: {},
+      path_mappings: [],
+    },
     libraries: [
       { title: "Movies", kind: "movie", total: 1 },
       { title: "Series", kind: "episode", total: 2 },

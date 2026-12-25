@@ -9,9 +9,9 @@ describe("api() client", () => {
   it("sends X-Requested-With and dispatches sweeparr:unauthorized on 401", async () => {
     const onUnauth = vi.fn();
     window.addEventListener("sweeparr:unauthorized", onUnauth);
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      new Response(JSON.stringify({ detail: "Unauthorized" }), { status: 401 })
-    );
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response(JSON.stringify({ detail: "Unauthorized" }), { status: 401 }));
 
     await expect(api("/api/servers")).rejects.toThrow("Unauthorized");
     expect(fetchSpy).toHaveBeenCalledTimes(1);
@@ -25,10 +25,12 @@ describe("api() client", () => {
     const onUnauth = vi.fn();
     window.addEventListener("sweeparr:unauthorized", onUnauth);
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      new Response(JSON.stringify({ detail: "Invalid credentials" }), { status: 401 })
+      new Response(JSON.stringify({ detail: "Invalid credentials" }), { status: 401 }),
     );
 
-    await expect(api("/api/auth/login", "POST", { username: "a", password: "b" })).rejects.toThrow("Invalid credentials");
+    await expect(api("/api/auth/login", "POST", { username: "a", password: "b" })).rejects.toThrow(
+      "Invalid credentials",
+    );
     expect(onUnauth).not.toHaveBeenCalled();
     window.removeEventListener("sweeparr:unauthorized", onUnauth);
   });

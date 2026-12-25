@@ -9,6 +9,28 @@ vi.mock("react-i18next", () => ({
   initReactI18next: { type: "3rdParty", init: () => {} },
 }));
 
+function SelectableTable({ rows }: { rows: { id: string }[] }) {
+  const selection = useTableSelection({
+    rows,
+    total: rows.length,
+    scope: "test",
+    enabled: true,
+    loadMatching: async () => rows,
+    notify: () => {},
+  });
+  return (
+    <table>
+      <tbody>
+        {rows.map((row) => (
+          <tr key={row.id} {...selection.rowProps(row)}>
+            {selection.cell(row, row.id)}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
 describe("Controls UI components", () => {
   it("SelectMenu opens, selects an option, and closes on Escape", () => {
     const onChange = vi.fn();
@@ -21,7 +43,7 @@ describe("Controls UI components", () => {
           { value: "admin", label: "Admin" },
         ]}
         onChange={onChange}
-      />
+      />,
     );
     const btn = screen.getByRole("button", { name: "Role" });
     expect(btn).toHaveTextContent("Viewer");
@@ -41,7 +63,7 @@ describe("Controls UI components", () => {
         confirmLabel="Delete"
         onConfirm={onConfirm}
         onCancel={onCancel}
-      />
+      />,
     );
     expect(screen.getByRole("alertdialog", { name: "Clear History" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
@@ -59,17 +81,7 @@ describe("Controls UI components", () => {
 
   it("Shift-click uses the target checkbox to select and deselect a range", () => {
     const rows = ["a", "b", "c", "d", "e"].map((id) => ({ id }));
-    function SelectableTable() {
-      const selection = useTableSelection({
-        rows, total: rows.length, scope: "test", enabled: true,
-        loadMatching: async () => rows, notify: () => {},
-      });
-      return <table><tbody>{rows.map((row) => (
-        <tr key={row.id} {...selection.rowProps(row)}>{selection.cell(row, row.id)}</tr>
-      ))}</tbody></table>;
-    }
-
-    render(<SelectableTable />);
+    render(<SelectableTable rows={rows} />);
     const click = (id: string, shiftKey = false) => {
       const box = screen.getByRole("checkbox", { name: id });
       fireEvent.click(box.parentElement!.querySelector(".custom-check-box")!, { shiftKey });
@@ -78,7 +90,10 @@ describe("Controls UI components", () => {
     click("a", true);
     expect(screen.getAllByRole("checkbox", { checked: true })).toHaveLength(5);
     click("c", true);
-    expect(screen.getAllByRole("checkbox", { checked: true }).map((node) => node.getAttribute("aria-label"))).toEqual(["d", "e"]);
+    expect(screen.getAllByRole("checkbox", { checked: true }).map((node) => node.getAttribute("aria-label"))).toEqual([
+      "d",
+      "e",
+    ]);
   });
 
   it("NumberStepper increments, decrements, and clamps bounds", () => {
@@ -86,7 +101,7 @@ describe("Controls UI components", () => {
     render(
       <LocaleFormatProvider numberLocale="en-US" dateLocale="en-US" timeFormat="24h">
         <NumberStepper value={10} min={5} max={15} step={5} ariaLabel="Delay" onChange={onChange} />
-      </LocaleFormatProvider>
+      </LocaleFormatProvider>,
     );
     fireEvent.click(screen.getByRole("button", { name: "Increase Delay" }));
     expect(onChange).toHaveBeenCalledWith(15);

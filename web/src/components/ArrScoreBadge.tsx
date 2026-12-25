@@ -54,9 +54,7 @@ export function ArrAvailabilityBadge({
           {t("arr.status.missing")}
         </span>
       )}
-      {linked && monitored === false && (
-        <span className="badge st-skipped">{t("arr.status.unmonitored")}</span>
-      )}
+      {linked && monitored === false && <span className="badge st-skipped">{t("arr.status.unmonitored")}</span>}
       {linked && released === false && !hasFile && (
         <span className="badge st-pending">{t("arr.status.unreleased")}</span>
       )}
@@ -85,11 +83,7 @@ export function ArrScoreBadge({ info }: { info?: ArrScoreInfo | null }) {
     },
     {
       label: t("arr.score.cutoff_status"),
-      value: !info.has_file
-        ? t("arr.status.missing")
-        : info.cutoff_met
-          ? t("arr.cutoff.met")
-          : t("arr.cutoff.unmet"),
+      value: !info.has_file ? t("arr.status.missing") : info.cutoff_met ? t("arr.cutoff.met") : t("arr.cutoff.unmet"),
     },
     ...(info.custom_formats && info.custom_formats.length > 0
       ? [{ label: t("arr.score.formats"), value: info.custom_formats.join(", ") }]
@@ -102,9 +96,7 @@ export function ArrScoreBadge({ info }: { info?: ArrScoreInfo | null }) {
   if (!info.has_file) {
     return (
       <div className="operation-status-detail">
-        <span className="small muted tabular-nums">
-          — / {fmtNum(info.cutoff_format_score)}
-        </span>
+        <span className="small muted tabular-nums">— / {fmtNum(info.cutoff_format_score)}</span>
         <InfoPopover title={t("arr.score.details_title")} rows={rows} />
       </div>
     );

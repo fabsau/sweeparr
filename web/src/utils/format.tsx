@@ -27,7 +27,7 @@ export function parseLocalizedInt(raw: string): number {
 export function createLocaleFormatter(
   numberLocale?: string,
   dateLocale?: string,
-  timeFormat?: string
+  timeFormat?: string,
 ): LocaleFormatContextValue {
   const numLoc = numberLocale || DEFAULT_LOCALE;
   const dtLoc = dateLocale || DEFAULT_LOCALE;
@@ -171,7 +171,7 @@ export function LocaleFormatProvider({
 }) {
   const value = useMemo(
     () => createLocaleFormatter(numberLocale, dateLocale, timeFormat),
-    [numberLocale, dateLocale, timeFormat]
+    [numberLocale, dateLocale, timeFormat],
   );
   return <LocaleFormatContext.Provider value={value}>{children}</LocaleFormatContext.Provider>;
 }

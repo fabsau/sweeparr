@@ -9,13 +9,25 @@ interface ScanFailure {
   finished_at: number;
 }
 
-export function scanErrors(detail: string): string[] {
-  return [...new Set(detail.split("|").map((part) => part.trim())
-    .filter((part) => part && !/^(?:added:|missing:|removed:|dry-run$)/i.test(part))
-    .map((part) => part.replace(/^error:\s*/i, "")))];
+function scanErrors(detail: string): string[] {
+  return [
+    ...new Set(
+      detail
+        .split("|")
+        .map((part) => part.trim())
+        .filter((part) => part && !/^(?:added:|missing:|removed:|dry-run$)/i.test(part))
+        .map((part) => part.replace(/^error:\s*/i, "")),
+    ),
+  ];
 }
 
-export function ScanFailurePopover({ serverId, itemKey, error, finishedAt, nextRetryAt }: {
+export function ScanFailurePopover({
+  serverId,
+  itemKey,
+  error,
+  finishedAt,
+  nextRetryAt,
+}: {
   serverId: string;
   itemKey?: string;
   error?: string;
@@ -29,18 +41,28 @@ export function ScanFailurePopover({ serverId, itemKey, error, finishedAt, nextR
   const rows = records.flatMap((failure) => {
     const message = scanErrors(failure.detail).join("\n");
     if (!message) return [];
-    return [{
-      label: failure.finished_at ? fmtDateTime(failure.finished_at) : t("explorer.reason").replace(/[:：]\s*$/, ""),
-      value: message,
-    }];
+    return [
+      {
+        label: failure.finished_at ? fmtDateTime(failure.finished_at) : t("explorer.reason").replace(/[:：]\s*$/, ""),
+        value: message,
+      },
+    ];
   });
   if (nextRetryAt) {
     rows.push({ label: t("explorer.next_retry").replace(/[:：]\s*$/, ""), value: fmtDateTime(nextRetryAt) });
   }
-  return <InfoPopover warning title={t("queue.info_error")} rows={rows}
-    onOpen={() => {
-      if (!itemKey) return;
-      const query = new URLSearchParams({ item_key: itemKey });
-      void serverApi<ScanFailure[]>(serverId, `/scan-failures?${query}`).then(setFailures).catch(() => undefined);
-    }} />;
+  return (
+    <InfoPopover
+      warning
+      title={t("queue.info_error")}
+      rows={rows}
+      onOpen={() => {
+        if (!itemKey) return;
+        const query = new URLSearchParams({ item_key: itemKey });
+        void serverApi<ScanFailure[]>(serverId, `/scan-failures?${query}`)
+          .then(setFailures)
+          .catch(() => undefined);
+      }}
+    />
+  );
 }

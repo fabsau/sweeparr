@@ -7,7 +7,10 @@ export function withFeedback<Args extends unknown[]>(
   notify: (message: string, tone?: ToastTone) => void,
 ): (...args: Args) => Promise<void> {
   return async (...args) => {
-    try { await action(...args); }
-    catch (reason) { notify(reason instanceof Error ? reason.message : String(reason), "error"); }
+    try {
+      await action(...args);
+    } catch (reason) {
+      notify(reason instanceof Error ? reason.message : String(reason), "error");
+    }
   };
 }

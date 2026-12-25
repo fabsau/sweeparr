@@ -1,12 +1,4 @@
-import {
-  CheckCircle2,
-  CircleDashed,
-  Clock3,
-  Loader2,
-  RotateCcw,
-  ShieldBan,
-  TriangleAlert,
-} from "lucide-react";
+import { CheckCircle2, CircleDashed, Clock3, Loader2, RotateCcw, ShieldBan, TriangleAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 const states = {
@@ -38,8 +30,7 @@ export function OperationStatus({ status }: { status: string }) {
         incomplete: "retry",
       } as Record<string, string>
     )[status] || status;
-  const { tone, icon: Icon } =
-    states[normalized as keyof typeof states] || states.paused;
+  const { tone, icon: Icon } = states[normalized as keyof typeof states] || states.paused;
   return (
     <span className={`badge operation-status st-${tone}`}>
       <Icon size={12} aria-hidden="true" />

@@ -24,10 +24,10 @@ export default defineConfig({
         },
         codeSplitting: {
           groups: [
-            { name: "react-vendor", test: /node_modules[\/](react|react-dom|scheduler)[\/]/ },
-            { name: "i18n-vendor", test: /node_modules[\/](i18next|react-i18next|i18next-browser-languagedetector)[\/]/ },
-            { name: "icons", test: /node_modules[\/]lucide-react[\/]/ },
-            { name: "auth-vendor", test: /node_modules[\/](@simplewebauthn[\/]browser|qrcode\.react)[\/]/ },
+            { name: "react-vendor", test: /node_modules[/](react|react-dom|scheduler)[/]/ },
+            { name: "i18n-vendor", test: /node_modules[/](i18next|react-i18next|i18next-browser-languagedetector)[/]/ },
+            { name: "icons", test: /node_modules[/]lucide-react[/]/ },
+            { name: "auth-vendor", test: /node_modules[/](@simplewebauthn[/]browser|qrcode\.react)[/]/ },
           ],
         },
       },

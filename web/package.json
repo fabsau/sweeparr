@@ -7,7 +7,11 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "lint": "biome check .",
+    "format": "biome format --write .",
+    "knip": "knip",
+    "test": "vitest run",
+    "e2e": "playwright test"
   },
   "dependencies": {
     "@simplewebauthn/browser": "14.2.0",
@@ -20,12 +24,16 @@
     "react-i18next": "18.0.4"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@biomejs/biome": "^2.6.8",
+    "@playwright/test": "^1.66.1",
     "@testing-library/jest-dom": "8.0.0",
     "@testing-library/react": "16.3.3",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.1",
     "jsdom": "31.3.0",
+    "knip": "^6.57.0",
     "typescript": "7.1.2",
     "vite": "8.4.4",
     "vitest": "5.1.2"

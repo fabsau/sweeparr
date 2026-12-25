@@ -20,7 +20,7 @@ function useModalA11y(open: boolean, onClose: () => void) {
     const el = modalRef.current;
     if (el) {
       const firstFocusable = el.querySelector<HTMLElement>(
-        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
       );
       firstFocusable?.focus();
     }
@@ -36,8 +36,8 @@ function useModalA11y(open: boolean, onClose: () => void) {
       if (e.key === "Tab" && modalRef.current) {
         const focusables = Array.from(
           modalRef.current.querySelectorAll<HTMLElement>(
-            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-          )
+            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          ),
         );
         if (focusables.length === 0) return;
         const first = focusables[0];
@@ -80,11 +80,13 @@ export function ModalShell({
   alert?: boolean;
 }) {
   const { t } = useTranslation();
-  const close = () => { if (!locked) onClose(); };
+  const close = () => {
+    if (!locked) onClose();
+  };
   const modalRef = useModalA11y(open, close);
   const backdropRef = useRef<HTMLDivElement>(null);
-  usePopupExit(open,modalRef);
-  usePopupExit(open,backdropRef);
+  usePopupExit(open, modalRef);
+  usePopupExit(open, backdropRef);
   if (!open) return null;
   return createPortal(
     <>
@@ -98,13 +100,20 @@ export function ModalShell({
       >
         <header className="modal-head">
           <h3>{ariaLabel}</h3>
-          <button type="button" className="btn btn-ghost btn-sm" aria-label={t("modal.close")} onClick={close} disabled={locked}>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            aria-label={t("modal.close")}
+            onClick={close}
+            disabled={locked}
+          >
             <X size={15} aria-hidden="true" />
           </button>
         </header>
         {children}
       </div>
-    </>, document.body,
+    </>,
+    document.body,
   );
 }
 
@@ -126,10 +135,16 @@ export function ConfirmModal({
   const { t } = useTranslation();
   return (
     <ModalShell open={open} ariaLabel={title} onClose={onCancel}>
-      <p className="muted small" style={{ margin: 0 }}>{message}</p>
+      <p className="muted small" style={{ margin: 0 }}>
+        {message}
+      </p>
       <div className="modal-actions">
-        <button type="button" className="btn btn-ghost" onClick={onCancel}>{t("modal.cancel")}</button>
-        <button type="button" className="btn btn-primary" onClick={onConfirm}>{confirmLabel}</button>
+        <button type="button" className="btn btn-ghost" onClick={onCancel}>
+          {t("modal.cancel")}
+        </button>
+        <button type="button" className="btn btn-primary" onClick={onConfirm}>
+          {confirmLabel}
+        </button>
       </div>
     </ModalShell>
   );
@@ -149,11 +164,19 @@ export function SyncModal({
   const { t } = useTranslation();
   return (
     <ModalShell open={open} ariaLabel={t("modal.sync_title")} onClose={onCancel}>
-      <p className="muted small" style={{ margin: 0 }}>{t("modal.sync_desc")}</p>
+      <p className="muted small" style={{ margin: 0 }}>
+        {t("modal.sync_desc")}
+      </p>
       <div className="modal-actions">
-        <button type="button" className="btn btn-ghost" onClick={onCancel}>{t("modal.cancel")}</button>
-        <button type="button" className="btn" onClick={onFull}>{t("modal.sync_full")}</button>
-        <button type="button" className="btn btn-primary" onClick={onDelta}>{t("modal.sync_delta")}</button>
+        <button type="button" className="btn btn-ghost" onClick={onCancel}>
+          {t("modal.cancel")}
+        </button>
+        <button type="button" className="btn" onClick={onFull}>
+          {t("modal.sync_full")}
+        </button>
+        <button type="button" className="btn btn-primary" onClick={onDelta}>
+          {t("modal.sync_delta")}
+        </button>
       </div>
     </ModalShell>
   );
@@ -207,12 +230,25 @@ export function StreamsModal({
 
   return (
     <ModalShell open={open} wide ariaLabel={t("modal.streams_title")} onClose={onClose}>
-      {!connected && <div className="connection-state" role="status"><WifiOff size={28} aria-hidden="true" /><strong>{t("status.disconnected")}</strong><span className="small muted">{t("modal.streams_offline")}</span></div>}
+      {!connected && (
+        <div className="connection-state" role="status">
+          <WifiOff size={28} aria-hidden="true" />
+          <strong>{t("status.disconnected")}</strong>
+          <span className="small muted">{t("modal.streams_offline")}</span>
+        </div>
+      )}
       <div className="action-group">
-        <span className="badge st-queued">{t("modal.streams_server", { kind: serverKindLabel, name: serverDisplayName })}</span>
-        <span className="muted small">{sessions.length ? t("modal.streams_summary", {
-          count: fmtNum(sessions.length) as unknown as number, transcodes: fmtNum(transcodes) as unknown as number,
-        }) : t("modal.streams_none_sub")}</span>
+        <span className="badge st-queued">
+          {t("modal.streams_server", { kind: serverKindLabel, name: serverDisplayName })}
+        </span>
+        <span className="muted small">
+          {sessions.length
+            ? t("modal.streams_summary", {
+                count: fmtNum(sessions.length) as unknown as number,
+                transcodes: fmtNum(transcodes) as unknown as number,
+              })
+            : t("modal.streams_none_sub")}
+        </span>
       </div>
       <div className="streams-list">
         {!sessions.length ? (
@@ -246,7 +282,9 @@ export function StreamsModal({
                     </div>
                     <div className="action-group">
                       <span className="badge">{serverKindLabel}</span>
-                      <span className={`badge ${s.state === "paused" ? "st-paused" : s.transcoding ? "st-running" : "st-complete"}`}>
+                      <span
+                        className={`badge ${s.state === "paused" ? "st-paused" : s.transcoding ? "st-running" : "st-complete"}`}
+                      >
                         {(s.state || "playing").toUpperCase()}
                       </span>
                     </div>
@@ -254,15 +292,24 @@ export function StreamsModal({
                   <div className="stream-meta-grid">
                     <div>
                       <span className="stream-meta-label">{t("modal.streams_video")}</span>
-                      <span>{s.video_decision || "direct play"} {s.video_resolution ? `(${s.video_resolution}p ${s.video_codec.toUpperCase()})` : ""}</span>
+                      <span>
+                        {s.video_decision || "direct play"}{" "}
+                        {s.video_resolution ? `(${s.video_resolution}p ${s.video_codec.toUpperCase()})` : ""}
+                      </span>
                     </div>
                     <div>
                       <span className="stream-meta-label">{t("modal.streams_audio")}</span>
-                      <span>{s.audio_decision || "direct play"} {s.audio_codec ? `(${s.audio_codec.toUpperCase()} ${s.audio_channels}ch)` : ""}</span>
+                      <span>
+                        {s.audio_decision || "direct play"}{" "}
+                        {s.audio_codec ? `(${s.audio_codec.toUpperCase()} ${s.audio_channels}ch)` : ""}
+                      </span>
                     </div>
                     <div>
                       <span className="stream-meta-label">{t("modal.streams_bandwidth")}</span>
-                      <span>{bw} • {(s.location || (s.local ? "lan" : "wan")).toUpperCase()} {s.address ? `(${s.address})` : ""}</span>
+                      <span>
+                        {bw} • {(s.location || (s.local ? "lan" : "wan")).toUpperCase()}{" "}
+                        {s.address ? `(${s.address})` : ""}
+                      </span>
                     </div>
                     <div>
                       <span className="stream-meta-label">{t("modal.streams_transcode")}</span>
@@ -281,7 +328,9 @@ export function StreamsModal({
                       <div className="progress-fill progress-amber" style={{ width: `${pct}%` }} />
                     </div>
                     <div className="progress-caption mono small">
-                      <span>{fmtMs(s.view_offset_ms)} / {fmtMs(s.duration_ms)}</span>
+                      <span>
+                        {fmtMs(s.view_offset_ms)} / {fmtMs(s.duration_ms)}
+                      </span>
                       <span>{fmtPct(Math.round(pct), 0)}</span>
                     </div>
                   </div>
