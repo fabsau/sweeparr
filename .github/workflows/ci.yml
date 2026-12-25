@@ -2,9 +2,16 @@ name: CI
 
 on:
   push:
-    branches: [main, "codex/*"]
+    branches: [main]
   pull_request:
     branches: [main]
+  workflow_call:
+    inputs:
+      ref:
+        description: Optional git ref/SHA to check out (used by release pipeline)
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -15,12 +22,13 @@ concurrency:
 
 jobs:
   frontend:
-    name: Frontend Build & Locale Parity
+    name: Frontend Build & Policy Checks
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ inputs.ref }}
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -36,26 +44,37 @@ jobs:
         working-directory: web
         run: npm run lint && npm run knip
 
-      - name: Run Frontend Unit & Component Tests
-        working-directory: web
-        run: npm test
-
-      - name: Typecheck & Build
-        working-directory: web
-        run: npm run build
+      - name: Run Frontend Typecheck, Tests & Build
+        run: ./scripts/verify.sh --frontend
 
       - name: Run Tier-2 Policy Linter (incl. 5-locale key + placeholder parity)
         run: |
           python3 linters/policy_lint.py --root .
           python3 -m unittest discover -s linters/tests -v
 
+      - name: Upload built web assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-dist-${{ github.run_id }}-${{ github.run_attempt }}
+          path: web/dist
+          retention-days: 1
+
   backend:
-    name: Go Vet & Race Tests
+    name: Go Lint & Race Tests
+    needs: [frontend]
     runs-on: ubuntu-26.04
+    env:
+      # renovate: datasource=github-releases depName=golangci/golangci-lint extractVersion=^v(?<version>.+)$
+      GOLANGCI_LINT_VERSION: 2.16.0
+      GOLANGCI_LINT_SHA256: 9bb2f6f4a1d527a30f4dbf185efcb6435e86578f3bef62eb0a476467ca15e758
+      # renovate: datasource=github-releases depName=rclone/rclone extractVersion=^v(?<version>.+)$
+      RCLONE_VERSION: 1.76.1
+      RCLONE_SHA256: 76e009a1d5d9325eeec3f9e0f6140c48f7b06a8cc66cec4d8ce8f1024ffa6c31
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ inputs.ref }}
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -66,75 +85,70 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
-          cache-dependency-path: web/package-lock.json
+          cache-dependency-path: scripts/openapi/package-lock.json
 
-      - name: Build embedded web UI
-        working-directory: web
-        run: npm ci && npm run build
+      - name: Download built web assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-dist-${{ github.run_id }}-${{ github.run_attempt }}
+          path: web/dist
 
       - name: Validate OpenAPI and verify generated frontend types
         run: npm --prefix scripts/openapi ci && npm --prefix scripts/openapi run check
 
-      - name: Verify container index validation
-        run: python3 -m unittest discover -s scripts/tests
+      - name: Cache pinned CI tools (golangci-lint & rclone)
+        id: tools-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/sweeparr-ci-tools
+          key: ci-tools-${{ runner.os }}-golangci-${{ env.GOLANGCI_LINT_VERSION }}-rclone-${{ env.RCLONE_VERSION }}
 
-      - name: Go Vet
-        run: go vet ./...
-
-      - name: Run pinned golangci-lint
-        env:
-          # renovate: datasource=github-releases depName=golangci/golangci-lint extractVersion=^v(?<version>.+)$
-          GOLANGCI_LINT_VERSION: 2.16.0
-          GOLANGCI_LINT_SHA256: 9bb2f6f4a1d527a30f4dbf185efcb6435e86578f3bef62eb0a476467ca15e758
+      - name: Install pinned golangci-lint and rclone
+        if: steps.tools-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
-          archive="golangci-lint-${GOLANGCI_LINT_VERSION}-linux-amd64.tar.gz"
-          directory="${RUNNER_TEMP}/golangci-lint"
-          mkdir -p "$directory"
-          cd "$directory"
+          dest="${HOME}/.local/sweeparr-ci-tools"
+          mkdir -p "$dest"
+          tmp="$(mktemp -d)"
+          cd "$tmp"
+
+          gl_arch="golangci-lint-${GOLANGCI_LINT_VERSION}-linux-amd64.tar.gz"
           curl --fail --silent --show-error --location --retry 3 --max-time 120 \
-            "https://github.com/golangci/golangci-lint/releases/download/v${GOLANGCI_LINT_VERSION}/${archive}" -o "$archive"
-          printf '%s  %s\n' "$GOLANGCI_LINT_SHA256" "$archive" | sha256sum --check
-          tar -xzf "$archive"
-          cd "$GITHUB_WORKSPACE"
-          "${directory}/golangci-lint-${GOLANGCI_LINT_VERSION}-linux-amd64/golangci-lint" run
+            "https://github.com/golangci/golangci-lint/releases/download/v${GOLANGCI_LINT_VERSION}/${gl_arch}" -o "$gl_arch"
+          printf '%s  %s\n' "$GOLANGCI_LINT_SHA256" "$gl_arch" | sha256sum --check
+          tar -xzf "$gl_arch"
+          install -m 0755 "golangci-lint-${GOLANGCI_LINT_VERSION}-linux-amd64/golangci-lint" "$dest/golangci-lint"
+
+          rc_arch="rclone-v${RCLONE_VERSION}-linux-amd64.zip"
+          curl --fail --silent --show-error --location --retry 3 --max-time 120 \
+            "https://downloads.rclone.org/v${RCLONE_VERSION}/${rc_arch}" -o "$rc_arch"
+          printf '%s  %s\n' "$RCLONE_SHA256" "$rc_arch" | sha256sum --check
+          unzip -q "$rc_arch"
+          install -m 0755 "rclone-v${RCLONE_VERSION}-linux-amd64/rclone" "$dest/rclone"
+
+      - name: Add cached CI tools to PATH
+        run: echo "${HOME}/.local/sweeparr-ci-tools" >> "$GITHUB_PATH"
 
       - name: Install ffmpeg for media container tests
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ffmpeg
 
-      - name: Install pinned rclone for local RC contract tests
-        env:
-          # renovate: datasource=github-releases depName=rclone/rclone extractVersion=^v(?<version>.+)$
-          RCLONE_VERSION: 1.76.1
-          RCLONE_SHA256: 76e009a1d5d9325eeec3f9e0f6140c48f7b06a8cc66cec4d8ce8f1024ffa6c31
-        run: |
-          set -euo pipefail
-          archive="rclone-v${RCLONE_VERSION}-linux-amd64.zip"
-          directory="${RUNNER_TEMP}/rclone-contract"
-          mkdir -p "$directory"
-          cd "$directory"
-          curl --fail --silent --show-error --location --retry 3 --max-time 120 \
-            "https://downloads.rclone.org/v${RCLONE_VERSION}/${archive}" -o "$archive"
-          printf '%s  %s\n' "$RCLONE_SHA256" "$archive" | sha256sum --check
-          unzip -q "$archive"
-          chmod 0755 "$directory/rclone-v${RCLONE_VERSION}-linux-amd64/rclone"
-          echo "$directory/rclone-v${RCLONE_VERSION}-linux-amd64" >> "$GITHUB_PATH"
+      - name: Run golangci-lint
+        run: golangci-lint run ./...
 
-      - name: Go Test (race, strict)
-        env:
-          STRICT_TESTS: "1"
-        run: go test -race -count=1 ./...
+      - name: Run Backend Verification (go vet, race + STRICT_TESTS=1, Python tests)
+        run: ./scripts/verify.sh --backend
 
   e2e:
     name: Playwright E2E & Accessibility
     runs-on: ubuntu-26.04
-    needs: [frontend, backend]
+    needs: [frontend]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ inputs.ref }}
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -147,17 +161,34 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
 
-      - name: Install web dependencies & build embedded UI
+      - name: Download built web assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-dist-${{ github.run_id }}-${{ github.run_attempt }}
+          path: web/dist
+
+      - name: Install web dependencies
         working-directory: web
-        run: npm ci && npm run build
+        run: npm ci
+
+      - name: Cache Playwright Chromium
+        id: pw-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('web/package-lock.json') }}
 
       - name: Install Playwright Chromium
         working-directory: web
-        run: npx playwright install --with-deps chromium
+        run: |
+          if [ "${{ steps.pw-cache.outputs.cache-hit }}" = "true" ]; then
+            npx playwright install-deps chromium
+          else
+            npx playwright install --with-deps chromium
+          fi
 
       - name: Run Playwright E2E suite (desktop, tablet, mobile)
-        working-directory: web
-        run: npm run e2e
+        run: ./scripts/verify.sh --e2e
 
   docker:
     name: Docker Build Check
@@ -167,6 +198,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ inputs.ref }}
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 

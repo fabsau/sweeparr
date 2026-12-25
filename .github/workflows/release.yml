@@ -44,42 +44,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/plan-release.sh
 
-  test:
-    name: Test release source
+  ci:
+    name: CI Gate
     needs: plan
     if: needs.plan.outputs.tag != '' && needs.plan.outputs.published != 'true'
-    runs-on: ubuntu-26.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: ${{ needs.plan.outputs.source }}
-
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-
-      - name: Build and verify frontend
-        working-directory: web
-        run: npm ci && npm run build && npm test
-
-      - name: Install ffmpeg for media container tests
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg
-
-      - name: Verify Go code
-        run: go vet ./... && go test -race ./...
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ needs.plan.outputs.source }}
 
   tag:
     name: Verify or sign the release tag
-    needs: [plan, test]
+    needs: [plan, ci]
     permissions:
       contents: write
     runs-on: ubuntu-26.04
@@ -109,7 +84,7 @@ jobs:
       attestations: write
       artifact-metadata: write
       security-events: write
-    needs: [plan, test, tag]
+    needs: [plan, ci, tag]
     runs-on: ubuntu-26.04
     outputs:
       digest: ${{ steps.push.outputs.digest }}

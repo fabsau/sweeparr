@@ -155,7 +155,7 @@ run_pre_commit() {
 }
 
 run_pre_push() {
-  ./scripts/verify.sh --fast
+  ./scripts/verify.sh --quick
 }
 
 case "${1:-}" in
