@@ -68,8 +68,8 @@ jobs:
       GOLANGCI_LINT_VERSION: 2.16.0
       GOLANGCI_LINT_SHA256: 9bb2f6f4a1d527a30f4dbf185efcb6435e86578f3bef62eb0a476467ca15e758
       # renovate: datasource=github-releases depName=rclone/rclone extractVersion=^v(?<version>.+)$
-      RCLONE_VERSION: 1.76.1
-      RCLONE_SHA256: 76e009a1d5d9325eeec3f9e0f6140c48f7b06a8cc66cec4d8ce8f1024ffa6c31
+      SWEEPARR_RCLONE_VERSION: 1.76.1
+      SWEEPARR_RCLONE_SHA256: 76e009a1d5d9325eeec3f9e0f6140c48f7b06a8cc66cec4d8ce8f1024ffa6c31
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -101,7 +101,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.local/sweeparr-ci-tools
-          key: ci-tools-${{ runner.os }}-golangci-${{ env.GOLANGCI_LINT_VERSION }}-rclone-${{ env.RCLONE_VERSION }}
+          key: ci-tools-${{ runner.os }}-golangci-${{ env.GOLANGCI_LINT_VERSION }}-rclone-${{ env.SWEEPARR_RCLONE_VERSION }}
 
       - name: Install pinned golangci-lint and rclone
         if: steps.tools-cache.outputs.cache-hit != 'true'
@@ -119,12 +119,12 @@ jobs:
           tar -xzf "$gl_arch"
           install -m 0755 "golangci-lint-${GOLANGCI_LINT_VERSION}-linux-amd64/golangci-lint" "$dest/golangci-lint"
 
-          rc_arch="rclone-v${RCLONE_VERSION}-linux-amd64.zip"
+          rc_arch="rclone-v${SWEEPARR_RCLONE_VERSION}-linux-amd64.zip"
           curl --fail --silent --show-error --location --retry 3 --max-time 120 \
-            "https://downloads.rclone.org/v${RCLONE_VERSION}/${rc_arch}" -o "$rc_arch"
-          printf '%s  %s\n' "$RCLONE_SHA256" "$rc_arch" | sha256sum --check
+            "https://downloads.rclone.org/v${SWEEPARR_RCLONE_VERSION}/${rc_arch}" -o "$rc_arch"
+          printf '%s  %s\n' "$SWEEPARR_RCLONE_SHA256" "$rc_arch" | sha256sum --check
           unzip -q "$rc_arch"
-          install -m 0755 "rclone-v${RCLONE_VERSION}-linux-amd64/rclone" "$dest/rclone"
+          install -m 0755 "rclone-v${SWEEPARR_RCLONE_VERSION}-linux-amd64/rclone" "$dest/rclone"
 
       - name: Add cached CI tools to PATH
         run: echo "${HOME}/.local/sweeparr-ci-tools" >> "$GITHUB_PATH"

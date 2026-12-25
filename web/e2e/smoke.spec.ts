@@ -29,8 +29,8 @@ test("demo smoke navigates all routes with zero errors, zero overflow, and no cr
   await loginAsDemoAdmin(page);
 
   for (const route of routes) {
-    await page.goto(route);
-    await page.waitForLoadState("networkidle");
+    await page.goto(route, { waitUntil: "domcontentloaded" });
+    await expect(page.locator("main")).toBeVisible();
 
     const overflow = await page.evaluate(() => ({
       scrollWidth: document.documentElement.scrollWidth,
