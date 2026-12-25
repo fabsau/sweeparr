@@ -192,6 +192,56 @@ func TestMPGClientLiveFixtureStatesAndDecodeError(t *testing.T) {
 	}
 }
 
+func TestMPGClientLiveFileFixtureAndEvaluation(t *testing.T) {
+	liveFixture := `{"count":1,"files":[{"file":"/0/movies/a.mkv","outcome":"generated","reason":"Published to 1 server","servers":[{"id":"saunaflix","status":"published","type":"plex"}],"worker":"Intel Iris Xe · 2"}]}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Auth-Token") != "tok" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		switch r.URL.Path {
+		case "/api/jobs/live-1/files":
+			_, _ = w.Write([]byte(liveFixture))
+		case "/api/jobs":
+			// Path recovery with only /api/jobs/{id}/files (config.webhook_paths absent).
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"jobs": []map[string]any{{
+					"id":        "live-1",
+					"server_id": "saunaflix",
+					"kind":      "previews",
+					"status":    "completed",
+				}},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := mpg.NewClient(srv.URL, "tok", false)
+	files, err := c.GetJobFiles(t.Context(), "live-1")
+	if err != nil || len(files) != 1 {
+		t.Fatalf("expected 1 file from live fixture, got %+v err=%v", files, err)
+	}
+	if files[0].EffectivePath() != "/0/movies/a.mkv" || files[0].NormalizedStatus() != "generated" || files[0].Reason != "Published to 1 server" {
+		t.Fatalf("live fixture fields lost: %+v", files[0])
+	}
+	if st, _ := files[0].EvaluateForServer("saunaflix"); st != "published" {
+		t.Fatalf("expected published for saunaflix, got %q", st)
+	}
+	if st, _ := files[0].EvaluateForServer("other-server"); st != "unknown" {
+		t.Fatalf("expected unknown for different target server, got %q", st)
+	}
+	matches, err := c.FindMatchingJobs(t.Context(), mpg.JobMatchFilter{
+		FilePath:   "/0/movies/a.mkv",
+		ServerID:   "saunaflix",
+		Capability: "previews",
+	})
+	if err != nil || len(matches) != 1 || matches[0].ID != "live-1" {
+		t.Fatalf("expected recovery via /files endpoint using file field, got %+v err=%v", matches, err)
+	}
+}
+
 func TestMPGFindMatchingJobsPaginationServerKindWindowAndFilesFallback(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	staleTime := now.Add(-2 * time.Hour).Format(time.RFC3339)

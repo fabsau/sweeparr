@@ -19,6 +19,17 @@ import (
 	"github.com/fabsau/sweeparr/internal/config"
 )
 
+// HTTPStatusError records a non-2xx HTTP status returned by MPG so callers can
+// distinguish definite 4xx client rejections from uncertain 5xx/transport errors.
+type HTTPStatusError struct {
+	StatusCode int
+	Body       string
+}
+
+func (e *HTTPStatusError) Error() string {
+	return fmt.Sprintf("mpg HTTP %d: %s", e.StatusCode, e.Body)
+}
+
 // ErrResponseDecode wraps JSON decoding errors on HTTP 2xx responses so callers
 // know the server may have already accepted a mutating request (e.g. POST job)
 // and must reconcile instead of blindly resubmitting.
@@ -90,22 +101,37 @@ type JobConfig struct {
 	ServerID     flexString `json:"server_id,omitempty"`
 }
 
+// JobFileServer represents per-server publication outcome inside a JobFile row.
+type JobFileServer struct {
+	ID     flexString `json:"id,omitempty"`
+	Status string     `json:"status,omitempty"`
+	Type   string     `json:"type,omitempty"`
+	Error  string     `json:"error,omitempty"`
+	Reason string     `json:"reason,omitempty"`
+}
+
 // JobFile represents an individual file outcome within an MPG job.
 type JobFile struct {
-	Path        string `json:"path,omitempty"`
-	FilePath    string `json:"file_path,omitempty"`
-	Status      string `json:"status,omitempty"`
-	Outcome     string `json:"outcome,omitempty"`
-	Error       string `json:"error,omitempty"`
-	Message     string `json:"message,omitempty"`
-	CPUFallback bool   `json:"cpu_fallback,omitempty"`
+	File        string          `json:"file,omitempty"`
+	Path        string          `json:"path,omitempty"`
+	FilePath    string          `json:"file_path,omitempty"`
+	Status      string          `json:"status,omitempty"`
+	Outcome     string          `json:"outcome,omitempty"`
+	Error       string          `json:"error,omitempty"`
+	Message     string          `json:"message,omitempty"`
+	Reason      string          `json:"reason,omitempty"`
+	Worker      string          `json:"worker,omitempty"`
+	Servers     []JobFileServer `json:"servers,omitempty"`
+	CPUFallback bool            `json:"cpu_fallback,omitempty"`
 }
 
 func (f JobFile) EffectivePath() string {
-	if p := strings.TrimSpace(f.FilePath); p != "" {
-		return p
+	for _, p := range []string{f.File, f.FilePath, f.Path} {
+		if s := strings.TrimSpace(p); s != "" {
+			return s
+		}
 	}
-	return strings.TrimSpace(f.Path)
+	return ""
 }
 
 func (f JobFile) NormalizedStatus() string {
@@ -114,6 +140,96 @@ func (f JobFile) NormalizedStatus() string {
 		st = strings.ToLower(strings.TrimSpace(f.Outcome))
 	}
 	return st
+}
+
+func (f JobFile) FailureReason() string {
+	for _, s := range []string{f.Error, f.Message, f.Reason} {
+		if trimmed := strings.TrimSpace(s); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
+}
+
+// EvaluateForServer classifies a JobFile outcome for a specific target serverID
+// as "published", "existing_output", "excluded", "failed", or "unknown".
+// Only an explicit positive publication record for the configured serverID
+// returns "published"; free-text reasons or generic skips never count as publication.
+func (f JobFile) EvaluateForServer(serverID string) (string, string) {
+	st := f.NormalizedStatus()
+	switch st {
+	case "failed", "error", "cancelled", "rejected":
+		detail := f.FailureReason()
+		if detail == "" {
+			detail = "file " + st
+		}
+		return "failed", detail
+	}
+	target := strings.TrimSpace(serverID)
+	if len(f.Servers) > 0 {
+		var matchedStates []string
+		var matchedDetail string
+		for _, srv := range f.Servers {
+			if target == "" || strings.TrimSpace(string(srv.ID)) != target {
+				continue
+			}
+			sst := strings.ToLower(strings.TrimSpace(srv.Status))
+			srvDetail := strings.TrimSpace(srv.Error)
+			if srvDetail == "" {
+				srvDetail = strings.TrimSpace(srv.Reason)
+			}
+			if srvDetail == "" {
+				srvDetail = f.FailureReason()
+			}
+			switch sst {
+			case "published":
+				matchedStates = append(matchedStates, "published")
+				if matchedDetail == "" {
+					matchedDetail = srvDetail
+				}
+			case "skipped_output_exists", "skipped_bif_exists", "already_exists", "exists":
+				matchedStates = append(matchedStates, "existing_output")
+				if matchedDetail == "" {
+					matchedDetail = srvDetail
+				}
+			case "skipped", "excluded", "disabled":
+				matchedStates = append(matchedStates, "excluded")
+				if matchedDetail == "" {
+					matchedDetail = srvDetail
+				}
+			case "failed", "error", "cancelled", "rejected":
+				if srvDetail == "" {
+					srvDetail = "server " + target + " " + sst
+				}
+				return "failed", srvDetail
+			default:
+				matchedStates = append(matchedStates, "unknown")
+				if matchedDetail == "" {
+					matchedDetail = fmt.Sprintf("server %s reported status %q", target, sst)
+				}
+			}
+		}
+		if len(matchedStates) == 0 {
+			return "unknown", fmt.Sprintf("target server %q not present in MPG file outcome", target)
+		}
+		first := matchedStates[0]
+		for _, ms := range matchedStates[1:] {
+			if ms != first {
+				return "unknown", fmt.Sprintf("conflicting MPG server outcomes for %q", target)
+			}
+		}
+		return first, matchedDetail
+	}
+	switch st {
+	case "skipped_bif_exists", "skipped_output_exists":
+		return "existing_output", strings.TrimSpace(f.Reason)
+	case "skipped", "excluded":
+		return "excluded", strings.TrimSpace(f.Reason)
+	case "generated":
+		return "unknown", fmt.Sprintf("file generated without explicit publication record for server %q", target)
+	default:
+		return "unknown", fmt.Sprintf("unconfirmed file outcome %q", st)
+	}
 }
 
 // Job represents a job record from the Media Preview Generator API.
@@ -429,7 +545,15 @@ func (c *Client) sanitizeErr(err error) error {
 	if err == nil {
 		return nil
 	}
-	return fmt.Errorf("%s", config.RedactSecret(err.Error(), c.token))
+	redacted := config.RedactSecret(err.Error(), c.token)
+	switch {
+	case errors.Is(err, io.ErrUnexpectedEOF):
+		return fmt.Errorf("%w: %s", io.ErrUnexpectedEOF, redacted)
+	case errors.Is(err, io.EOF):
+		return fmt.Errorf("%w: %s", io.EOF, redacted)
+	default:
+		return fmt.Errorf("%s", redacted)
+	}
 }
 
 func (c *Client) wrapDecodeErr(err error) error {
@@ -464,7 +588,7 @@ func (c *Client) doJSON(ctx context.Context, method, path string, body any, out 
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return resp.StatusCode, fmt.Errorf("mpg HTTP %d: %s", resp.StatusCode, config.RedactSecret(strings.TrimSpace(string(b)), c.token))
+		return resp.StatusCode, &HTTPStatusError{StatusCode: resp.StatusCode, Body: config.RedactSecret(strings.TrimSpace(string(b)), c.token)}
 	}
 	if out != nil {
 		data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
@@ -665,11 +789,7 @@ func (c *Client) ActiveJobs(ctx context.Context) ([]Job, error) {
 // GetJobFiles fetches per-file outcomes from GET /api/jobs/{id}/files.
 func (c *Client) GetJobFiles(ctx context.Context, jobID string) ([]JobFile, error) {
 	var raw json.RawMessage
-	status, err := c.doJSON(ctx, http.MethodGet, "/api/jobs/"+url.PathEscape(jobID)+"/files", nil, &raw)
-	if err != nil {
-		if status == http.StatusNotFound {
-			return nil, nil
-		}
+	if _, err := c.doJSON(ctx, http.MethodGet, "/api/jobs/"+url.PathEscape(jobID)+"/files", nil, &raw); err != nil {
 		return nil, err
 	}
 	trimmed := bytes.TrimSpace(raw)

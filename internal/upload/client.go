@@ -63,7 +63,7 @@ func (c *Client) call(ctx context.Context, method string, params map[string]any,
 		return errors.New("rclone is unavailable")
 	}
 	defer resp.Body.Close()
-	defer io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+	defer func() { _, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20)) }()
 	if resp.StatusCode != http.StatusOK {
 		if method == "job/status" {
 			var failure struct {

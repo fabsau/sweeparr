@@ -19,6 +19,9 @@ func localRclone(t *testing.T) (*Client, string, string) {
 	t.Helper()
 	binary, err := exec.LookPath("rclone")
 	if err != nil {
+		if os.Getenv("STRICT_TESTS") == "1" {
+			t.Fatalf("rclone is required when STRICT_TESTS=1: %v", err)
+		}
 		t.Skip("rclone is not installed")
 	}
 	root := t.TempDir()
@@ -125,7 +128,7 @@ func TestRcloneLocalCopyAndReplicationContract(t *testing.T) {
 	}
 	got, err = os.ReadFile(filepath.Join(dest, "movie.mkv"))
 	if err != nil || string(got) != "original media" {
-		t.Fatal(fmt.Sprintf("replication: %q %v", got, err))
+		t.Fatalf("replication: %q %v", got, err)
 	}
 }
 

@@ -30,7 +30,7 @@ func TestSeasonPackAndMovieRecoverAfterPlexOutage(t *testing.T) {
 	var online atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !online.Load() {
-			http.Error(w, "restarting", 503)
+			http.Error(w, "restarting", http.StatusServiceUnavailable)
 			return
 		}
 		item, ok := parts[strings.TrimPrefix(r.URL.Path, "/library/metadata/")]
@@ -40,11 +40,11 @@ func TestSeasonPackAndMovieRecoverAfterPlexOutage(t *testing.T) {
 			return
 		}
 		part := item.FileParts[0]
-		markers := []map[string]string{{"type": "credits"}}
+		markers := []map[string]any{{"type": "credits", "startTimeOffset": 800, "endTimeOffset": 990}}
 		if item.Kind == "episode" {
-			markers = append(markers, map[string]string{"type": "intro"})
+			markers = append(markers, map[string]any{"type": "intro", "startTimeOffset": 100, "endTimeOffset": 300})
 		}
-		meta := map[string]any{"ratingKey": item.RatingKey, "type": item.Kind, "title": item.Title, "parentRatingKey": "55", "Marker": markers, "Media": []any{map[string]any{"Part": []any{map[string]any{"key": part.Key, "file": part.Path, "size": part.Size}}}}}
+		meta := map[string]any{"ratingKey": item.RatingKey, "type": item.Kind, "title": item.Title, "parentRatingKey": "55", "duration": 1000, "Marker": markers, "Media": []any{map[string]any{"Part": []any{map[string]any{"key": part.Key, "file": part.Path, "size": part.Size}}}}}
 		_ = json.NewEncoder(w).Encode(map[string]any{"MediaContainer": map[string]any{"Metadata": []any{meta}}})
 	}))
 	defer srv.Close()

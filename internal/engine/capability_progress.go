@@ -137,6 +137,18 @@ func (w *ServerWorker) requestMissing(ctx context.Context, item, current *db.Med
 		}
 
 		a := p.Caps[cap]
+		if cap == "previews" && a.PendingJobID != "" {
+			done, promoted := w.reconcilePendingMPGJob(ctx, cfg, item, current, cap, &p, started, added)
+			if done {
+				return
+			}
+			a = p.Caps[cap]
+			if promoted && a.AnalyzeAttemptedAt == 0 {
+				selected = cap
+				selectedPublishedAnalyze = true
+				break
+			}
+		}
 		if cap == "previews" && a.PublishedAt > 0 {
 			if !publishedArtifactValid(current, a) {
 				// File or part changed since publication: clear stale pending artifact
@@ -198,8 +210,10 @@ func (w *ServerWorker) requestMissing(ctx context.Context, item, current *db.Med
 			w.bumpVersion(true)
 			return
 		}
-		// End this attempt cycle. A manual retry starts a new cycle.
-		_ = w.db.SaveAnalysisProgress(w.rec.ID, item.Key, db.AnalysisProgress{})
+		// End this attempt cycle while preserving persisted capability progress
+		// (attempts, published checkpoints, pending jobs) across restarts.
+		// Explicit retry or a file version change starts a new cycle.
+		_ = w.db.SaveAnalysisProgress(w.rec.ID, item.Key, p)
 		copy := *item
 		copy.Attempts = cfg.MaxAttempts - 1
 		w.recordScanFailure(&copy, cfg, "missing:"+strings.Join(current.Missing, ","), added, current.Missing, started)
@@ -245,9 +259,27 @@ func (w *ServerWorker) requestMissing(ctx context.Context, item, current *db.Med
 	opID := newOperationID(selected, item.RatingKey)
 	subjectKind := "item"
 	subjectKey := item.Key
+	var seasonBaseline []db.SeasonMemberBaseline
 	if selected == "intro" && current.SeasonKey != "" {
 		subjectKind = "season"
 		subjectKey = current.Library + ":" + current.SeasonKey
+		if members, mErr := w.db.SeasonMembers(w.rec.ID, current.Library, current.SeasonKey); mErr == nil {
+			for _, m := range members {
+				pks := make([]string, 0, len(m.FileParts))
+				for _, fp := range m.FileParts {
+					if fp.Key != "" {
+						pks = append(pks, fp.Key)
+					}
+				}
+				seasonBaseline = append(seasonBaseline, db.SeasonMemberBaseline{
+					ItemKey:      m.Key,
+					RatingKey:    m.RatingKey,
+					MissingIntro: slices.Contains(m.Missing, "intro"),
+					PartKeys:     pks,
+					Parts:        append([]db.MediaFilePart(nil), m.FileParts...),
+				})
+			}
+		}
 	}
 	partKey, filePath, fileIdentity := "", "", ""
 	if len(jobs) == 1 {
@@ -259,6 +291,18 @@ func (w *ServerWorker) requestMissing(ctx context.Context, item, current *db.Med
 	} else if len(current.FileParts) == 1 {
 		partKey = current.FileParts[0].Key
 		filePath = current.FileParts[0].Path
+	} else if len(current.FileParts) > 1 {
+		for _, fp := range current.FileParts {
+			if miss, ok := current.VersionMissing[fp.Key]; ok && slices.Contains(miss, selected) {
+				partKey = fp.Key
+				filePath = fp.Path
+				break
+			}
+		}
+		if partKey == "" {
+			partKey = current.FileParts[0].Key
+			filePath = current.FileParts[0].Path
+		}
 	}
 	a := p.Caps[selected]
 	nextAttempt := a.Attempts + 1
@@ -293,6 +337,7 @@ func (w *ServerWorker) requestMissing(ctx context.Context, item, current *db.Med
 		PartKey:      partKey,
 		FilePath:     filePath,
 		FileIdentity: fileIdentity,
+		Baseline:     seasonBaseline,
 		Attempt:      nextAttempt,
 		Lifecycle:    "reserved",
 		QueueReason:  item.QueuedReason,
@@ -301,7 +346,13 @@ func (w *ServerWorker) requestMissing(ctx context.Context, item, current *db.Med
 	}
 	acquired, existing, rErr := w.db.ReserveAnalysisSlot(res)
 	if rErr != nil {
-		w.deferWithoutAttempt(item, current, "Waiting: could not reserve analysis slot", 15, added, started)
+		safeErr := config.SanitizeText(rErr.Error(), 200)
+		if cfg.PreviewProvider != nil {
+			safeErr = config.RedactSecret(safeErr, cfg.PreviewProvider.Token)
+		}
+		detail := "error: could not reserve analysis slot: " + safeErr
+		w.db.AddEvent(w.rec.ID, "warning", "scan", item.Title+" — "+detail)
+		w.deferWithoutAttempt(item, current, detail, 15, added, started)
 		return
 	}
 	if !acquired {
@@ -367,6 +418,11 @@ func (w *ServerWorker) requestMissing(ctx context.Context, item, current *db.Med
 	req, cancel := context.WithTimeout(ctx, 90*time.Second)
 	status, requestErr := w.adapter.TriggerAnalyze(req, item.RatingKey, triggers)
 	cancel()
+	if requestErr == nil {
+		if !w.isItemLocalOnDisk(current, cfg) {
+			_ = w.db.ReserveParts(w.rec.ID, current.Parts, current.Bytes, cfg.DriveWindowHours)
+		}
+	}
 	if reason := w.consumeAbortReason(); reason != "" {
 		// Keep reservation if request may have been accepted; reconcile before reusing slot.
 		res.Lifecycle = "submitted"
@@ -386,13 +442,14 @@ func (w *ServerWorker) requestMissing(ctx context.Context, item, current *db.Med
 	state := "pending"
 	deferFor := int64(60)
 	if requestErr == nil {
-		sentAt := time.Now().Unix()
+		sentAt := w.now().Unix()
 		res.Lifecycle = "submitted"
 		res.SubmittedAt = sentAt
 		res.StartDeadlineAt = sentAt + int64(w.startDeadline/time.Second)
 		res.CompleteDeadlineAt = sentAt + int64(cfg.MaxItemScanMinutes*60)
 		res.Detail = fmt.Sprintf("Plex %s HTTP %d, awaiting verification", selected, status)
 		_ = w.db.UpdateAnalysisReservation(res)
+		w.sampleSubmittedReservation(ctx, &res, current)
 		detail = fmt.Sprintf("Plex %s HTTP %d in %s, awaiting verification", selected, status, time.Since(now).Round(time.Millisecond))
 		if selectedPublishedAnalyze && w.tryCompleteReservation(ctx, cfg, &res) {
 			return
@@ -400,7 +457,7 @@ func (w *ServerWorker) requestMissing(ctx context.Context, item, current *db.Med
 	} else if errors.Is(requestErr, context.DeadlineExceeded) {
 		// Timeout after send: Plex may have accepted the request. Keep the slot
 		// held and reconcile before allowing any resubmission.
-		sentAt := time.Now().Unix()
+		sentAt := w.now().Unix()
 		res.Lifecycle = "submitted"
 		res.SubmittedAt = sentAt
 		res.StartDeadlineAt = sentAt + int64(w.startDeadline/time.Second)
@@ -450,32 +507,27 @@ func (w *ServerWorker) deferWithoutAttempt(item, current *db.MediaItem, detail s
 // Plex exposes generation activity by display name. Never assume a different
 // episode of the same show is this file.
 func (w *ServerWorker) processingCapability(item *db.MediaItem, cap string) bool {
+	if item == nil {
+		return false
+	}
 	w.mu.RLock()
 	defer w.mu.RUnlock()
 	if !w.activitiesKnown {
 		return false
 	}
-	match := item.Title
-	if item.Kind == "episode" {
-		match = fmt.Sprintf("%s S%02d E%02d", item.GrandparentTitle, item.ParentIndex, item.ItemIndex)
+	subjectKind := "item"
+	if item.Kind == "episode" && cap == "intro" && item.SeasonKey != "" {
+		subjectKind = "season"
+	}
+	res := &db.AnalysisReservation{
+		Capability:  cap,
+		SubjectKind: subjectKind,
+		SeasonKey:   item.SeasonKey,
 	}
 	for _, a := range w.activities {
-		kind := strings.TrimPrefix(strings.ToLower(a.Type), "media.generate.")
-		if match != "" && strings.EqualFold(strings.TrimSpace(a.Subtitle), match) && (strings.HasPrefix(kind, cap) || cap == "previews" && kind == "bif" || cap == "deep_analysis" && strings.Contains(kind, "analy")) {
+		if activityMatchesCapability(a, cap) && activityMatchesSubject(a, res, item) {
 			return true
 		}
 	}
 	return false
-}
-
-// analysisBusy implements the strict single-operation gate per server: fail
-// closed when activity state is unknown or any heavy Plex activity is running.
-func (w *ServerWorker) analysisBusy(_ *db.MediaItem, _ string) bool {
-	w.mu.RLock()
-	defer w.mu.RUnlock()
-	if !w.activitiesKnown {
-		return true
-	}
-	_, busy := firstHeavyActivity(w.activities)
-	return busy
 }

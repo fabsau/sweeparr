@@ -206,7 +206,11 @@ func (w *ServerWorker) TestArrInstance(ctx context.Context, inst config.ArrInsta
 	defer cancel()
 	st, err := arr.NewClient(inst.Kind, inst.URL, key, inst.SSLVerify).SystemStatus(probeCtx)
 	if err != nil {
-		return arr.SystemStatus{}, fmt.Errorf("%s connection failed: check URL, API key, and TLS settings", strings.Title(inst.Kind))
+		kind := inst.Kind
+		if len(kind) > 0 {
+			kind = strings.ToUpper(kind[:1]) + kind[1:]
+		}
+		return arr.SystemStatus{}, fmt.Errorf("%s connection failed: check URL, API key, and TLS settings", kind)
 	}
 	return st, nil
 }

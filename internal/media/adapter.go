@@ -68,6 +68,23 @@ type SettingsCheckRow struct {
 	Recommendation string `json:"recommendation"`
 }
 
+// InspectOptions controls optional deep verification during item inspection.
+type InspectOptions struct {
+	// VerifyChapters fetches and decodes chapter thumbnail images when true.
+	// When false, lightweight metadata inspection makes zero chapter image requests.
+	VerifyChapters bool
+	// TargetPartMatcher, when non-nil on a multi-version item, limits chapter
+	// image verification to Media entries containing at least one matching part.
+	// Unrelated versions are skipped without making chapter image requests.
+	TargetPartMatcher func(db.MediaFilePart) bool
+}
+
+// ScopedInspector is optionally implemented by adapters that separate lightweight
+// metadata inspection from policy- and version-scoped chapter image verification.
+type ScopedInspector interface {
+	InspectItemWithOptions(ctx context.Context, ratingKey, library string, opts InspectOptions) (*db.MediaItem, error)
+}
+
 // Adapter abstracts media server operations (currently implemented for Plex; ready for Jellyfin/Emby).
 type Adapter interface {
 	Kind() string

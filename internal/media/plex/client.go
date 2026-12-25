@@ -1,17 +1,25 @@
 package plex
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	_ "image/jpeg"
+	_ "image/png"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
+
+	_ "golang.org/x/image/webp"
 
 	"github.com/fabsau/sweeparr/internal/config"
 	"github.com/fabsau/sweeparr/internal/db"
@@ -102,7 +110,7 @@ func newClient(baseURL, token string, sslVerify, restricted bool) *Client {
 			if err != nil {
 				return nil, err
 			}
-			var lastErr error = errors.New("media server resolved to a blocked address")
+			lastErr := errors.New("media server resolved to a blocked address")
 			for _, target := range targets {
 				if config.IsBlockedPlexIP(target.IP) || target.Zone != "" {
 					continue
@@ -449,7 +457,236 @@ func (c *Client) hydrateMetadata(ctx context.Context, batch []plexMetadata) erro
 	return nil
 }
 
+const (
+	maxChapterImgBytes  = 2 << 20         // 2 MiB max encoded thumbnail response
+	maxChapterImgDim    = 4096            // max width or height before full decode
+	maxChapterImgPixels = 8 * 1024 * 1024 // 8 megapixels max decoded pixel count
+	chapterImgTimeout   = 10 * time.Second
+)
+
+type chapterImageIdentity struct {
+	mediaID      int
+	chapterIndex int
+}
+
+// isValidChapterImageBytes validates encoded bounds, dimensions, pixel count,
+// and full decodability for supported chapter thumbnail formats (JPEG, PNG, WebP).
+func isValidChapterImageBytes(b []byte) bool {
+	if len(b) < 12 || len(b) > maxChapterImgBytes {
+		return false
+	}
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(b))
+	if err != nil {
+		return false
+	}
+	switch format {
+	case "jpeg", "png", "webp":
+	default:
+		return false
+	}
+	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > maxChapterImgDim || cfg.Height > maxChapterImgDim {
+		return false
+	}
+	if int64(cfg.Width)*int64(cfg.Height) > maxChapterImgPixels {
+		return false
+	}
+	// Go's jpeg.Decode can stop once MCUs complete without requiring EOI (FF D9).
+	if format == "jpeg" && !bytes.Contains(b[2:], []byte{0xFF, 0xD9}) {
+		return false
+	}
+	img, decodedFormat, err := image.Decode(bytes.NewReader(b))
+	if err != nil || img == nil || decodedFormat != format {
+		return false
+	}
+	bounds := img.Bounds()
+	return bounds.Dx() == cfg.Width && bounds.Dy() == cfg.Height && bounds.Dx() > 0 && bounds.Dy() > 0
+}
+
+func parsePositiveStrictInt(s string) (int, bool) {
+	if s == "" || s[0] == '0' {
+		return 0, false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return 0, false
+		}
+	}
+	v, err := strconv.Atoi(s)
+	if err != nil || v <= 0 {
+		return 0, false
+	}
+	return v, true
+}
+
+// parseChapterImagePath strictly parses an explicit Plex chapter thumbnail path
+// on the configured Plex origin: /library/media/<mediaID>/chapterImages/<index>
+// with optional legitimate query string. Rejects off-origin URLs, unrelated
+// artwork, traversal, and malformed paths.
+func parseChapterImagePath(raw string) (mediaID, chapterIdx int, cleanPath string, ok bool) {
+	if raw == "" || !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") {
+		return 0, 0, "", false
+	}
+	for i := 0; i < len(raw); i++ {
+		ch := raw[i]
+		if ch <= 0x20 || ch == 0x7f || ch == '\\' {
+			return 0, 0, "", false
+		}
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "" || u.Host != "" || u.Opaque != "" || u.User != nil || u.Fragment != "" {
+		return 0, 0, "", false
+	}
+	if u.RawPath != "" || strings.Contains(u.Path, "..") {
+		return 0, 0, "", false
+	}
+	segs := strings.Split(strings.TrimPrefix(u.Path, "/"), "/")
+	if len(segs) != 5 || segs[0] != "library" || segs[1] != "media" || segs[3] != "chapterImages" {
+		return 0, 0, "", false
+	}
+	mid, ok := parsePositiveStrictInt(segs[2])
+	if !ok {
+		return 0, 0, "", false
+	}
+	idx, ok := parsePositiveStrictInt(segs[4])
+	if !ok {
+		return 0, 0, "", false
+	}
+	clean := u.Path
+	if u.RawQuery != "" {
+		clean += "?" + u.RawQuery
+	}
+	return mid, idx, clean, true
+}
+
+// verifyChapterImage fetches a single chapter thumbnail from the configured Plex
+// origin (bounded timeout & size, never following redirects or forwarding
+// credentials off-origin).
+// Returns (true, nil) for a valid decoded image, (false, nil) for definitive
+// absence (404/410, oversized, invalid/truncated bytes), and (false, err) for
+// transient/redirect/auth errors.
+func (c *Client) verifyChapterImage(ctx context.Context, imgPath string) (bool, error) {
+	if !strings.HasPrefix(imgPath, "/") || strings.HasPrefix(imgPath, "//") {
+		return false, nil
+	}
+	base, err := url.Parse(c.baseURL)
+	if err != nil || base.Scheme == "" || base.Host == "" {
+		return false, errors.New("invalid configured Plex base URL")
+	}
+	target, err := url.Parse(c.baseURL + imgPath)
+	if err != nil || target.Scheme != base.Scheme || target.Host != base.Host {
+		return false, nil
+	}
+	imgCtx, cancel := context.WithTimeout(ctx, chapterImgTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(imgCtx, http.MethodGet, target.String(), nil)
+	if err != nil {
+		return false, c.sanitizeErr(err)
+	}
+	req.Header.Set("X-Plex-Token", c.token)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		return false, c.sanitizeErr(err)
+	}
+	defer resp.Body.Close()
+	switch {
+	case resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone:
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 512))
+		return false, nil
+	case resp.StatusCode >= 300 && resp.StatusCode < 400:
+		// Redirects are rejected so credentials never leave the configured Plex origin.
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 512))
+		return false, fmt.Errorf("plex chapter image redirect HTTP %d", resp.StatusCode)
+	case resp.StatusCode != http.StatusOK:
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return false, fmt.Errorf("plex chapter image HTTP %d: %s", resp.StatusCode, config.RedactSecret(strings.TrimSpace(string(b)), c.token))
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxChapterImgBytes+1))
+	if err != nil {
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		return false, c.sanitizeErr(err)
+	}
+	if len(data) > maxChapterImgBytes {
+		return false, nil
+	}
+	return isValidChapterImageBytes(data), nil
+}
+
+// verifyChaptersForMedia checks that every chapter on the target Plex Media
+// version serves a valid decoded thumbnail image bound to the exact (mediaID,
+// chapterIndex), stopping immediately on the first definitive failure or
+// transient error and deduplicating only by proven identity within one inspection.
+func (c *Client) verifyChaptersForMedia(ctx context.Context, mediaID int, siblingMediaIDs map[int]bool, chapters []plexChapterEntry, cache map[chapterImageIdentity]bool) (bool, error) {
+	if mediaID <= 0 || len(chapters) == 0 {
+		return false, nil
+	}
+	seenIndices := make(map[int]bool, len(chapters))
+	for _, ch := range chapters {
+		if ch.Index <= 0 || seenIndices[ch.Index] {
+			return false, nil
+		}
+		seenIndices[ch.Index] = true
+
+		var imgPath string
+		if thumb := strings.TrimSpace(string(ch.Thumb)); thumb != "" {
+			pathMediaID, pathChapterIdx, cleanPath, ok := parseChapterImagePath(thumb)
+			if !ok || pathChapterIdx != ch.Index {
+				return false, nil
+			}
+			switch {
+			case pathMediaID == mediaID:
+				imgPath = cleanPath
+			case len(siblingMediaIDs) > 1 && siblingMediaIDs[pathMediaID]:
+				// Multi-version item where top-level Chapter.Thumb references a sibling
+				// version: independently verify this version's canonical chapter endpoint.
+				imgPath = fmt.Sprintf("/library/media/%d/chapterImages/%d", mediaID, ch.Index)
+			default:
+				return false, nil
+			}
+		} else if strings.TrimSpace(string(ch.Filter)) != "" {
+			imgPath = fmt.Sprintf("/library/media/%d/chapterImages/%d", mediaID, ch.Index)
+		} else {
+			return false, nil
+		}
+
+		id := chapterImageIdentity{mediaID: mediaID, chapterIndex: ch.Index}
+		if cached, ok := cache[id]; ok {
+			if !cached {
+				return false, nil
+			}
+			continue
+		}
+		ok, err := c.verifyChapterImage(ctx, imgPath)
+		if err != nil {
+			return false, err
+		}
+		cache[id] = ok
+		if !ok {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+func setCapPresence(missing []string, capName string, present bool) []string {
+	if present {
+		return slices.DeleteFunc(slices.Clone(missing), func(s string) bool { return s == capName })
+	}
+	if !slices.Contains(missing, capName) {
+		return append(slices.Clone(missing), capName)
+	}
+	return missing
+}
+
 func (c *Client) InspectItem(ctx context.Context, ratingKey, library string) (*db.MediaItem, error) {
+	return c.InspectItemWithOptions(ctx, ratingKey, library, media.InspectOptions{VerifyChapters: true})
+}
+
+func (c *Client) InspectItemWithOptions(ctx context.Context, ratingKey, library string, opts media.InspectOptions) (*db.MediaItem, error) {
 	path := fmt.Sprintf("/library/metadata/%s?includeChapters=1&includeMarkers=1&includeBandwidths=1", ratingKey)
 	var raw struct {
 		MediaContainer struct {
@@ -464,9 +701,58 @@ func (c *Client) InspectItem(ctx context.Context, ratingKey, library string) (*d
 	}
 	metadata := raw.MediaContainer.Metadata[0]
 	it := metadata.toMediaItem(library)
+	imgCache := map[chapterImageIdentity]bool{}
+	isVideo := metadata.Type == "movie" || metadata.Type == "episode"
+	siblingMediaIDs := make(map[int]bool, len(metadata.Media))
+	for _, med := range metadata.Media {
+		if med.ID > 0 {
+			siblingMediaIDs[med.ID] = true
+		}
+	}
+
+	if isVideo && len(metadata.Media) == 1 {
+		chapOK := false
+		if opts.VerifyChapters {
+			var err error
+			chapOK, err = c.verifyChaptersForMedia(ctx, metadata.Media[0].ID, siblingMediaIDs, metadata.Chapter, imgCache)
+			if err != nil {
+				return nil, err
+			}
+		}
+		it.Missing = setCapPresence(it.Missing, "chapters", chapOK)
+		if len(it.Missing) == 0 {
+			it.Status = "complete"
+		} else {
+			it.Status = "pending"
+		}
+	}
+
 	if len(it.FileParts) > 1 {
 		it.VersionMissing = make(map[string][]string)
-		for i, med := range metadata.Media {
+		allMediaChaptersOK := isVideo && opts.VerifyChapters && len(metadata.Media) > 0
+		for _, med := range metadata.Media {
+			medChapOK := false
+			if isVideo && opts.VerifyChapters {
+				shouldVerify := opts.TargetPartMatcher == nil
+				if !shouldVerify {
+					for _, part := range med.Part {
+						if opts.TargetPartMatcher(db.MediaFilePart{Path: part.File, Key: part.Key, Size: part.Size}) {
+							shouldVerify = true
+							break
+						}
+					}
+				}
+				if shouldVerify {
+					var err error
+					medChapOK, err = c.verifyChaptersForMedia(ctx, med.ID, siblingMediaIDs, metadata.Chapter, imgCache)
+					if err != nil {
+						return nil, err
+					}
+				}
+				if !medChapOK {
+					allMediaChaptersOK = false
+				}
+			}
 			for j, part := range med.Part {
 				if part.Key == "" {
 					continue
@@ -474,39 +760,26 @@ func (c *Client) InspectItem(ctx context.Context, ratingKey, library string) (*d
 				scoped := metadata
 				scopedMedia := med
 				scopedMedia.Part = med.Part[j : j+1]
-				scoped.Media = metadata.Media[i : i+1]
-				// Copy slice header with just this single Media/Part entry.
-				scoped.Media = []struct {
-					HasVoiceActivity flexString `json:"hasVoiceActivity"`
-					Part             []struct {
-						ID                  int        `json:"id"`
-						Key                 string     `json:"key"`
-						File                string     `json:"file"`
-						Size                int64      `json:"size"`
-						Indexes             flexString `json:"indexes"`
-						DeepAnalysisVersion flexString `json:"deepAnalysisVersion"`
-						RequiredBandwidths  flexString `json:"requiredBandwidths"`
-						Stream              []struct {
-							StreamType              int        `json:"streamType"`
-							Loudness                flexString `json:"loudness"`
-							LoudnessAnalysisVersion flexString `json:"loudnessAnalysisVersion"`
-							Gain                    flexString `json:"gain"`
-							GainOffset              flexString `json:"gainOffset"`
-							Peak                    flexString `json:"peak"`
-							LRA                     flexString `json:"lra"`
-							HasVoiceActivity        flexString `json:"hasVoiceActivity"`
-							RequiredBandwidths      flexString `json:"requiredBandwidths"`
-							MusicAnalysis           flexString `json:"musicAnalysis"`
-						} `json:"Stream"`
-					} `json:"Part"`
-				}{scopedMedia}
+				scoped.Media = []plexMediaEntry{scopedMedia}
 				// Top-level markers, chapters and analysis flags do not identify a file.
 				scoped.Marker = nil
 				scoped.Chapter = nil
 				scoped.ChapterSource = ""
 				scoped.LoudnessAnalysisVersion = ""
 				scoped.MusicAnalysisVersion = ""
-				it.VersionMissing[part.Key] = scoped.toMediaItem(library).Missing
+				partMissing := scoped.toMediaItem(library).Missing
+				if isVideo {
+					partMissing = setCapPresence(partMissing, "chapters", medChapOK)
+				}
+				it.VersionMissing[part.Key] = partMissing
+			}
+		}
+		if isVideo {
+			it.Missing = setCapPresence(it.Missing, "chapters", allMediaChaptersOK)
+			if len(it.Missing) == 0 {
+				it.Status = "complete"
+			} else {
+				it.Status = "pending"
 			}
 		}
 	}
@@ -532,6 +805,7 @@ func (c *Client) TriggerAnalyze(ctx context.Context, ratingKey string, triggers 
 	endpoints := []struct{ trigger, endpoint string }{
 		{"voice", "voiceActivity?manual=1"},
 		{"loudness", "analyzeLoudness?manual=1"},
+		{"chapter_thumbs", "chapterThumbs?manual=1"},
 		{"metadata", "analyze"},
 		{"intros", "intro"},
 		{"credits", "credits?manual=1"},

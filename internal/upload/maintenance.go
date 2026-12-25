@@ -45,7 +45,7 @@ func (c *Client) Replicate(ctx context.Context, task config.UploadMaintenance, t
 	return job, nil
 }
 
-func (c *Client) DeleteWhiteout(ctx context.Context, target config.UploadRemote, filename string, remaining int, allowTrees bool) (int, error) {
+func (c *Client) DeleteWhiteout(ctx context.Context, target config.UploadRemote, filename string, remaining int, allowTrees bool, beforeMutate ...func() error) (int, error) {
 	params := map[string]any{"fs": target.String(), "remote": filename}
 	var response struct {
 		Item *struct {
@@ -57,6 +57,13 @@ func (c *Client) DeleteWhiteout(ctx context.Context, target config.UploadRemote,
 	}
 	if response.Item == nil {
 		return 0, nil
+	}
+	for _, fn := range beforeMutate {
+		if fn != nil {
+			if err := fn(); err != nil {
+				return 0, err
+			}
+		}
 	}
 	if !response.Item.IsDir {
 		if remaining < 1 {

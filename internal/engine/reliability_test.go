@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -104,7 +105,7 @@ func TestCleanerHonorsCancelledPass(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	checked, struck, removed, err := worker.RunArrCleanerNow(ctx, "test")
-	if err != context.Canceled || checked+struck+removed != 0 {
+	if !errors.Is(err, context.Canceled) || checked+struck+removed != 0 {
 		t.Fatal(checked, struck, removed, err)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -108,7 +109,7 @@ func (p TransferTuning) apply(base *config.UploadConfig) (*config.UploadConfig, 
 	out.MinAgeSeconds = p.MinAgeSeconds
 	out.MaxAttempts = p.MaxAttempts
 	out.Hours = p.Hours
-	out.StreamLimits = p.StreamLimits
+	out.StreamLimits = slices.Clone(p.StreamLimits)
 	if p.Mappings != nil {
 		out.Mappings = p.Mappings
 	}
@@ -122,6 +123,7 @@ func (p TransferTuning) apply(base *config.UploadConfig) (*config.UploadConfig, 
 		}
 		out.DownloadClients = merged
 	}
+	out.Mappings, out.Maintenance, out.DownloadClients = slices.Clone(out.Mappings), slices.Clone(out.Maintenance), slices.Clone(out.DownloadClients)
 	if err := out.Validate(); err != nil {
 		return nil, err
 	}

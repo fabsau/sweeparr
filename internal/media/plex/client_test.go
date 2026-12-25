@@ -1,7 +1,10 @@
 package plex_test
 
 import (
+	"bytes"
 	"context"
+	"image"
+	"image/jpeg"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -32,6 +35,7 @@ func TestPlexClientNumericAndStringJSON(t *testing.T) {
 					"title": "Pilot",
 					"grandparentTitle": "Severance",
 					"parentTitle": "Season 1",
+					"duration": 1000,
 					"chapterSource": "media",
 					"Media": [{
 						"hasVoiceActivity": true,
@@ -56,6 +60,7 @@ func TestPlexClientNumericAndStringJSON(t *testing.T) {
 					"title": "Pilot",
 					"grandparentTitle": "Severance",
 					"parentTitle": "Season 1",
+					"duration": 1000,
 					"chapterSource": "media",
 					"loudnessAnalysisVersion": "0.02",
 					"Media": [{
@@ -73,8 +78,8 @@ func TestPlexClientNumericAndStringJSON(t *testing.T) {
 							]
 						}]
 					}],
-					"Marker": [{"type": "intro"}, {"type": "credits"}, {"type": "commercial"}],
-					"Chapter": [{"id": 1, "filter": "thumb=1"}]
+					"Marker": [{"type": "intro", "startTimeOffset": 100, "endTimeOffset": 300}, {"type": "credits", "startTimeOffset": 800, "endTimeOffset": 990}, {"type": "commercial", "startTimeOffset": 400, "endTimeOffset": 500}],
+					"Chapter": [{"id": 1, "index": 1, "thumb": "/library/media/1/chapterImages/1", "filter": "thumb=1"}]
 				}]
 			}
 		}`))
@@ -222,14 +227,40 @@ func TestMultiPartDeepAnalysisRequiresAllVideoParts(t *testing.T) {
 }
 
 func TestChapterBoundariesVsThumbnails(t *testing.T) {
+	var validJPEGBuf bytes.Buffer
+	if err := jpeg.Encode(&validJPEGBuf, image.NewGray(image.Rect(0, 0, 2, 2)), nil); err != nil {
+		t.Fatal(err)
+	}
+	validJPEG := validJPEGBuf.Bytes()
+	truncatedJPEG := []byte{0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 'J', 'F', 'I', 'F', 0x00, 0x01}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.Contains(r.URL.Path, "/metadata/10") {
+		switch {
+		case strings.Contains(r.URL.Path, "/metadata/10"):
 			// Chapter boundaries without thumb or filter must still report chapters missing.
-			_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[{"ratingKey":"10","type":"movie","Chapter":[{"id":1},{"id":2}],"Media":[{"Part":[{"key":"p1","file":"a.mkv","size":10}]}]}]}}`))
-			return
+			_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[{"ratingKey":"10","type":"movie","Chapter":[{"id":1,"index":1},{"id":2,"index":2}],"Media":[{"id":10,"Part":[{"key":"p1","file":"a.mkv","size":10}]}]}]}}`))
+		case strings.Contains(r.URL.Path, "/metadata/11"):
+			// Chapters with valid explicit thumb images satisfy chapters.
+			_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[{"ratingKey":"11","type":"movie","Chapter":[{"id":1,"index":1,"thumb":"/library/media/11/chapterImages/1"},{"id":2,"index":2,"thumb":"/library/media/11/chapterImages/2"}],"Media":[{"id":11,"Part":[{"key":"p1","file":"b.mkv","size":10}]}]}]}}`))
+		case strings.Contains(r.URL.Path, "/metadata/12"):
+			// Truncated JPEG image must fail verification.
+			_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[{"ratingKey":"12","type":"movie","Chapter":[{"id":1,"index":1,"filter":"thumb=1"}],"Media":[{"id":12,"Part":[{"key":"p1","file":"c.mkv","size":10}]}]}]}}`))
+		case strings.Contains(r.URL.Path, "/metadata/13"):
+			// Thumb pointing to another media ID must be rejected.
+			_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[{"ratingKey":"13","type":"movie","Chapter":[{"id":1,"index":1,"thumb":"/library/media/999/chapterImages/1"}],"Media":[{"id":13,"Part":[{"key":"p1","file":"d.mkv","size":10}]}]}]}}`))
+		case strings.Contains(r.URL.Path, "/metadata/14"):
+			// Transient 500 error on image check must propagate as an inspection error (unknown).
+			_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[{"ratingKey":"14","type":"movie","Chapter":[{"id":1,"index":1,"filter":"thumb=1"}],"Media":[{"id":14,"Part":[{"key":"p1","file":"e.mkv","size":10}]}]}]}}`))
+		case r.URL.Path == "/library/media/11/chapterImages/1" || r.URL.Path == "/library/media/11/chapterImages/2" || r.URL.Path == "/library/media/999/chapterImages/1":
+			w.Header().Set("Content-Type", "image/jpeg")
+			_, _ = w.Write(validJPEG)
+		case r.URL.Path == "/library/media/12/chapterImages/1":
+			w.Header().Set("Content-Type", "image/jpeg")
+			_, _ = w.Write(truncatedJPEG)
+		case r.URL.Path == "/library/media/14/chapterImages/1":
+			http.Error(w, "plex outage", http.StatusInternalServerError)
+		default:
+			http.NotFound(w, r)
 		}
-		// Chapters with thumb evidence satisfy chapters.
-		_, _ = w.Write([]byte(`{"MediaContainer":{"Metadata":[{"ratingKey":"11","type":"movie","Chapter":[{"id":1,"thumb":"/library/media/11/chapterImages/1"},{"id":2,"thumb":"/library/media/11/chapterImages/2"}],"Media":[{"Part":[{"key":"p1","file":"b.mkv","size":10}]}]}]}}`))
 	}))
 	defer server.Close()
 	c := plex.NewClient(server.URL, "test", true)
@@ -237,14 +268,31 @@ func TestChapterBoundariesVsThumbnails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(boundariesOnly.Missing, "chapters") {
-		t.Fatalf("chapter boundaries without thumbnails must still require chapter thumbnails, got missing=%v", boundariesOnly.Missing)
+	if !slices.Contains(boundariesOnly.Missing, "chapters") || !boundariesOnly.HasChapterBoundaries {
+		t.Fatalf("chapter boundaries without thumbnails must require chapter thumbnails and record boundaries, got missing=%v hasBoundaries=%v", boundariesOnly.Missing, boundariesOnly.HasChapterBoundaries)
 	}
 	withThumbs, err := c.InspectItem(t.Context(), "11", "Movies")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if slices.Contains(withThumbs.Missing, "chapters") {
-		t.Fatalf("chapters with thumb paths should be satisfied, got missing=%v", withThumbs.Missing)
+		t.Fatalf("chapters with valid JPEG thumb paths should be satisfied, got missing=%v", withThumbs.Missing)
+	}
+	trunc, err := c.InspectItem(t.Context(), "12", "Movies")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(trunc.Missing, "chapters") {
+		t.Fatalf("truncated JPEG must not satisfy chapters, got missing=%v", trunc.Missing)
+	}
+	wrongMedia, err := c.InspectItem(t.Context(), "13", "Movies")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(wrongMedia.Missing, "chapters") {
+		t.Fatalf("chapter thumb belonging to another media ID must be rejected, got missing=%v", wrongMedia.Missing)
+	}
+	if _, err := c.InspectItem(t.Context(), "14", "Movies"); err == nil {
+		t.Fatal("expected transient 500 on chapter image to surface as inspection error (unknown)")
 	}
 }

@@ -124,7 +124,7 @@ func transmissionCall(ctx context.Context, cfg config.DownloadClient, secret, me
 		}
 		if res.StatusCode == http.StatusConflict {
 			session = res.Header.Get("X-Transmission-Session-Id")
-			res.Body.Close()
+			_ = res.Body.Close()
 			if session != "" {
 				continue
 			}
@@ -136,7 +136,7 @@ func transmissionCall(ctx context.Context, cfg config.DownloadClient, secret, me
 			Error     json.RawMessage            `json:"error"`
 		}
 		err = json.NewDecoder(io.LimitReader(res.Body, 512<<10)).Decode(&response)
-		res.Body.Close()
+		_ = res.Body.Close()
 		if res.StatusCode != http.StatusOK || err != nil {
 			break
 		}

@@ -100,8 +100,19 @@ func newFakeMPG(t *testing.T, serverID string) *fakeMPG {
 			id := "mpg-job-1"
 			fps, _ := body["file_paths"].([]any)
 			j := map[string]any{"id": id, "kind": "previews", "status": "pending", "server_id": body["server_id"], "config": map[string]any{"webhook_paths": fps}, "progress": map[string]any{"percent": 9, "cpu_fallback_files": 0}}
+			var fileRows []any
+			for _, fp := range fps {
+				fileRows = append(fileRows, map[string]any{
+					"file":    fp,
+					"outcome": "generated",
+					"reason":  "Published to 1 server",
+					"servers": []any{map[string]any{"id": body["server_id"], "status": "published", "type": "plex"}},
+					"worker":  "Intel Iris Xe · 2",
+				})
+			}
 			f.mu.Lock()
 			f.jobs[id] = j
+			f.jobs[id+"/files"] = map[string]any{"count": len(fileRows), "files": fileRows}
 			f.mu.Unlock()
 			_ = json.NewEncoder(w).Encode(j)
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/jobs/"):
@@ -146,7 +157,7 @@ func mpgTestSetup(t *testing.T, url string) (config.ScannerConfig, string) {
 		URL:               url,
 		Token:             "secret-mpg-tok",
 		SSLVerify:         true,
-		ServerID:          "flix-1",
+		ServerID:          "srv-1",
 		MediaRoot:         root,
 		PathMappings:      []config.PathMapping{},
 		ExcludedLibraries: []string{"HomeVideos"},
@@ -155,7 +166,7 @@ func mpgTestSetup(t *testing.T, url string) (config.ScannerConfig, string) {
 }
 
 func TestMPGSuccessAndNativeDisabledSeparation(t *testing.T) {
-	fake := newFakeMPG(t, "flix-1")
+	fake := newFakeMPG(t, "srv-1")
 	cfg, video := mpgTestSetup(t, fake.server.URL)
 	item := db.MediaItem{
 		Key: "Movies:1", RatingKey: "1", Library: "Movies", Kind: "movie", Title: "Movie",
@@ -201,7 +212,7 @@ func TestMPGSuccessAndNativeDisabledSeparation(t *testing.T) {
 }
 
 func TestMPGRejectedOfflinePausedRetryChainAndCancel(t *testing.T) {
-	fake := newFakeMPG(t, "flix-1")
+	fake := newFakeMPG(t, "srv-1")
 	cfg, video := mpgTestSetup(t, fake.server.URL)
 	item := db.MediaItem{
 		Key: "Movies:1", RatingKey: "1", Library: "Movies", Kind: "movie", Title: "Movie",
@@ -265,7 +276,7 @@ func TestMPGRejectedOfflinePausedRetryChainAndCancel(t *testing.T) {
 }
 
 func TestMPGSwappedFileMultipartAndPathEscape(t *testing.T) {
-	fake := newFakeMPG(t, "flix-1")
+	fake := newFakeMPG(t, "srv-1")
 	cfg, video := mpgTestSetup(t, fake.server.URL)
 	root := cfg.PreviewProvider.MediaRoot
 	outside := filepath.Join(t.TempDir(), "escape.mkv")
@@ -339,7 +350,7 @@ func TestMPGSwappedFileMultipartAndPathEscape(t *testing.T) {
 }
 
 func TestMPGDisabledAndDemoMakeZeroCalls(t *testing.T) {
-	fake := newFakeMPG(t, "flix-1")
+	fake := newFakeMPG(t, "srv-1")
 	cfg, video := mpgTestSetup(t, fake.server.URL)
 	cfg.PreviewProvider.Provider = config.PreviewProviderPlex
 	item := db.MediaItem{
@@ -366,7 +377,7 @@ func TestMPGDisabledAndDemoMakeZeroCalls(t *testing.T) {
 }
 
 func TestMPGLostResponseReconcilesByPath(t *testing.T) {
-	fake := newFakeMPG(t, "flix-1")
+	fake := newFakeMPG(t, "srv-1")
 	cfg, video := mpgTestSetup(t, fake.server.URL)
 	item := db.MediaItem{
 		Key: "Movies:1", RatingKey: "1", Library: "Movies", Kind: "movie", Title: "Movie",
@@ -383,7 +394,7 @@ func TestMPGLostResponseReconcilesByPath(t *testing.T) {
 		"id":         "recovered-99",
 		"kind":       "previews",
 		"status":     "running",
-		"server_id":  "flix-1",
+		"server_id":  "srv-1",
 		"created_at": time.Now().UTC().Format(time.RFC3339),
 		"progress":   map[string]any{"percent": 9, "cpu_fallback_files": 0},
 		"config":     map[string]any{"webhook_paths": []string{video}},
@@ -405,7 +416,7 @@ func TestMPGLostResponseReconcilesByPath(t *testing.T) {
 }
 
 func TestMPGChaptersIntroSeasonAndCreditsOffload(t *testing.T) {
-	fake := newFakeMPG(t, "flix-1")
+	fake := newFakeMPG(t, "srv-1")
 	cfg, _ := mpgTestSetup(t, fake.server.URL)
 	root := cfg.PreviewProvider.MediaRoot
 	cfg.LibraryCapabilities = map[string][]string{"Series": {"intro", "credits", "chapters", "previews"}}
@@ -514,7 +525,7 @@ func TestMPGChaptersIntroSeasonAndCreditsOffload(t *testing.T) {
 }
 
 func TestMPGDecodeErrorDoesNotDoubleSubmitAndAmbiguousStaysUnresolved(t *testing.T) {
-	fake := newFakeMPG(t, "flix-1")
+	fake := newFakeMPG(t, "srv-1")
 	cfg, video := mpgTestSetup(t, fake.server.URL)
 	item := db.MediaItem{
 		Key: "Movies:1", RatingKey: "1", Library: "Movies", Kind: "movie", Title: "Movie",
@@ -567,8 +578,8 @@ func TestMPGDecodeErrorDoesNotDoubleSubmitAndAmbiguousStaysUnresolved(t *testing
 
 	// Ambiguous match (two distinct fresh jobs for same file/server/kind) must remain unresolved.
 	fake.mu.Lock()
-	fake.jobs["dup-a"] = map[string]any{"id": "dup-a", "kind": "previews", "status": "running", "server_id": "flix-1", "created_at": time.Now().UTC().Format(time.RFC3339), "config": map[string]any{"webhook_paths": []string{video}}}
-	fake.jobs["dup-b"] = map[string]any{"id": "dup-b", "kind": "previews", "status": "running", "server_id": "flix-1", "created_at": time.Now().UTC().Format(time.RFC3339), "config": map[string]any{"webhook_paths": []string{video}}}
+	fake.jobs["dup-a"] = map[string]any{"id": "dup-a", "kind": "previews", "status": "running", "server_id": "srv-1", "created_at": time.Now().UTC().Format(time.RFC3339), "config": map[string]any{"webhook_paths": []string{video}}}
+	fake.jobs["dup-b"] = map[string]any{"id": "dup-b", "kind": "previews", "status": "running", "server_id": "srv-1", "created_at": time.Now().UTC().Format(time.RFC3339), "config": map[string]any{"webhook_paths": []string{video}}}
 	delete(fake.jobs, "running-after-decode-err")
 	fake.mu.Unlock()
 	_, _, _ = d.ReserveAnalysisSlot(db.AnalysisReservation{
@@ -584,7 +595,7 @@ func TestMPGDecodeErrorDoesNotDoubleSubmitAndAmbiguousStaysUnresolved(t *testing
 }
 
 func TestMPGPublishedBIFDelayedVerificationAcrossHoursAndRestart(t *testing.T) {
-	fake := newFakeMPG(t, "flix-1")
+	fake := newFakeMPG(t, "srv-1")
 	cfg, video := mpgTestSetup(t, fake.server.URL)
 	item := db.MediaItem{
 		Key: "Movies:1", RatingKey: "1", Library: "Movies", Kind: "movie", Title: "Movie",
@@ -679,4 +690,129 @@ func TestMPGCapabilityValidationPerServer(t *testing.T) {
 	if _, err := w.TestPreviewProvider(t.Context(), bad); err == nil || !strings.Contains(err.Error(), "does not support") {
 		t.Fatalf("expected unsupported capabilities error on previews-only worker, got %v", err)
 	}
+}
+
+func TestMPGFileOutcomeEdgeCasesAndReplacementPartRejection(t *testing.T) {
+	// 1. Sibling success, different target server, unavailable file list, and redacted failure reason
+	// must NEVER enter awaiting_publication without independent exact-part Plex evidence.
+	for _, tc := range []struct {
+		name      string
+		filesResp map[string]any
+		wantErr   string
+	}{
+		{
+			name: "failed_with_redacted_reason",
+			filesResp: map[string]any{
+				"count": 1,
+				"files": []any{map[string]any{"file": "__VIDEO__", "outcome": "failed", "reason": "vaapi error secret-mpg-tok"}},
+			},
+			wantErr: "vaapi error",
+		},
+		{
+			name: "sibling_success_only",
+			filesResp: map[string]any{
+				"count": 1,
+				"files": []any{map[string]any{"file": "/other/sibling.mkv", "outcome": "generated", "servers": []any{map[string]any{"id": "srv-1", "status": "published"}}}},
+			},
+			wantErr: "uncertain:",
+		},
+		{
+			name: "different_target_server",
+			filesResp: map[string]any{
+				"count": 1,
+				"files": []any{map[string]any{"file": "__VIDEO__", "outcome": "generated", "servers": []any{map[string]any{"id": "other-server", "status": "published"}}}},
+			},
+			wantErr: "uncertain:",
+		},
+		{
+			name:      "unavailable_file_list",
+			filesResp: nil,
+			wantErr:   "uncertain:",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := newFakeMPG(t, "srv-1")
+			cfg, video := mpgTestSetup(t, fake.server.URL)
+			item := db.MediaItem{
+				Key: "Movies:1", RatingKey: "1", Library: "Movies", Kind: "movie", Title: "Movie",
+				Status: "pending", Missing: []string{"previews"},
+				FileParts: []db.MediaFilePart{{Path: video, Key: "p1", Size: 10}},
+			}
+			ad := newCoordAdapter(item)
+			w, d := newTestWorker(t, ad, cfg)
+			w.verifyGrace = 0
+			_ = d.UpsertItems(w.rec.ID, []db.MediaItem{item})
+			w.processItem(&item, cfg)
+
+			fake.mu.Lock()
+			fake.jobs["mpg-job-1"]["status"] = "completed"
+			if tc.filesResp == nil {
+				delete(fake.jobs, "mpg-job-1/files")
+			} else {
+				raw, _ := json.Marshal(tc.filesResp)
+				fixed := strings.ReplaceAll(string(raw), "__VIDEO__", video)
+				var m map[string]any
+				_ = json.Unmarshal([]byte(fixed), &m)
+				fake.jobs["mpg-job-1/files"] = m
+			}
+			fake.mu.Unlock()
+
+			w.reconcileReservation(t.Context(), cfg)
+			got, _ := d.GetItem(w.rec.ID, item.Key)
+			if strings.Contains(got.LastError, "awaiting_publication") {
+				t.Fatalf("case %s must never enter awaiting_publication: %+v", tc.name, got)
+			}
+			if !strings.Contains(got.LastError, tc.wantErr) {
+				t.Fatalf("case %s expected %q in LastError, got %q", tc.name, tc.wantErr, got.LastError)
+			}
+			if strings.Contains(got.LastError, "secret-mpg-tok") {
+				t.Fatalf("secret leaked in LastError: %q", got.LastError)
+			}
+		})
+	}
+
+	// 2. Replacement Plex part (p2 replacing p1) must be rejected after deferred Analyze as well.
+	t.Run("replacement_part_after_deferred_analyze", func(t *testing.T) {
+		fake := newFakeMPG(t, "srv-1")
+		cfg, video := mpgTestSetup(t, fake.server.URL)
+		item := db.MediaItem{
+			Key: "Movies:1", RatingKey: "1", Library: "Movies", Kind: "movie", Title: "Movie",
+			Status: "pending", Missing: []string{"previews"},
+			FileParts: []db.MediaFilePart{{Path: video, Key: "p1", Size: 10}},
+		}
+		ad := newCoordAdapter(item)
+		w, d := newTestWorker(t, ad, cfg)
+		w.verifyGrace = 0
+		w.startDeadline = 0
+		_ = d.UpsertItems(w.rec.ID, []db.MediaItem{item})
+
+		w.processItem(&item, cfg)
+		fake.mu.Lock()
+		fake.jobs["mpg-job-1"]["status"] = "completed"
+		fake.mu.Unlock()
+		w.reconcileReservation(t.Context(), cfg)
+
+		// Now Plex replaces p1 with p2 (same path, size, ratingKey) and reports no missing caps.
+		ad.mu.Lock()
+		ad.items["1"].FileParts = []db.MediaFilePart{{Path: video, Key: "p2", Size: 10}}
+		ad.items["1"].Missing = nil
+		ad.items["1"].Status = "complete"
+		ad.mu.Unlock()
+
+		// Directly test finishPublishedAnalyzeReservation with p1 reservation against p2 item.
+		res := db.AnalysisReservation{
+			ServerID: w.rec.ID, OperationID: "op-analyze-p1", Provider: "plex", Capability: "previews",
+			SubjectKind: "mpg_publication_analyze", SubjectKey: item.Key, ItemKey: item.Key, RatingKey: "1",
+			Library: "Movies", PartKey: "p1", FilePath: video, Lifecycle: "submitted",
+		}
+		_, _, _ = d.ReserveAnalysisSlot(res)
+		if w.tryCompleteReservation(t.Context(), cfg, &res) {
+			t.Fatal("tryCompleteReservation must not accept replacement part p2 for p1 reservation")
+		}
+		w.finishPublishedAnalyzeReservation(t.Context(), cfg, &res)
+		got, _ := d.GetItem(w.rec.ID, item.Key)
+		if got.Status == "complete" {
+			t.Fatalf("finishPublishedAnalyzeReservation must not complete item when p1 was replaced by p2: %+v", got)
+		}
+	})
 }

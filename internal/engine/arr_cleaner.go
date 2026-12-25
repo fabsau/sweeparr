@@ -305,137 +305,6 @@ func isSafeForceImportCandidate(rec arr.QueueRecord) bool {
 	return anyReason
 }
 
-type forceImportOutcome int
-
-const (
-	forceImportNotApplicable forceImportOutcome = iota
-	forceImportDeferred
-	forceImportTriggered
-)
-
-func (w *ServerWorker) trySafeForceImport(
-	ctx context.Context,
-	client *arr.Client,
-	inst config.ArrInstance,
-	rec arr.QueueRecord,
-	dlKey string,
-	actor string,
-) forceImportOutcome {
-	if !isSafeForceImportCandidate(rec) {
-		return forceImportNotApplicable
-	}
-	tryKey := normalizedDownloadMapKey(inst.Name, dlKey)
-	w.mu.RLock()
-	tries := w.arrForceImportTries[tryKey]
-	w.mu.RUnlock()
-	if tries >= maxForceImportTries {
-		return forceImportNotApplicable
-	}
-
-	// Never trigger ManualImport while Sonarr/Radarr is actively scanning/moving files.
-	cmds, err := client.Commands(ctx)
-	if err != nil {
-		return forceImportDeferred
-	}
-	for _, cmd := range cmds {
-		st := strings.ToLower(strings.TrimSpace(cmd.Status))
-		if (st == "queued" || st == "started") && fileMovingCommands[strings.ToLower(strings.TrimSpace(cmd.Name))] {
-			return forceImportDeferred
-		}
-	}
-
-	candidates, err := client.ManualImportCandidates(ctx, dlKey)
-	if err != nil {
-		return forceImportDeferred
-	}
-	if len(candidates) == 0 {
-		return forceImportNotApplicable
-	}
-
-	files := make([]arr.ManualImportFile, 0, len(candidates))
-	for _, cand := range candidates {
-		isSample := false
-		for _, rej := range cand.Rejections {
-			if isSampleRejection(rej.Reason) {
-				isSample = true
-				continue
-			}
-			if !isSafeForceImportReason(rej.Reason) {
-				return forceImportNotApplicable
-			}
-		}
-		if isSample {
-			continue
-		}
-		f := arr.ManualImportFile{
-			Path:         cand.Path,
-			FolderName:   cand.FolderName,
-			DownloadID:   cand.DownloadID,
-			ReleaseGroup: cand.ReleaseGroup,
-			IndexerFlags: cand.IndexerFlags,
-			Quality:      cand.Quality,
-			Languages:    cand.Languages,
-		}
-		if f.DownloadID == "" {
-			f.DownloadID = dlKey
-		}
-		if inst.Kind == "radarr" {
-			mid := cand.ResolvedMovieID()
-			if mid <= 0 || (rec.MovieID > 0 && mid != rec.MovieID) {
-				return forceImportNotApplicable
-			}
-			f.MovieID = mid
-		} else {
-			if cand.Series == nil || cand.Series.ID <= 0 || (rec.SeriesID > 0 && cand.Series.ID != rec.SeriesID) || len(cand.Episodes) == 0 {
-				return forceImportNotApplicable
-			}
-			f.SeriesID = cand.Series.ID
-			f.ReleaseType = cand.ReleaseType
-			epIDs := make([]int64, 0, len(cand.Episodes))
-			for _, ep := range cand.Episodes {
-				if ep.ID > 0 {
-					epIDs = append(epIDs, ep.ID)
-				}
-			}
-			if len(epIDs) == 0 {
-				return forceImportNotApplicable
-			}
-			f.EpisodeIDs = epIDs
-		}
-		files = append(files, f)
-	}
-	if len(files) == 0 {
-		return forceImportNotApplicable
-	}
-
-	// Count the attempt before returning so repeated failures eventually fall through to strikes.
-	w.mu.Lock()
-	if w.arrForceImportTries == nil {
-		w.arrForceImportTries = map[string]int{}
-	}
-	w.arrForceImportTries[tryKey] = tries + 1
-	w.mu.Unlock()
-
-	if err := client.TriggerManualImport(ctx, files); err != nil {
-		w.db.AddArrAction(db.ArrAction{
-			ServerID: w.rec.ID, InstanceName: inst.Name, InstanceKind: inst.Kind,
-			ActionType: "force_import", Title: strings.TrimSpace(rec.Title), Library: inst.Library,
-			Status: "failed", Detail: fmt.Sprintf("Safe force import attempt %d/%d failed: %v", tries+1, maxForceImportTries, err),
-			Actor: actor,
-		})
-		return forceImportDeferred
-	}
-
-	w.db.AddArrAction(db.ArrAction{
-		ServerID: w.rec.ID, InstanceName: inst.Name, InstanceKind: inst.Kind,
-		ActionType: "force_import", Title: strings.TrimSpace(rec.Title), Library: inst.Library,
-		Status: "complete", Detail: fmt.Sprintf("Triggered safe ManualImport for %d file(s) via %s (attempt %d/%d)", len(files), inst.Name, tries+1, maxForceImportTries),
-		Actor: actor,
-	})
-	w.db.AddEventUser(w.rec.ID, "info", "arr", actor, fmt.Sprintf("%s cleaner triggered safe force import for %s (%d file(s))", inst.Name, strings.TrimSpace(rec.Title), len(files)))
-	return forceImportTriggered
-}
-
 func (w *ServerWorker) markDownloadRemoved(instanceName, downloadID string, now int64) {
 	key := normalizedDownloadMapKey(instanceName, downloadID)
 	w.mu.Lock()
@@ -569,6 +438,12 @@ func evaluateQueueRecord(
 			shouldRemove = true
 		}
 		return updated, struck, shouldRemove, strikeReason
+	}
+
+	// Item is neither a failed download nor an import issue: reset consecutive import strikes.
+	updated.ImportStrikes = 0
+	if updated.LastStrikeKind == "import_failed" {
+		updated.LastStrikeKind, updated.LastStrikeReason = "", ""
 	}
 
 	// Arr reports SABnzbd's Checking queue as downloading, even when only
@@ -753,7 +628,9 @@ func (w *ServerWorker) runArrCleaner(ctx context.Context, actor string, removalT
 			checked++
 
 			// Before striking a blocked import, try safe ManualImport for bookkeeping blocks
-			if cfg.Cleaner.AutoForceImport && !dryRun && group.HasContentID && !isFailedDownload(rec) && isImportIssue(rec) {
+			// Re-check current server/cleaner dry-run & instance enabled state before any live side effect.
+			liveDryRun := !w.isArrCleanerLiveFor(inst.Name, dryRun)
+			if cfg.Cleaner.AutoForceImport && !liveDryRun && group.HasContentID && !isFailedDownload(rec) && isImportIssue(rec) {
 				outcome := w.trySafeForceImport(ctx, client, inst, rec, dlKey, actor)
 				if outcome != forceImportNotApplicable {
 					// Deferred or triggered — do not strike while Sonarr/Radarr processes it
@@ -781,8 +658,8 @@ func (w *ServerWorker) runArrCleaner(ctx context.Context, actor string, removalT
 				useRemoveFromClient := cfg.Cleaner.RemoveFromClient && !useChangeCategory
 				blocklist := cfg.Cleaner.BlocklistRelease && group.HasContentID
 
-				if dryRun {
-					_ = w.db.UpsertArrQueueStrike(updated)
+				if liveDryRun {
+					// Isolate simulated passes from live strike persistence.
 					w.db.AddArrAction(db.ArrAction{
 						ServerID:     w.rec.ID,
 						InstanceName: inst.Name,
@@ -801,7 +678,24 @@ func (w *ServerWorker) runArrCleaner(ctx context.Context, actor string, removalT
 						return checked, struck, removed, err
 					}
 					if remaining == 0 {
-						_ = w.db.UpsertArrQueueStrike(updated)
+						if w.isArrCleanerLiveFor(inst.Name, dryRun) {
+							_ = w.db.UpsertArrQueueStrike(updated)
+						}
+						continue
+					}
+					if !w.isArrCleanerLiveFor(inst.Name, dryRun) {
+						w.db.AddArrAction(db.ArrAction{
+							ServerID:     w.rec.ID,
+							InstanceName: inst.Name,
+							InstanceKind: inst.Kind,
+							ActionType:   "cleanup_remove",
+							Title:        updated.Title,
+							Library:      inst.Library,
+							Status:       "dry_run",
+							Detail:       fmt.Sprintf("[Dry-run] Would remove (redownload=%v): %s", !skipRedownload, reason),
+							Actor:        actor,
+						})
+						w.db.AddEventUser(w.rec.ID, "info", "arr", actor, fmt.Sprintf("[Dry-run] %s cleaner would remove %s (%s)", inst.Name, updated.Title, reason))
 						continue
 					}
 					remaining--
@@ -865,8 +759,14 @@ func (w *ServerWorker) runArrCleaner(ctx context.Context, actor string, removalT
 					}
 				}
 			} else {
-				_ = w.db.UpsertArrQueueStrike(updated)
+				if !liveDryRun && w.isArrCleanerLiveFor(inst.Name, dryRun) {
+					_ = w.db.UpsertArrQueueStrike(updated)
+				}
 				if gotStrike {
+					status := "warning"
+					if liveDryRun {
+						status = "dry_run"
+					}
 					w.db.AddArrAction(db.ArrAction{
 						ServerID:     w.rec.ID,
 						InstanceName: inst.Name,
@@ -874,7 +774,7 @@ func (w *ServerWorker) runArrCleaner(ctx context.Context, actor string, removalT
 						ActionType:   "strike",
 						Title:        updated.Title,
 						Library:      inst.Library,
-						Status:       "warning",
+						Status:       status,
 						Detail:       reason,
 						Actor:        actor,
 					})
@@ -882,7 +782,9 @@ func (w *ServerWorker) runArrCleaner(ctx context.Context, actor string, removalT
 				}
 			}
 		}
-		_ = w.db.PruneArrQueueStrikes(w.rec.ID, inst.Name, activeDownloadIDs)
+		if w.isArrCleanerLiveFor(inst.Name, dryRun) {
+			_ = w.db.PruneArrQueueStrikes(w.rec.ID, inst.Name, activeDownloadIDs)
+		}
 		_ = w.db.SetArrQueueMembership(w.rec.ID, inst.Name, activeExternalIDs)
 	}
 	return checked, struck, removed, err

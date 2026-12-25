@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -19,6 +18,9 @@ func realRclone(t *testing.T) (config.ScannerConfig, string) {
 	t.Helper()
 	binary, err := exec.LookPath("rclone")
 	if err != nil {
+		if os.Getenv("STRICT_TESTS") == "1" {
+			t.Fatalf("rclone is required when STRICT_TESTS=1: %v", err)
+		}
 		t.Skip("rclone is not installed")
 	}
 	root := t.TempDir()
@@ -78,7 +80,7 @@ func TestRealRcloneAccountRuleRotatesToWorkingAlias(t *testing.T) {
 		t.Fatal("real rclone rotation did not complete the upload")
 	}
 	if body, err := os.ReadFile(filepath.Join(destination, "movie.mkv")); err != nil || string(body) != "local media" {
-		t.Fatal(fmt.Sprintf("working destination: %q %v", body, err))
+		t.Fatalf("working destination: %q %v", body, err)
 	}
 	states, err := database.TransferAccountStates(worker.rec.ID, accountServiceKey(cfg.Uploads), []string{"blocked", "working"})
 	if err != nil || states["blocked"].Reason != "custom_rule" || states["blocked"].BlockedUntil <= time.Now().Unix() || states["working"].BlockedUntil != 0 {

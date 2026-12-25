@@ -223,11 +223,11 @@ func TestQueuedMaintenanceKeepsItsSavedDestination(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg.Uploads.Maintenance = nil
-	if err := worker.performUploadMaintenance(t.Context(), cfg.Uploads, job); err != nil {
-		t.Fatal(err)
+	if err := worker.performUploadMaintenance(t.Context(), cfg.Uploads, job); !errors.Is(err, errTransferIntervention) {
+		t.Fatalf("retired maintenance task must be rejected before mutation, got err=%v", err)
 	}
-	if !copied.Load() {
-		t.Fatal("saved maintenance job did not run")
+	if copied.Load() {
+		t.Fatal("retired maintenance job must not execute remote copy")
 	}
 }
 

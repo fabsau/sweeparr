@@ -4,18 +4,19 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"database/sql"
 	"errors"
 	"fmt"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/fabsau/sweeparr/internal/config"
 	"github.com/fabsau/sweeparr/internal/db"
+	"github.com/fabsau/sweeparr/internal/media"
 	"github.com/fabsau/sweeparr/internal/upload"
 	"golang.org/x/sys/unix"
 )
@@ -142,7 +143,7 @@ func lockUploadFile(source, relative string) (*os.File, os.FileInfo, error) {
 		err = unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB)
 	}
 	if err != nil {
-		file.Close()
+		_ = file.Close()
 		return nil, nil, err
 	}
 	return file, info, nil
@@ -211,10 +212,15 @@ func (w *ServerWorker) registerUploads(item db.MediaItem, locks map[string]arrFi
 		if mapping != nil && mapping.AnalysisMode == "none" {
 			status = "queued"
 		}
+		observedAt := w.now()
+		ageOrigin := now.ModTime()
+		if ageOrigin.After(observedAt) {
+			ageOrigin = observedAt
+		}
 		j := db.UploadJob{
 			ItemKey: item.Key, Title: item.Title, Library: item.Library, Status: status,
 			Path: locked.local, Identity: uploadIdentity(now), Bytes: now.Size(),
-			NextAt: now.ModTime().Add(time.Duration(cfg.MinAgeSeconds) * time.Second).Unix(),
+			NextAt: ageOrigin.Add(time.Duration(cfg.MinAgeSeconds) * time.Second).Unix(),
 		}
 		added, err := w.db.AddUpload(w.rec.ID, j)
 		if err != nil {
@@ -260,12 +266,12 @@ func (w *ServerWorker) lockUploadsForAnalysis(item *db.MediaItem, cfg config.Sca
 		}
 		if err != nil {
 			for _, f := range locked {
-				f.Close()
+				_ = f.Close()
 			}
 			return nil, nil, err
 		}
 		if uploadIdentity(info) != j.Identity {
-			file.Close()
+			_ = file.Close()
 			_ = w.db.UpdateUpload(w.rec.ID, j.ID, "failed", "Imported file changed before analysis", 0)
 			continue
 		}
@@ -383,7 +389,7 @@ func (w *ServerWorker) uploadLoop() {
 			}
 			j, err := w.db.AcquireUploadForSources(w.rec.ID, w.eligibleUploadSources(cfg, time.Now(), sourceChecks, draining))
 			if err != nil {
-				if !errors.Is(err, sql.ErrNoRows) {
+				if !errors.Is(err, db.ErrNotFound) {
 					w.db.AddEvent(w.rec.ID, "error", "upload", "Could not read the upload queue")
 				}
 				break
@@ -394,6 +400,9 @@ func (w *ServerWorker) uploadLoop() {
 }
 
 func (w *ServerWorker) activeStreamLimits(cfg *config.UploadConfig) config.UploadRate {
+	if cfg == nil {
+		return config.UploadRate{}
+	}
 	w.mu.RLock()
 	count, known := 0, w.connected && w.sessionsKnown
 	for _, session := range w.sessions {
@@ -420,7 +429,7 @@ type rateQuotaWait struct {
 func (e rateQuotaWait) Error() string { return "rclone accounts waiting for cooldown: " + e.reason }
 
 func (w *ServerWorker) runUpload(ctx context.Context, cfg *config.UploadConfig, j db.UploadJob) {
-	defer func() {
+	defer func() { //nolint:contextcheck // cleanup uses detached timeout when parent context is canceled
 		restore, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := w.restoreRcloneBandwidth(restore, cfg); err != nil {
@@ -506,6 +515,106 @@ var errAnalysisPaused = errors.New("scanner paused; verified transfer deferred")
 
 var errAnalysisRequired = errors.New("waiting for enabled media analysis before upload")
 
+func (w *ServerWorker) authorizeFreshUpload(ctx context.Context, cfg *config.UploadConfig, j db.UploadJob, file *os.File, info os.FileInfo) (*config.UploadMapping, string, error) {
+	currentCfg := w.getCfgSnapshot()
+	if currentCfg.DryRun {
+		return nil, "", errAnalysisPaused
+	}
+	if currentCfg.Uploads == nil || !currentCfg.Uploads.Enabled {
+		return nil, "", errSourceChanged
+	}
+	effectiveUploads := currentCfg.Uploads
+	mapping, relative := uploadMapping(effectiveUploads, j.Path)
+	if mapping == nil {
+		return nil, "", errSourceChanged
+	}
+	if mapping.AnalysisMode != "none" && currentCfg.Paused {
+		return nil, "", errAnalysisPaused
+	}
+	curInfo, err := file.Stat()
+	if err != nil || uploadIdentity(curInfo) != j.Identity {
+		return nil, "", errSourceChanged
+	}
+	if mapping.AnalysisMode == "none" {
+		if j.ItemKey != "" && currentCfg.Arr != nil && currentCfg.Arr.Enabled {
+			item, err := w.db.GetItem(w.rec.ID, j.ItemKey)
+			if err != nil || item == nil {
+				return nil, "", errSourceChanged
+			}
+			part, ok := matchPart(item, currentCfg, j)
+			if !ok {
+				return nil, "", errSourceChanged
+			}
+			if err := w.checkOwner(ctx, currentCfg, item, part); err != nil {
+				return nil, "", err
+			}
+		}
+		return mapping, relative, nil
+	}
+	item, err := w.db.GetItem(w.rec.ID, j.ItemKey)
+	if err != nil {
+		return nil, "", errors.New("could not verify media analysis readiness")
+	}
+	if item == nil {
+		return nil, "", fmt.Errorf("%w: media is no longer in the Plex catalog", errSourceChanged)
+	}
+	part, matched := matchPart(item, currentCfg, j)
+	if item.Skipped || (len(item.FileParts) == 1 && (item.Status != "complete" || len(item.Missing) != 0)) || !j.AnalysisVerified || !matched || part.Key != j.VerifiedPartKey {
+		if !item.Skipped {
+			_, _ = w.db.EnqueueKeysBy(w.rec.ID, []string{j.ItemKey}, false, "system", "upload requires media analysis")
+			w.wake()
+		}
+		return nil, "", errAnalysisRequired
+	}
+	if len(item.FileParts) == 1 && !verifiedCurrentPart(item, currentCfg, j.Path, curInfo) {
+		return nil, "", errSourceChanged
+	}
+	if item.RatingKey != "" {
+		disabled := w.db.GetDisabledCapsMap(w.rec.ID)[item.Library]
+		modes := w.db.GetCapModesMap(w.rec.ID)[item.Library]
+		inspectOpts := media.InspectOptions{
+			VerifyChapters: itemWantsChapters(item.Library, item.Kind, currentCfg, disabled, modes),
+		}
+		if j.VerifiedPartKey != "" {
+			inspectOpts.TargetPartMatcher = func(p db.MediaFilePart) bool {
+				return p.Key == j.VerifiedPartKey
+			}
+		}
+		verifyCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		fresh, inspectErr := w.inspectItem(verifyCtx, item.RatingKey, item.Library, inspectOpts)
+		cancel()
+		if inspectErr != nil || fresh == nil || fresh.Key != j.ItemKey || fresh.RatingKey != item.RatingKey {
+			w.recordEvidence(j, *item, currentCfg, disabled, modes, nil, nil, false, true, db.AnalysisProgress{}, time.Now().Unix())
+			return nil, "", errAnalysisRequired
+		}
+		part, matched := matchPart(fresh, currentCfg, j)
+		if !matched || part.Key != j.VerifiedPartKey {
+			w.recordEvidence(j, *item, currentCfg, disabled, modes, nil, nil, false, true, db.AnalysisProgress{}, time.Now().Unix())
+			return nil, "", errAnalysisRequired
+		}
+		if err := w.checkOwner(ctx, currentCfg, fresh, part); err != nil {
+			return nil, "", fmt.Errorf("%w: %w", errAnalysisRequired, err)
+		}
+		fresh, matched = versionView(fresh, part)
+		if !matched || !verifiedCurrentPart(fresh, currentCfg, j.Path, curInfo) {
+			w.recordEvidence(j, *item, currentCfg, disabled, modes, nil, nil, false, true, db.AnalysisProgress{}, time.Now().Unix())
+			return nil, "", errAnalysisRequired
+		}
+		_, fresh.Missing = evaluateItemStatus(*fresh, currentCfg, disabled, modes)
+		observedMissing := slices.Clone(fresh.Missing)
+		chapterless := excludeAbsentChapters(ctx, fresh, file)
+		omitted := w.optionalResults(fresh, currentCfg, []db.UploadJob{j})
+		if len(omitted) != len(fresh.Missing) {
+			prior, _ := w.db.AnalysisProgress(w.rec.ID, j.ItemKey, analysisVersion(fresh, []db.UploadJob{j}))
+			w.recordEvidence(j, *fresh, currentCfg, disabled, modes, observedMissing, omitted, chapterless, false, prior, time.Now().Unix())
+			_ = w.db.MarkItemResult(w.rec.ID, j.ItemKey, "pending", item.Attempts, 0, "analysis evidence missing on pre-upload recheck", fresh.Missing)
+			w.wake()
+			return nil, "", errAnalysisRequired
+		}
+	}
+	return mapping, relative, nil
+}
+
 func (w *ServerWorker) sendUpload(ctx context.Context, cfg *config.UploadConfig, j db.UploadJob) error {
 	mapping, relative := uploadMapping(cfg, j.Path)
 	execution := j.Execution
@@ -533,41 +642,6 @@ func (w *ServerWorker) sendUpload(ctx context.Context, cfg *config.UploadConfig,
 			return err
 		}
 	}
-	var verifiedItem *db.MediaItem
-	if mapping.AnalysisMode == "none" && !execution.Started && j.ItemKey != "" {
-		current := w.getCfgSnapshot()
-		if current.Arr != nil && current.Arr.Enabled {
-			item, err := w.db.GetItem(w.rec.ID, j.ItemKey)
-			if err != nil || item == nil {
-				return errSourceChanged
-			}
-			part, ok := matchPart(item, current, j)
-			if !ok {
-				return errSourceChanged
-			}
-			if err := w.checkOwner(ctx, current, item, part); err != nil {
-				return err
-			}
-		}
-	}
-	if mapping.AnalysisMode != "none" {
-		item, err := w.db.GetItem(w.rec.ID, j.ItemKey)
-		if err != nil {
-			return errors.New("could not verify media analysis readiness")
-		}
-		if item == nil {
-			return fmt.Errorf("%w: media is no longer in the Plex catalog", errSourceChanged)
-		}
-		verifiedItem = item
-		part, matched := matchPart(item, w.getCfgSnapshot(), j)
-		if item.Skipped || (len(item.FileParts) == 1 && (item.Status != "complete" || len(item.Missing) != 0)) || !j.AnalysisVerified || !matched || part.Key != j.VerifiedPartKey {
-			if !item.Skipped {
-				_, _ = w.db.EnqueueKeysBy(w.rec.ID, []string{j.ItemKey}, false, "system", "upload requires media analysis")
-				w.wake()
-			}
-			return errAnalysisRequired
-		}
-	}
 	file, info, err := lockUploadFile(mapping.Source, relative)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -576,35 +650,16 @@ func (w *ServerWorker) sendUpload(ctx context.Context, cfg *config.UploadConfig,
 		return errors.New("local file is locked or unavailable")
 	}
 	defer file.Close()
-	if uploadIdentity(info) != j.Identity || (verifiedItem != nil && len(verifiedItem.FileParts) == 1 && !verifiedCurrentPart(verifiedItem, w.getCfgSnapshot(), j.Path, info)) {
+	if uploadIdentity(info) != j.Identity {
 		return errSourceChanged
 	}
-	// An upload may wait hours for its age or schedule. Re-check the actual
-	// Plex version and the current policy immediately before starting a copy.
-	if verifiedItem != nil && verifiedItem.RatingKey != "" && !execution.Started {
-		currentCfg := w.getCfgSnapshot()
-		verifyCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		fresh, inspectErr := w.adapter.InspectItem(verifyCtx, verifiedItem.RatingKey, verifiedItem.Library)
-		cancel()
-		if inspectErr != nil || fresh == nil || fresh.Key != j.ItemKey || fresh.RatingKey != verifiedItem.RatingKey {
-			return errAnalysisRequired
+	if !execution.Started {
+		var authErr error
+		mapping, relative, authErr = w.authorizeFreshUpload(ctx, cfg, j, file, info)
+		if authErr != nil {
+			return authErr
 		}
-		part, matched := matchPart(fresh, currentCfg, j)
-		if !matched || part.Key != j.VerifiedPartKey {
-			return errAnalysisRequired
-		}
-		if err := w.checkOwner(ctx, currentCfg, fresh, part); err != nil {
-			return fmt.Errorf("%w: %v", errAnalysisRequired, err)
-		}
-		fresh, matched = versionView(fresh, part)
-		if !matched || !verifiedCurrentPart(fresh, currentCfg, j.Path, info) {
-			return errAnalysisRequired
-		}
-		_, fresh.Missing = evaluateItemStatus(*fresh, currentCfg, w.db.GetDisabledCapsMap(w.rec.ID)[fresh.Library], w.db.GetCapModesMap(w.rec.ID)[fresh.Library])
-		excludeAbsentChapters(ctx, fresh, file)
-		if len(w.optionalResults(fresh, currentCfg, []db.UploadJob{j})) != len(fresh.Missing) {
-			return errAnalysisRequired
-		}
+		pool = mappingAccountPool(*mapping)
 	}
 	client, err := upload.NewClient(cfg)
 	if err != nil {
@@ -629,7 +684,7 @@ func (w *ServerWorker) sendUpload(ctx context.Context, cfg *config.UploadConfig,
 		return errors.New("staged file does not match the scan")
 	}
 	retainStage := false
-	defer func() {
+	defer func() { //nolint:contextcheck // cleanup uses detached timeout when parent context is canceled
 		if !retainStage {
 			_ = os.Remove(stagePath)
 		}
@@ -638,7 +693,7 @@ func (w *ServerWorker) sendUpload(ctx context.Context, cfg *config.UploadConfig,
 	// unlinked source. Preserve staging if the remote stop cannot be confirmed;
 	// the next attempt reconnects using the same stable rclone job group.
 	finished := !execution.Started
-	defer func() {
+	defer func() { //nolint:contextcheck // cleanup uses detached timeout when parent context is canceled
 		if !finished {
 			stop, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
@@ -649,6 +704,7 @@ func (w *ServerWorker) sendUpload(ctx context.Context, cfg *config.UploadConfig,
 		}
 	}()
 	var job upload.Job
+	reattached := false
 	if execution.Started {
 		if group == "" || execution.Account == "" {
 			return errors.New("saved upload account is unavailable; stop the remote task before retrying")
@@ -659,9 +715,21 @@ func (w *ServerWorker) sendUpload(ctx context.Context, cfg *config.UploadConfig,
 		}
 		finished = job.ID == 0
 		if job.ID != 0 {
+			reattached = true
 			if err := w.rememberTransferAccount(cfg, pool, execution.Account, j, execution); err != nil {
 				return err
 			}
+		} else {
+			// No live remote rclone job exists: clear stale Started state and
+			// require full fresh authorization against current config/policy/evidence.
+			execution.Started = false
+			execution.RemoteID, execution.ExecuteID = 0, ""
+			var authErr error
+			mapping, relative, authErr = w.authorizeFreshUpload(ctx, cfg, j, file, info)
+			if authErr != nil {
+				return authErr
+			}
+			pool = mappingAccountPool(*mapping)
 		}
 	}
 
@@ -677,6 +745,15 @@ func (w *ServerWorker) sendUpload(ctx context.Context, cfg *config.UploadConfig,
 	for rotation := 0; rotation <= len(pool.Remotes); rotation++ {
 		remote := execution.Account
 		if job.ID == 0 {
+			if rotation > 0 || reattached {
+				var authErr error
+				mapping, relative, authErr = w.authorizeFreshUpload(ctx, cfg, j, file, info)
+				if authErr != nil {
+					return authErr
+				}
+				pool = mappingAccountPool(*mapping)
+				reattached = false
+			}
 			remote, err = w.selectTransferAccount(cfg, pool, time.Now())
 			if err != nil {
 				return err
@@ -691,6 +768,10 @@ func (w *ServerWorker) sendUpload(ctx context.Context, cfg *config.UploadConfig,
 				return err
 			}
 			finished = false
+			// Final guard right before remote copy submission in case config switched mid-flight.
+			if snap := w.getCfgSnapshot(); snap.DryRun || snap.Uploads == nil || !snap.Uploads.Enabled {
+				return errAnalysisPaused
+			}
 			job, err = client.Start(ctx, cfg.StagingDir, staged, remote, path.Join(mapping.Destination, relative), group, mapping.RcloneOptions)
 			if err != nil {
 				return err
@@ -775,8 +856,11 @@ func (w *ServerWorker) waitUpload(ctx context.Context, client *upload.Client, jo
 		if err != nil || status.Finished {
 			return status, err
 		}
-		if current := w.activeStreamLimits(w.getCfgSnapshot().Uploads).UploadKiBps; throttled && current != rate && w.reconcileRcloneBandwidth(ctx, client, w.getCfgSnapshot().Uploads, current, false) == nil {
-			rate = current
+		curUploads := w.getCfgSnapshot().Uploads
+		if curUploads != nil {
+			if current := w.activeStreamLimits(curUploads).UploadKiBps; throttled && current != rate && w.reconcileRcloneBandwidth(ctx, client, curUploads, current, false) == nil {
+				rate = current
+			}
 		}
 		if p, err := client.Progress(ctx, group); err == nil {
 			if p.Bytes != lastBytes || p.WorkDone() != lastWork {
@@ -795,10 +879,13 @@ func (w *ServerWorker) waitUpload(ctx context.Context, client *upload.Client, jo
 		}
 		// A broken stats endpoint must not disable stall detection while the
 		// status endpoint continues reporting an unfinished remote job.
-		timeout := w.getCfgSnapshot().Uploads.StallTimeoutSeconds
+		var timeout int
+		if curUploads != nil {
+			timeout = curUploads.StallTimeoutSeconds
+		}
 		if timeout > 0 && time.Since(lastProgress) > time.Duration(timeout)*time.Second {
 			stop, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			_ = client.StopGroup(stop, group)
+			_ = client.StopGroup(stop, group) //nolint:contextcheck // detached timeout required to stop remote rclone job after cancellation
 			cancel()
 			return upload.JobStatus{}, errors.New("rclone transfer stalled; retry scheduled")
 		}

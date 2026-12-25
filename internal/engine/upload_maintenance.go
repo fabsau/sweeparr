@@ -82,24 +82,40 @@ func (w *ServerWorker) scheduleUploadMaintenance(cfg *config.UploadConfig, now t
 	}
 }
 
+func (w *ServerWorker) validateMaintenanceTask(cfg *config.UploadConfig, task *config.UploadMaintenance) error {
+	currentSnap := w.getCfgSnapshot()
+	if currentSnap.DryRun {
+		return fmt.Errorf("%w: server dry-run enabled; halting live maintenance", errTransferIntervention)
+	}
+	currentCfg := currentSnap.Uploads
+	if currentCfg == nil || !currentCfg.Enabled {
+		return fmt.Errorf("%w: uploads integration disabled or removed; halting live maintenance", errTransferIntervention)
+	}
+	current := findMaintenance(currentCfg, task.Name)
+	if current == nil || maintenanceFingerprint(current) != maintenanceFingerprint(task) {
+		return fmt.Errorf("%w: maintenance task configuration changed or retired; queue the current task", errTransferIntervention)
+	}
+	if !task.DryRun && current.DryRun {
+		return fmt.Errorf("%w: maintenance task switched to dry-run; halting live mutation", errTransferIntervention)
+	}
+	return nil
+}
+
 func (w *ServerWorker) performUploadMaintenance(ctx context.Context, cfg *config.UploadConfig, job db.UploadJob) error {
 	task := job.Task
-	if task == nil || task.Kind != job.Kind || !strings.HasPrefix(job.Identity, maintenanceFingerprint(task)+":") || w.getCfgSnapshot().DryRun {
+	if task == nil || task.Kind != job.Kind || !strings.HasPrefix(job.Identity, maintenanceFingerprint(task)+":") {
 		return errSourceChanged
 	}
-	if task.Kind == "move" {
-		current := findMaintenance(cfg, task.Name)
-		if current == nil || maintenanceFingerprint(current) != maintenanceFingerprint(task) {
-			return fmt.Errorf("%w: move configuration changed; queue the current task", errTransferIntervention)
-		}
+	if err := w.validateMaintenanceTask(cfg, task); err != nil {
+		return err
 	}
 	client, err := upload.NewClient(cfg)
 	if err != nil {
 		return err
 	}
 	if task.Kind == "whiteout" {
-		if err := w.cleanWhiteoutFiles(ctx, client, *task); err != nil {
-			return fmt.Errorf("%w: whiteout stopped with remaining markers retained: %v", errTransferIntervention, err)
+		if err := w.cleanWhiteoutFiles(ctx, client, cfg, *task); err != nil {
+			return fmt.Errorf("%w: whiteout stopped with remaining markers retained: %w", errTransferIntervention, err)
 		}
 		return nil
 	}
@@ -142,12 +158,18 @@ func (w *ServerWorker) performUploadMaintenance(ctx context.Context, cfg *config
 			}
 			group := fmt.Sprintf("%s-mover-%x", w.uploadJobGroup(job), sha256.Sum256([]byte(file.Path)))
 			err := w.runAccountMaintenance(ctx, client, cfg, job, execution, *task, 0, group, rate, func(target config.UploadRemote, remoteGroup string) (upload.Job, error) {
+				if err := w.validateMaintenanceTask(cfg, task); err != nil {
+					return upload.Job{}, err
+				}
 				unchanged, err := client.MoveSourceUnchanged(ctx, task.Source, file)
 				if err != nil {
 					return upload.Job{}, err
 				}
 				if !unchanged {
 					return upload.Job{}, fmt.Errorf("%w: remote move source changed or disappeared; inspect the saved task before retrying", errTransferIntervention)
+				}
+				if err := w.validateMaintenanceTask(cfg, task); err != nil {
+					return upload.Job{}, err
 				}
 				return client.MoveFile(ctx, *task, target, file.Path, remoteGroup)
 			})
@@ -170,6 +192,9 @@ func (w *ServerWorker) performUploadMaintenance(ctx context.Context, cfg *config
 	for execution.Target < len(task.Targets) {
 		group := fmt.Sprintf("%s-maintenance-%d", w.uploadJobGroup(job), execution.Target)
 		if err := w.runAccountMaintenance(ctx, client, cfg, job, execution, *task, execution.Target, group, rate, func(target config.UploadRemote, remoteGroup string) (upload.Job, error) {
+			if err := w.validateMaintenanceTask(cfg, task); err != nil {
+				return upload.Job{}, err
+			}
 			return client.Replicate(ctx, *task, target, remoteGroup)
 		}); err != nil {
 			return err
@@ -240,12 +265,12 @@ func (w *ServerWorker) runMaintenanceRemote(ctx context.Context, client *upload.
 		if err := w.db.SaveUploadExecution(w.rec.ID, job.ID, execution); err != nil {
 			stop, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			_ = client.StopGroup(stop, group)
+			_ = client.StopGroup(stop, group) //nolint:contextcheck // detached timeout required to stop remote rclone job after cancellation
 			return err
 		}
 	}
 	finished := false
-	defer func() {
+	defer func() { //nolint:contextcheck // cleanup uses detached timeout when parent context is canceled
 		if !finished {
 			stop, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
@@ -280,7 +305,7 @@ func (w *ServerWorker) runMaintenanceRemote(ctx context.Context, client *upload.
 	return nil
 }
 
-func (w *ServerWorker) cleanWhiteoutFiles(ctx context.Context, client *upload.Client, task config.UploadMaintenance) error {
+func (w *ServerWorker) cleanWhiteoutFiles(ctx context.Context, client *upload.Client, cfg *config.UploadConfig, task config.UploadMaintenance) error {
 	root, err := os.OpenRoot(task.MarkerDir)
 	if err != nil {
 		return errors.New("whiteout directory is unavailable")
@@ -329,11 +354,16 @@ func (w *ServerWorker) cleanWhiteoutFiles(ctx context.Context, client *upload.Cl
 			return nil
 		}
 		for _, target := range task.Targets {
-			count, err := client.DeleteWhiteout(ctx, target, filename, task.MaxDeletes-deleted, task.AllowTreeDeletes)
+			count, err := client.DeleteWhiteout(ctx, target, filename, task.MaxDeletes-deleted, task.AllowTreeDeletes, func() error {
+				return w.validateMaintenanceTask(cfg, &task)
+			})
 			deleted += count
 			if err != nil {
 				return err
 			}
+		}
+		if err := w.validateMaintenanceTask(cfg, &task); err != nil {
+			return err
 		}
 		if current, err := root.Lstat(name); err == nil && os.SameFile(info, current) {
 			return root.Remove(name)

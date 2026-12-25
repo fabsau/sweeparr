@@ -259,7 +259,7 @@ func (w *ServerWorker) PreviewBacklog(ctx context.Context) (BacklogPreview, erro
 					result.Busy++
 				}
 				for _, l := range locks {
-					l.file.Close()
+					_ = l.file.Close()
 					if seen[l.local] || l.info.Size() != part.Size {
 						continue
 					}

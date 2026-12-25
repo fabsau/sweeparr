@@ -172,6 +172,7 @@ func (w *ServerWorker) SubmitArrInstanceEvent(ctx context.Context, source, insta
 	}
 
 	var candidates []config.ArrInstance
+	instanceMatched := false
 	if cfg.Arr != nil {
 		for _, inst := range cfg.Arr.Instances {
 			if cfg.Arr.Enabled && !inst.Enabled {
@@ -183,12 +184,19 @@ func (w *ServerWorker) SubmitArrInstanceEvent(ctx context.Context, source, insta
 			if libraryHint != "" && inst.Library != "" && !strings.EqualFold(inst.Library, libraryHint) {
 				continue
 			}
-			if instance != "" && strings.EqualFold(inst.Name, instance) {
-				candidates = []config.ArrInstance{inst}
-				break
+			if instance != "" {
+				if strings.EqualFold(inst.Name, instance) {
+					candidates = []config.ArrInstance{inst}
+					instanceMatched = true
+					break
+				}
+				continue
 			}
 			candidates = append(candidates, inst)
 		}
+	}
+	if strings.TrimSpace(instance) != "" && !instanceMatched {
+		return ArrSubmitResult{Accepted: false}, fmt.Errorf("unknown or disabled Arr instance %q", instance)
 	}
 	for _, rp := range rawPaths {
 		mapped := normalizeArrPath(rp, nil)
@@ -244,12 +252,37 @@ func (w *ServerWorker) SubmitArrInstanceEvent(ctx context.Context, source, insta
 	if w.arrTriggers == nil {
 		w.arrTriggers = map[string]*PendingArrTrigger{}
 	}
-	for id, g := range grouped {
-		if _, exists := w.arrTriggers[id]; !exists && len(w.arrTriggers) >= 1024 {
-			w.arrMu.Unlock()
-			return ArrSubmitResult{}, fmt.Errorf("pending Arr import queue is full; retry this webhook later")
+	// Stage all updates and validate full capacity before mutating in-memory state.
+	newEntries := 0
+	for id := range grouped {
+		if _, exists := w.arrTriggers[id]; !exists {
+			newEntries++
 		}
+	}
+	if len(w.arrTriggers)+newEntries > 1024 {
+		w.arrMu.Unlock()
+		return ArrSubmitResult{}, fmt.Errorf("pending Arr import queue is full; retry this webhook later")
+	}
+
+	type savedTrigger struct {
+		ptr *PendingArrTrigger
+		val PendingArrTrigger
+	}
+	prevTriggers := make(map[string]*savedTrigger, len(grouped))
+	stagedEvents := make([]string, 0, len(grouped))
+	for id, g := range grouped {
 		existing, ok := w.arrTriggers[id]
+		if ok {
+			cp := *existing
+			cp.files = make(map[string]struct{}, len(existing.files))
+			for f := range existing.files {
+				cp.files[f] = struct{}{}
+			}
+			cp.Titles = append([]string(nil), existing.Titles...)
+			prevTriggers[id] = &savedTrigger{ptr: existing, val: cp}
+		} else {
+			prevTriggers[id] = nil
+		}
 		if ok && existing.State == "debouncing" {
 			anyCoalesced = true
 			existing.RefreshRequested = false
@@ -316,13 +349,26 @@ func (w *ServerWorker) SubmitArrInstanceEvent(ctx context.Context, source, insta
 			}
 			w.arrTriggers[id] = tr
 			out = append(out, *tr)
-			w.db.AddEventUser(w.rec.ID, "info", "webhook", actor, fmt.Sprintf("%s webhook: coalescing %s in %s (%d file(s), refreshing Plex in %ds)", source, g.key.dir, g.key.sec.Title, fc, debounce))
+			stagedEvents = append(stagedEvents, fmt.Sprintf("%s webhook: coalescing %s in %s (%d file(s), refreshing Plex in %ds)", source, g.key.dir, g.key.sec.Title, fc, debounce))
 		}
 	}
 	err = w.persistArrTriggersLocked()
-	w.arrMu.Unlock()
 	if err != nil {
+		// Roll back in-memory triggers atomically, preserving original in-flight pointers.
+		for id, prev := range prevTriggers {
+			if prev == nil {
+				delete(w.arrTriggers, id)
+			} else {
+				*prev.ptr = prev.val
+				w.arrTriggers[id] = prev.ptr
+			}
+		}
+		w.arrMu.Unlock()
 		return ArrSubmitResult{}, err
+	}
+	w.arrMu.Unlock()
+	for _, ev := range stagedEvents {
+		w.db.AddEventUser(w.rec.ID, "info", "webhook", actor, ev)
 	}
 	w.bumpVersion(false)
 	w.wakeArr()
@@ -573,7 +619,7 @@ func (w *ServerWorker) executeArrTrigger(tr *PendingArrTrigger) {
 			return
 		}
 		for _, key := range keys {
-			item, err := w.adapter.InspectItem(ctx, key, targetSec.Title)
+			item, err := w.inspectItem(ctx, key, targetSec.Title, media.InspectOptions{VerifyChapters: false})
 			if err != nil || item == nil {
 				continue
 			}
@@ -619,7 +665,7 @@ func (w *ServerWorker) executeArrTrigger(tr *PendingArrTrigger) {
 					if !pendingPaths[normalizeArrPath(part.Path, nil)] {
 						continue
 					}
-					item, err := w.adapter.InspectItem(ctx, candidate.RatingKey, targetSec.Title)
+					item, err := w.inspectItem(ctx, candidate.RatingKey, targetSec.Title, media.InspectOptions{VerifyChapters: false})
 					if err != nil || item == nil {
 						w.retryArrTrigger(tr, fmt.Sprintf("Could not verify refreshed Plex item %s: %v", candidate.RatingKey, err))
 						return
@@ -823,28 +869,4 @@ func (w *ServerWorker) removeArrTrigger(tr *PendingArrTrigger) {
 	}
 	w.arrMu.Unlock()
 	w.bumpVersion(false)
-}
-
-func filterAllowedMissing(kind string, missing []string, disabled map[string]bool, libAllowed []string) []string {
-	var allowedSet map[string]bool
-	if libAllowed != nil {
-		allowedSet = make(map[string]bool, len(libAllowed))
-		for _, c := range libAllowed {
-			allowedSet[c] = true
-		}
-	}
-	out := make([]string, 0, len(missing))
-	for _, c := range missing {
-		if disabled[c] {
-			continue
-		}
-		if allowedSet != nil && !allowedSet[c] {
-			continue
-		}
-		if kind == "track" && c != "loudness" && c != "sonic" {
-			continue
-		}
-		out = append(out, c)
-	}
-	return out
 }

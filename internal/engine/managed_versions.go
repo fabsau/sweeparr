@@ -140,7 +140,6 @@ func (w *ServerWorker) scanVersions(ctx context.Context, item, current *db.Media
 		}
 	}
 	if pending != nil {
-		_ = w.db.ReserveParts(w.rec.ID, current.Parts, current.Bytes, cfg.DriveWindowHours)
 		w.requestMissing(ctx, item, pending, cfg, []db.UploadJob{pendingJob}, started)
 	} else if wait != "" {
 		_ = w.db.MarkItemResult(w.rec.ID, item.Key, "retry", item.Attempts, time.Now().Unix()+300, wait, current.Missing)

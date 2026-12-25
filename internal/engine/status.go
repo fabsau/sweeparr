@@ -440,7 +440,14 @@ func (w *ServerWorker) RunCleanup() (eventsDeleted, historyDeleted int64) {
 var ErrLibraryDenied = errors.New("library access denied for this API key")
 
 func (w *ServerWorker) IngestItem(ctx context.Context, ratingKey, library string, allow ...func(string) bool) (*db.MediaItem, bool, error) {
-	it, err := w.adapter.InspectItem(ctx, ratingKey, library)
+	w.mu.RLock()
+	cfg := w.cfg
+	w.mu.RUnlock()
+	disabledMap := w.db.GetDisabledCapsMap(w.rec.ID)
+	capModesMap := w.db.GetCapModesMap(w.rec.ID)
+	it, err := w.inspectItem(ctx, ratingKey, library, media.InspectOptions{
+		VerifyChapters: itemWantsChapters(library, "", cfg, disabledMap[library], capModesMap[library]),
+	})
 	if err != nil {
 		return nil, false, err
 	}
@@ -450,11 +457,6 @@ func (w *ServerWorker) IngestItem(ctx context.Context, ratingKey, library string
 	if len(allow) > 0 && allow[0] != nil && !allow[0](it.Library) {
 		return nil, false, ErrLibraryDenied
 	}
-	w.mu.RLock()
-	cfg := w.cfg
-	w.mu.RUnlock()
-	disabledMap := w.db.GetDisabledCapsMap(w.rec.ID)
-	capModesMap := w.db.GetCapModesMap(w.rec.ID)
 	st, miss := evaluateItemStatus(*it, cfg, disabledMap[it.Library], capModesMap[it.Library])
 	it.Status = st
 	it.Missing = miss

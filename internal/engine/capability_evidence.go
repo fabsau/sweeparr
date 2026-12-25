@@ -47,7 +47,9 @@ func (w *ServerWorker) recordEvidence(j db.UploadJob, item db.MediaItem, cfg con
 			r.State = "optional"
 		case slices.Contains(missing, cap):
 			errText := strings.TrimSpace(a.Error)
-			if errText == "" {
+			// Only inherit item-level LastError when this capability actually has
+			// attempts/requests or LastError explicitly references this capability.
+			if errText == "" && (a.Attempts > 0 || a.Requested > 0 || strings.Contains(strings.ToLower(current.LastError), strings.ToLower(cap))) {
 				errText = strings.TrimSpace(current.LastError)
 			}
 			switch {
@@ -57,7 +59,7 @@ func (w *ServerWorker) recordEvidence(j db.UploadJob, item db.MediaItem, cfg con
 				r.State = "never_started"
 			case capabilitySupportsNoMatch(cap) && strings.HasPrefix(errText, "no_match:"):
 				r.State = "no_match"
-			case current.Status == "exhausted" || a.Error != "":
+			case a.Error != "" || (current.Status == "exhausted" && (a.Attempts > 0 || a.Requested > 0 || errText != "")):
 				r.State = "failed"
 			case a.Requested > 0:
 				r.State = "awaiting"

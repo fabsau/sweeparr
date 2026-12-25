@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/fabsau/sweeparr/internal/config"
 	"github.com/fabsau/sweeparr/internal/db"
+	"github.com/fabsau/sweeparr/internal/media"
 	"github.com/fabsau/sweeparr/internal/preview/mpg"
 )
 
@@ -96,7 +98,11 @@ func (w *ServerWorker) checkExternalPreviewBusy(ctx context.Context, cfg config.
 	}
 	for _, j := range jobs {
 		st := j.NormalizedStatus()
-		if st == "running" || st == "pending" || st == "queued" || st == "retrying" || st == "waiting_retry" {
+		switch st {
+		case "completed", "completed_with_warnings", "complete", "done", "succeeded", "failed", "cancelled", "canceled":
+			continue
+		default:
+			// Block on all known active states AND any ambiguous/unknown active status (e.g. initializing).
 			return fmt.Sprintf("MPG job %s (%s)", j.ID, st), nil
 		}
 	}
@@ -121,6 +127,10 @@ func (w *ServerWorker) dispatchMPGJob(ctx context.Context, item, current *db.Med
 	localPath, mpgPath, info, err := resolvePreviewPaths(part.Path, cfg, pp)
 	if err != nil {
 		_ = w.db.ReleaseAnalysisReservation(w.rec.ID, res.OperationID)
+		if errors.Is(err, os.ErrNotExist) {
+			w.recordMPGCloudOnlyUnavailable(item, current, cfg, capName, part.Key, p, err.Error(), started, added)
+			return
+		}
 		w.recordMPGError(item, current, capName, p, err.Error(), started, added)
 		return
 	}
@@ -209,16 +219,14 @@ func (w *ServerWorker) dispatchMPGJob(ctx context.Context, item, current *db.Med
 	cancel()
 	if submitErr != nil {
 		safeErr := config.RedactSecret(submitErr.Error(), pp.Token)
-		if errors.Is(submitErr, context.DeadlineExceeded) || errors.Is(submitErr, mpg.ErrResponseDecode) {
-			// Ambiguous timeout or decode failure after 2xx POST: the job may
-			// already be running on MPG. Keep slot held and reconcile by path;
-			// never submit a duplicate job.
+		var httpErr *mpg.HTTPStatusError
+		definiteClientReject := errors.As(submitErr, &httpErr) && httpErr.StatusCode >= 400 && httpErr.StatusCode < 500 && httpErr.StatusCode != http.StatusRequestTimeout && httpErr.StatusCode != http.StatusTooManyRequests
+		if !definiteClientReject {
+			// Ambiguous timeout, 408/429/5xx, EOF, connection reset, or truncated 2xx
+			// response after POST: the job may already be running on MPG. Keep slot
+			// held and reconcile by path; never submit a duplicate job.
 			res.Lifecycle = "submitted"
-			if errors.Is(submitErr, mpg.ErrResponseDecode) {
-				res.Detail = "MPG response unreadable after submission; reconciling by path"
-			} else {
-				res.Detail = "MPG submission timed out; reconciling by path"
-			}
+			res.Detail = "MPG submission outcome uncertain (" + safeErr + "); reconciling by path"
 			_ = w.db.UpdateAnalysisReservation(res)
 			a.Error = safeErr
 			p.Caps[capName] = a
@@ -308,7 +316,12 @@ func (w *ServerWorker) reconcileMPGReservation(ctx context.Context, cfg config.S
 		})
 		cancel()
 		if err != nil {
-			res.Detail = "MPG reconciliation unavailable: " + config.RedactSecret(err.Error(), pp.Token)
+			if res.CompleteDeadlineAt > 0 && now >= res.CompleteDeadlineAt {
+				res.Lifecycle = "unresolved"
+				res.Detail = "MPG reconciliation unavailable past completion deadline: " + config.RedactSecret(err.Error(), pp.Token)
+			} else {
+				res.Detail = "MPG reconciliation unavailable: " + config.RedactSecret(err.Error(), pp.Token)
+			}
 			_ = w.db.UpdateAnalysisReservation(*res)
 			return
 		}
@@ -348,10 +361,17 @@ func (w *ServerWorker) reconcileMPGReservation(ctx context.Context, cfg config.S
 		job, err = client.GetJob(getCtx, res.ExternalJobID)
 		cancel()
 		if err != nil {
-			res.Detail = "MPG job poll unavailable: " + config.RedactSecret(err.Error(), pp.Token)
+			w.recordReservationPollErr(res.OperationID)
+			if res.CompleteDeadlineAt > 0 && now >= res.CompleteDeadlineAt {
+				res.Lifecycle = "unresolved"
+				res.Detail = "MPG job overdue past completion deadline (poll unavailable): " + config.RedactSecret(err.Error(), pp.Token)
+			} else {
+				res.Detail = "MPG job poll unavailable: " + config.RedactSecret(err.Error(), pp.Token)
+			}
 			_ = w.db.UpdateAnalysisReservation(*res)
 			return
 		}
+		w.clearReservationPollErr(res.OperationID)
 		nextID := job.NextJobID()
 		if nextID == "" && (job.NormalizedStatus() == "failed" || job.NormalizedStatus() == "waiting_retry") {
 			attCtx, attCancel := context.WithTimeout(ctx, 10*time.Second)
@@ -380,6 +400,9 @@ func (w *ServerWorker) reconcileMPGReservation(ctx context.Context, cfg config.S
 		} else {
 			res.Detail = fmt.Sprintf("MPG job %s paused", res.ExternalJobID)
 		}
+		if res.CompleteDeadlineAt > 0 && now >= res.CompleteDeadlineAt {
+			res.Detail += " — overdue past completion deadline"
+		}
 		_ = w.db.UpdateAnalysisReservation(*res)
 		w.bumpVersion(false)
 	case "pending", "queued", "running", "retrying", "waiting_retry":
@@ -392,6 +415,9 @@ func (w *ServerWorker) reconcileMPGReservation(ctx context.Context, cfg config.S
 		}
 		res.LastSeenAt = now
 		res.Detail = fmt.Sprintf("MPG job %s (%s)", res.ExternalJobID, job.NormalizedStatus())
+		if res.CompleteDeadlineAt > 0 && now >= res.CompleteDeadlineAt {
+			res.Detail += " — overdue past completion deadline"
+		}
 		_ = w.db.UpdateAnalysisReservation(*res)
 		w.bumpVersion(false)
 	case "cancelled":
@@ -408,7 +434,12 @@ func (w *ServerWorker) reconcileMPGReservation(ctx context.Context, cfg config.S
 	case "completed", "completed_with_warnings", "complete", "done", "succeeded":
 		w.verifyCompletedMPG(ctx, cfg, res, job)
 	default:
-		res.Detail = fmt.Sprintf("MPG job %s status: %s", res.ExternalJobID, job.NormalizedStatus())
+		if res.CompleteDeadlineAt > 0 && now >= res.CompleteDeadlineAt {
+			res.Lifecycle = "unresolved"
+			res.Detail = fmt.Sprintf("MPG job %s overdue past completion deadline (unknown status: %s)", res.ExternalJobID, job.NormalizedStatus())
+		} else {
+			res.Detail = fmt.Sprintf("MPG job %s status: %s", res.ExternalJobID, job.NormalizedStatus())
+		}
 		_ = w.db.UpdateAnalysisReservation(*res)
 	}
 }
@@ -439,52 +470,103 @@ func collapseRetryChainMatches(matches []mpg.Job) []mpg.Job {
 	return out
 }
 
-func (w *ServerWorker) checkMPGFileOutcome(ctx context.Context, cfg config.ScannerConfig, res *db.AnalysisReservation, job mpg.Job) string {
+// checkMPGFileOutcome inspects the completed MPG job's per-file outcome for the
+// exact target file and configured server_id. Returns ("published"|"failed"|"unknown", detail).
+func (w *ServerWorker) checkMPGFileOutcome(ctx context.Context, cfg config.ScannerConfig, res *db.AnalysisReservation, job mpg.Job) (string, string) {
 	pp := cfg.PreviewProvider
 	mpgPath := res.FilePath
 	if pp != nil && len(pp.PathMappings) > 0 && res.FilePath != "" {
 		mpgPath = translatePath(res.FilePath, pp.PathMappings)
 	}
 	if mpgPath == "" {
-		return ""
+		return "unknown", "missing target file path for MPG outcome check"
 	}
 	files := job.Files
 	if len(files) == 0 && res.ExternalJobID != "" {
-		if client := w.mpgClientFor(pp); client != nil {
-			fCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			fetched, err := client.GetJobFiles(fCtx, res.ExternalJobID)
-			cancel()
-			if err == nil {
-				files = fetched
-			}
+		client := w.mpgClientFor(pp)
+		if client == nil {
+			return "unknown", "preview provider client unavailable"
 		}
+		fCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		fetched, err := client.GetJobFiles(fCtx, res.ExternalJobID)
+		cancel()
+		if err != nil {
+			return "unknown", "MPG file list unavailable: " + config.RedactSecret(err.Error(), pp.Token)
+		}
+		files = fetched
 	}
+	var matchedStates []string
+	var matchedDetail string
 	for _, f := range files {
 		p := f.EffectivePath()
-		if p != mpgPath && filepath.Clean(p) != filepath.Clean(mpgPath) {
+		if p == "" || (p != mpgPath && filepath.Clean(p) != filepath.Clean(mpgPath)) {
 			continue
 		}
-		st := f.NormalizedStatus()
-		if st == "failed" || st == "error" || st == "cancelled" {
-			msg := strings.TrimSpace(f.Error)
-			if msg == "" {
-				msg = strings.TrimSpace(f.Message)
-			}
-			if msg == "" {
-				msg = "file " + st
-			}
-			return config.RedactSecret(msg, pp.Token)
+		state, detail := f.EvaluateForServer(pp.ServerID)
+		safeDetail := config.RedactSecret(detail, pp.Token)
+		if state == "failed" {
+			return "failed", safeDetail
+		}
+		matchedStates = append(matchedStates, state)
+		if matchedDetail == "" && safeDetail != "" {
+			matchedDetail = safeDetail
 		}
 	}
-	return ""
+	if len(matchedStates) == 0 {
+		return "unknown", "requested file not found in MPG job file outcomes"
+	}
+	first := matchedStates[0]
+	for _, st := range matchedStates[1:] {
+		if st != first {
+			return "unknown", "conflicting MPG file outcomes for requested path"
+		}
+	}
+	return first, matchedDetail
+}
+
+// plexPartVerified verifies exact-part evidence in Plex for ANY capability.
+// If partKey is set, that exact part must still exist in updated.FileParts even
+// when only one part remains; a replacement part never satisfies an earlier
+// reservation. When multiple parts exist, positive per-part evidence from
+// updated.VersionMissing[partKey] is required for every capability — never
+// falling back to unscoped item-level markers or letting a sibling satisfy or
+// veto the target part.
+func plexPartVerified(updated *db.MediaItem, capName, partKey string) (verified bool, partMissing bool) {
+	if updated == nil {
+		return false, true
+	}
+	if partKey != "" {
+		found := false
+		for _, fp := range updated.FileParts {
+			if fp.Key == partKey {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false, true
+		}
+	}
+	if len(updated.FileParts) > 1 {
+		if partKey == "" {
+			return false, true
+		}
+		pm, ok := updated.VersionMissing[partKey]
+		if !ok {
+			return false, false
+		}
+		return !slices.Contains(pm, capName), false
+	}
+	return !slices.Contains(updated.Missing, capName), false
 }
 
 func (w *ServerWorker) verifyCompletedMPG(ctx context.Context, cfg config.ScannerConfig, res *db.AnalysisReservation, job mpg.Job) {
 	now := time.Now().Unix()
 	capName := res.Capability
 	// Check per-file outcome on completed MPG job before waiting for Plex.
-	if fileErr := w.checkMPGFileOutcome(ctx, cfg, res, job); fileErr != "" {
-		w.finishMPGError(res, fmt.Sprintf("MPG job %s file failed: %s", res.ExternalJobID, fileErr), "retry")
+	fileOutcome, fileDetail := w.checkMPGFileOutcome(ctx, cfg, res, job)
+	if fileOutcome == "failed" {
+		w.finishMPGError(res, fmt.Sprintf("MPG job %s file failed: %s", res.ExternalJobID, fileDetail), "retry")
 		return
 	}
 	// Strict local file identity check: reject swapped files at identical path.
@@ -500,7 +582,7 @@ func (w *ServerWorker) verifyCompletedMPG(ctx context.Context, cfg config.Scanne
 	if capName == "intro" && res.SeasonKey != "" {
 		disabled := w.db.GetDisabledCapsMap(w.rec.ID)[res.Library]
 		modes := w.db.GetCapModesMap(w.rec.ID)[res.Library]
-		w.finishSeasonIntroReservation(ctx, cfg, res, disabled, modes, "", now)
+		w.finishSeasonIntroReservation(ctx, cfg, res, disabled, modes, "", now, reservationDiag{})
 		w.mu.Lock()
 		delete(w.lastVerifyMissing, res.OperationID)
 		w.mu.Unlock()
@@ -510,22 +592,26 @@ func (w *ServerWorker) verifyCompletedMPG(ctx context.Context, cfg config.Scanne
 	}
 
 	inspectCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	updated, err := w.adapter.InspectItem(inspectCtx, res.RatingKey, res.Library)
+	updated, err := w.inspectItem(inspectCtx, res.RatingKey, res.Library, media.InspectOptions{VerifyChapters: false})
 	cancel()
 	if err != nil || updated == nil || updated.RatingKey != res.RatingKey {
-		res.Lifecycle = "verifying"
-		res.Detail = "MPG completed; awaiting Plex metadata check"
+		if res.CompleteDeadlineAt > 0 && now >= res.CompleteDeadlineAt {
+			res.Lifecycle = "unresolved"
+			res.Detail = "MPG completed; Plex metadata unavailable past completion deadline"
+		} else {
+			res.Lifecycle = "verifying"
+			res.Detail = "MPG completed; awaiting Plex metadata check"
+		}
 		_ = w.db.UpdateAnalysisReservation(*res)
 		return
 	}
-	// Verify the EXACT Plex evidence — never trust job success or sibling index.
-	capVerified := false
-	if capName == "previews" && len(updated.FileParts) > 1 && res.PartKey != "" {
-		if pm, ok := updated.VersionMissing[res.PartKey]; ok && !slices.Contains(pm, "previews") {
-			capVerified = true
-		}
-	} else if !slices.Contains(updated.Missing, capName) {
-		capVerified = true
+	prevItem, _ := w.db.GetItem(w.rec.ID, res.ItemKey)
+	preserveUncheckedChapters(prevItem, updated)
+	// Verify the EXACT Plex part and evidence — never accept a replacement part or sibling index.
+	capVerified, partMissing := plexPartVerified(updated, capName, res.PartKey)
+	if partMissing {
+		w.finishMPGError(res, "Plex part changed during "+capName+" generation (requires fresh inspection)", "retry")
+		return
 	}
 
 	if !capVerified {
@@ -545,12 +631,10 @@ func (w *ServerWorker) verifyCompletedMPG(ctx context.Context, cfg config.Scanne
 			_ = w.db.UpdateAnalysisReservation(*res)
 			return
 		}
-		if capName == "previews" {
-			// Persist published-but-unverified state for this exact file version
-			// and release the heavy slot so other items can proceed while Plex
-			// recognizes the BIF (via at most one targeted Analyze or scheduled
-			// maintenance recheck). Never start a duplicate generator job or
-			// relax upload gating.
+		if capName == "previews" && fileOutcome == "published" {
+			// Persist published-but-unverified state ONLY when MPG positively
+			// confirmed publication for the target server. Release the heavy
+			// slot so other items can proceed while Plex recognizes the BIF.
 			disabled := w.db.GetDisabledCapsMap(w.rec.ID)[res.Library]
 			modes := w.db.GetCapModesMap(w.rec.ID)[res.Library]
 			updated.Status, updated.Missing = evaluateItemStatus(*updated, cfg, disabled, modes)
@@ -565,6 +649,11 @@ func (w *ServerWorker) verifyCompletedMPG(ctx context.Context, cfg config.Scanne
 			a.PublishedPartKey = res.PartKey
 			a.PublishedFilePath = res.FilePath
 			a.PublishedIdentity = res.FileIdentity
+			a.PendingJobID = ""
+			a.PendingServerID = ""
+			a.PendingPartKey = ""
+			a.PendingFilePath = ""
+			a.PendingIdentity = ""
 			a.Error = "awaiting_publication: MPG published previews; awaiting Plex index recognition"
 			p.Caps[capName] = a
 			_ = w.db.SaveAnalysisProgress(w.rec.ID, updated.Key, p)
@@ -574,6 +663,64 @@ func (w *ServerWorker) verifyCompletedMPG(ctx context.Context, cfg config.Scanne
 			w.mu.Unlock()
 			_ = w.db.ReleaseAnalysisReservation(w.rec.ID, res.OperationID)
 			w.db.AddEvent(w.rec.ID, "info", "scan", fmt.Sprintf("%s — %s", updated.Title, a.Error))
+			w.bumpVersion(true)
+			return
+		}
+		if capName == "previews" && fileOutcome == "excluded" {
+			detail := "MPG server excluded file"
+			if fileDetail != "" {
+				detail += ": " + fileDetail
+			}
+			w.finishMPGError(res, detail, "retry")
+			return
+		}
+		if capName == "previews" && (fileOutcome == "unknown" || fileOutcome == "existing_output") {
+			// Preserve the completed job checkpoint BEFORE releasing the slot so
+			// retries and restarts reconcile this job's report and Plex evidence
+			// rather than submitting a duplicate generator job.
+			detail := "uncertain: MPG completed without confirmed publication for target server"
+			if fileOutcome == "existing_output" {
+				detail = "uncertain: MPG reported existing preview output; awaiting Plex index verification"
+			}
+			if fileDetail != "" {
+				detail += " (" + fileDetail + ")"
+			}
+			disabled := w.db.GetDisabledCapsMap(w.rec.ID)[res.Library]
+			modes := w.db.GetCapModesMap(w.rec.ID)[res.Library]
+			updated.Status, updated.Missing = evaluateItemStatus(*updated, cfg, disabled, modes)
+			_ = w.db.UpsertItems(w.rec.ID, []db.MediaItem{*updated})
+			p, _ := w.db.AnalysisProgress(w.rec.ID, updated.Key, res.FileVersion)
+			if p.Caps == nil {
+				p.Caps = map[string]db.CapabilityAttempt{}
+			}
+			a := p.Caps[capName]
+			a.PendingJobID = res.ExternalJobID
+			if cfg.PreviewProvider != nil {
+				a.PendingServerID = cfg.PreviewProvider.ServerID
+			}
+			a.PendingPartKey = res.PartKey
+			a.PendingFilePath = res.FilePath
+			a.PendingIdentity = res.FileIdentity
+			a.Error = detail
+			p.Caps[capName] = a
+			_ = w.db.SaveAnalysisProgress(w.rec.ID, updated.Key, p)
+			status := "retry"
+			backoff := int64(min(cfg.RetryMaxSeconds, max(60, cfg.RetryInitialSeconds)*(1<<max(0, min(a.Attempts-1, 6)))))
+			nextRetry := now + backoff
+			if a.Attempts >= cfg.MaxAttempts {
+				status = "exhausted"
+				nextRetry = 0
+				detail = "unresolved: " + detail
+				a.Error = detail
+				p.Caps[capName] = a
+				_ = w.db.SaveAnalysisProgress(w.rec.ID, updated.Key, p)
+			}
+			_ = w.db.MarkItemResult(w.rec.ID, updated.Key, status, max(1, updated.Attempts), nextRetry, capName+": "+detail, updated.Missing)
+			w.mu.Lock()
+			delete(w.lastVerifyMissing, res.OperationID)
+			w.mu.Unlock()
+			_ = w.db.ReleaseAnalysisReservation(w.rec.ID, res.OperationID)
+			w.db.AddEvent(w.rec.ID, "warning", "scan", fmt.Sprintf("%s — %s: %s", updated.Title, capName, detail))
 			w.bumpVersion(true)
 			return
 		}
@@ -639,6 +786,209 @@ func (w *ServerWorker) finishMPGError(res *db.AnalysisReservation, detail, statu
 	w.bumpVersion(true)
 }
 
+// pendingJobValid rechecks local file identity and Plex part identity for a
+// persisted uncertain MPG job checkpoint.
+func pendingJobValid(current *db.MediaItem, a db.CapabilityAttempt) bool {
+	if a.PendingJobID == "" {
+		return false
+	}
+	if a.PendingFilePath != "" && a.PendingIdentity != "" {
+		info, err := os.Stat(a.PendingFilePath)
+		if err != nil || !info.Mode().IsRegular() || uploadIdentity(info) != a.PendingIdentity {
+			return false
+		}
+	}
+	if a.PendingPartKey != "" && current != nil && len(current.FileParts) > 0 {
+		found := false
+		for _, fp := range current.FileParts {
+			if fp.Key == a.PendingPartKey {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
+// reconcilePendingMPGJob polls a previously submitted MPG job whose file report
+// was unavailable/uncertain WITHOUT occupying the heavy slot and WITHOUT
+// submitting a duplicate generator job.
+// Returns (done, promotedToPublished):
+//   - done=true: caller should stop processing this capability for now
+//   - promotedToPublished=true: checkpoint was promoted to PublishedAt (or
+//     existing_output ready for targeted Analyze) and caller may proceed with
+//     at most one targeted Plex Analyze.
+func (w *ServerWorker) reconcilePendingMPGJob(ctx context.Context, cfg config.ScannerConfig, item, current *db.MediaItem, capName string, p *db.AnalysisProgress, started time.Time, added []string) (done bool, promotedToPublished bool) {
+	a := p.Caps[capName]
+	if a.PendingJobID == "" {
+		return false, false
+	}
+	if !pendingJobValid(current, a) {
+		a.PendingJobID = ""
+		a.PendingServerID = ""
+		a.PendingPartKey = ""
+		a.PendingFilePath = ""
+		a.PendingIdentity = ""
+		a.Error = ""
+		p.Caps[capName] = a
+		_ = w.db.SaveAnalysisProgress(w.rec.ID, item.Key, *p)
+		return false, false
+	}
+	pp := cfg.PreviewProvider
+	client := w.mpgClientFor(pp)
+	if client == nil {
+		w.deferWithoutAttempt(item, current, "Waiting: preview provider unavailable to reconcile job "+a.PendingJobID, 60, added, started)
+		return true, false
+	}
+	now := time.Now().Unix()
+
+	// Follow any retry chain on the known job ID.
+	jobID := a.PendingJobID
+	visited := []string{jobID}
+	var job mpg.Job
+	var err error
+	for hops := 0; hops < 16; hops++ {
+		gCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		job, err = client.GetJob(gCtx, jobID)
+		cancel()
+		if err != nil {
+			break
+		}
+		nextID := job.NextJobID()
+		if nextID == "" && (job.NormalizedStatus() == "failed" || job.NormalizedStatus() == "waiting_retry") {
+			aCtx, aCancel := context.WithTimeout(ctx, 10*time.Second)
+			attempts, aErr := client.GetJobAttempts(aCtx, jobID)
+			aCancel()
+			if aErr == nil && len(attempts) > 0 {
+				latest := attempts[len(attempts)-1]
+				if latest.ID != "" && latest.ID != jobID {
+					nextID = latest.ID
+				}
+			}
+		}
+		if nextID == "" || nextID == jobID || slices.Contains(visited, nextID) {
+			break
+		}
+		jobID = nextID
+		visited = append(visited, nextID)
+	}
+	if err != nil {
+		detail := "uncertain: could not reconcile MPG job " + jobID + ": " + config.RedactSecret(err.Error(), pp.Token)
+		w.deferPendingMPGJob(item, current, cfg, capName, p, detail, now)
+		return true, false
+	}
+	a.PendingJobID = jobID
+
+	switch job.NormalizedStatus() {
+	case "pending", "queued", "running", "retrying", "waiting_retry", "paused":
+		a.Error = fmt.Sprintf("MPG job %s still %s", jobID, job.NormalizedStatus())
+		p.Caps[capName] = a
+		_ = w.db.SaveAnalysisProgress(w.rec.ID, item.Key, *p)
+		w.deferWithoutAttempt(item, current, a.Error, 30, added, started)
+		return true, false
+	case "failed", "cancelled":
+		// Explicit terminal failure from MPG: clear pending checkpoint so normal retry can proceed.
+		msg := strings.TrimSpace(job.Error)
+		if msg == "" {
+			msg = strings.TrimSpace(job.Message)
+		}
+		if msg == "" {
+			msg = "job " + job.NormalizedStatus()
+		}
+		a.PendingJobID = ""
+		a.PendingServerID = ""
+		a.PendingPartKey = ""
+		a.PendingFilePath = ""
+		a.PendingIdentity = ""
+		a.Error = fmt.Sprintf("MPG job %s failed: %s", jobID, config.RedactSecret(msg, pp.Token))
+		p.Caps[capName] = a
+		_ = w.db.SaveAnalysisProgress(w.rec.ID, item.Key, *p)
+		w.recordMPGError(item, current, capName, *p, a.Error, started, added)
+		return true, false
+	}
+
+	// Completed job: inspect file report for exact path and target server.
+	probeRes := &db.AnalysisReservation{
+		ExternalJobID: jobID,
+		FilePath:      a.PendingFilePath,
+		PartKey:       a.PendingPartKey,
+		FileIdentity:  a.PendingIdentity,
+	}
+	fileOutcome, fileDetail := w.checkMPGFileOutcome(ctx, cfg, probeRes, job)
+	switch fileOutcome {
+	case "published":
+		a.PublishedAt = now
+		a.PublishedJobID = jobID
+		a.PublishedPartKey = a.PendingPartKey
+		a.PublishedFilePath = a.PendingFilePath
+		a.PublishedIdentity = a.PendingIdentity
+		a.PendingJobID = ""
+		a.PendingServerID = ""
+		a.PendingPartKey = ""
+		a.PendingFilePath = ""
+		a.PendingIdentity = ""
+		a.Error = "awaiting_publication: MPG published previews; awaiting Plex index recognition"
+		p.Caps[capName] = a
+		_ = w.db.SaveAnalysisProgress(w.rec.ID, item.Key, *p)
+		w.db.AddEvent(w.rec.ID, "info", "scan", fmt.Sprintf("%s — Recovered published MPG job %s", item.Title, jobID))
+		return false, true
+	case "failed", "excluded":
+		a.PendingJobID = ""
+		a.PendingServerID = ""
+		a.PendingPartKey = ""
+		a.PendingFilePath = ""
+		a.PendingIdentity = ""
+		detail := fmt.Sprintf("MPG job %s %s: %s", jobID, fileOutcome, fileDetail)
+		a.Error = detail
+		p.Caps[capName] = a
+		_ = w.db.SaveAnalysisProgress(w.rec.ID, item.Key, *p)
+		w.recordMPGError(item, current, capName, *p, detail, started, added)
+		return true, false
+	case "existing_output":
+		// Existing BIF reported on disk: do not claim new publication and do not regenerate.
+		// Allow at most one targeted Plex Analyze via the published-analyze path if not yet tried.
+		if a.AnalyzeAttemptedAt == 0 {
+			a.PublishedPartKey = a.PendingPartKey
+			a.PublishedFilePath = a.PendingFilePath
+			a.PublishedIdentity = a.PendingIdentity
+			p.Caps[capName] = a
+			_ = w.db.SaveAnalysisProgress(w.rec.ID, item.Key, *p)
+			return false, true
+		}
+		detail := "uncertain: MPG reported existing output; Plex index still absent"
+		w.deferPendingMPGJob(item, current, cfg, capName, p, detail, now)
+		return true, false
+	default:
+		detail := fmt.Sprintf("uncertain: MPG job %s outcome still unavailable (%s)", jobID, fileDetail)
+		w.deferPendingMPGJob(item, current, cfg, capName, p, detail, now)
+		return true, false
+	}
+}
+
+func (w *ServerWorker) deferPendingMPGJob(item, current *db.MediaItem, cfg config.ScannerConfig, capName string, p *db.AnalysisProgress, detail string, now int64) {
+	a := p.Caps[capName]
+	a.Attempts++
+	a.Requested = now
+	a.Error = detail
+	status := "retry"
+	backoff := int64(min(cfg.RetryMaxSeconds, max(60, cfg.RetryInitialSeconds)*(1<<max(0, min(a.Attempts-1, 6)))))
+	nextRetry := now + backoff
+	if a.Attempts >= cfg.MaxAttempts {
+		status = "exhausted"
+		nextRetry = 0
+		detail = "unresolved: " + detail
+		a.Error = detail
+	}
+	p.Caps[capName] = a
+	_ = w.db.SaveAnalysisProgress(w.rec.ID, item.Key, *p)
+	_ = w.db.MarkItemResult(w.rec.ID, item.Key, status, max(1, item.Attempts), nextRetry, capName+": "+detail, current.Missing)
+	w.db.AddEvent(w.rec.ID, "warning", "scan", fmt.Sprintf("%s — %s: %s", item.Title, capName, detail))
+	w.bumpVersion(true)
+}
+
 // publishedArtifactValid rechecks local file identity and Plex part identity
 // for a persisted published-but-unverified MPG preview artifact.
 func publishedArtifactValid(current *db.MediaItem, a db.CapabilityAttempt) bool {
@@ -680,8 +1030,23 @@ func (w *ServerWorker) finishPublishedAnalyzeReservation(ctx context.Context, cf
 		w.bumpVersion(true)
 	}()
 
+	// Revalidate local file identity before accepting deferred Analyze verification.
+	if res.FilePath != "" && res.FileIdentity != "" {
+		info, statErr := os.Stat(res.FilePath)
+		if statErr != nil || !info.Mode().IsRegular() || uploadIdentity(info) != res.FileIdentity {
+			if p, pErr := w.db.AnalysisProgress(w.rec.ID, res.ItemKey, res.FileVersion); pErr == nil {
+				delete(p.Caps, "previews")
+				_ = w.db.SaveAnalysisProgress(w.rec.ID, res.ItemKey, p)
+			}
+			if item, _ := w.db.GetItem(w.rec.ID, res.ItemKey); item != nil {
+				_ = w.db.MarkItemResult(w.rec.ID, item.Key, "retry", max(1, item.Attempts), now+60, "previews: file identity changed before Plex publication verified", item.Missing)
+			}
+			return
+		}
+	}
+
 	inspectCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	updated, err := w.adapter.InspectItem(inspectCtx, res.RatingKey, res.Library)
+	updated, err := w.inspectItem(inspectCtx, res.RatingKey, res.Library, media.InspectOptions{VerifyChapters: false})
 	cancel()
 	if err != nil || updated == nil || updated.RatingKey != res.RatingKey {
 		if item, _ := w.db.GetItem(w.rec.ID, res.ItemKey); item != nil {
@@ -689,18 +1054,21 @@ func (w *ServerWorker) finishPublishedAnalyzeReservation(ctx context.Context, cf
 		}
 		return
 	}
+	prevItem, _ := w.db.GetItem(w.rec.ID, res.ItemKey)
+	preserveUncheckedChapters(prevItem, updated)
 	disabled := w.db.GetDisabledCapsMap(w.rec.ID)[res.Library]
 	modes := w.db.GetCapModesMap(w.rec.ID)[res.Library]
 	updated.Status, updated.Missing = evaluateItemStatus(*updated, cfg, disabled, modes)
 	_ = w.db.UpsertItems(w.rec.ID, []db.MediaItem{*updated})
 
-	verified := false
-	if len(updated.FileParts) > 1 && res.PartKey != "" {
-		if pm, ok := updated.VersionMissing[res.PartKey]; ok && !slices.Contains(pm, "previews") {
-			verified = true
+	verified, partMissing := plexPartVerified(updated, "previews", res.PartKey)
+	if partMissing {
+		if p, pErr := w.db.AnalysisProgress(w.rec.ID, updated.Key, res.FileVersion); pErr == nil {
+			delete(p.Caps, "previews")
+			_ = w.db.SaveAnalysisProgress(w.rec.ID, updated.Key, p)
 		}
-	} else if !slices.Contains(updated.Missing, "previews") {
-		verified = true
+		_ = w.db.MarkItemResult(w.rec.ID, updated.Key, "retry", max(1, updated.Attempts), now+60, "previews: Plex part changed before publication verified (requires fresh inspection)", updated.Missing)
+		return
 	}
 
 	p, _ := w.db.AnalysisProgress(w.rec.ID, updated.Key, res.FileVersion)

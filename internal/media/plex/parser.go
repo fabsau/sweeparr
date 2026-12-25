@@ -188,15 +188,52 @@ func (f *flexString) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+type plexMediaEntry struct {
+	ID               int        `json:"id"`
+	Duration         int64      `json:"duration"`
+	HasVoiceActivity flexString `json:"hasVoiceActivity"`
+	Part             []struct {
+		ID                  int        `json:"id"`
+		Key                 string     `json:"key"`
+		File                string     `json:"file"`
+		Size                int64      `json:"size"`
+		Duration            int64      `json:"duration"`
+		Indexes             flexString `json:"indexes"`
+		DeepAnalysisVersion flexString `json:"deepAnalysisVersion"`
+		RequiredBandwidths  flexString `json:"requiredBandwidths"`
+		Stream              []struct {
+			StreamType              int        `json:"streamType"`
+			Loudness                flexString `json:"loudness"`
+			LoudnessAnalysisVersion flexString `json:"loudnessAnalysisVersion"`
+			Gain                    flexString `json:"gain"`
+			GainOffset              flexString `json:"gainOffset"`
+			Peak                    flexString `json:"peak"`
+			LRA                     flexString `json:"lra"`
+			HasVoiceActivity        flexString `json:"hasVoiceActivity"`
+			RequiredBandwidths      flexString `json:"requiredBandwidths"`
+			MusicAnalysis           flexString `json:"musicAnalysis"`
+		} `json:"Stream"`
+	} `json:"Part"`
+}
+
+type plexChapterEntry struct {
+	ID     int        `json:"id"`
+	Index  int        `json:"index"`
+	Filter flexString `json:"filter"`
+	Thumb  flexString `json:"thumb"`
+}
+
 type plexMetadata struct {
 	ParentRatingKey         flexString `json:"parentRatingKey"`
 	RatingKey               flexString `json:"ratingKey"`
 	Type                    string     `json:"type"`
 	Title                   string     `json:"title"`
+	Year                    int        `json:"year"`
 	GrandparentTitle        string     `json:"grandparentTitle"`
 	ParentTitle             string     `json:"parentTitle"`
 	ParentIndex             int        `json:"parentIndex"`
 	Index                   int        `json:"index"`
+	Duration                int64      `json:"duration"`
 	AddedAt                 int64      `json:"addedAt"`
 	ChapterSource           flexString `json:"chapterSource"`
 	LoudnessAnalysisVersion flexString `json:"loudnessAnalysisVersion"`
@@ -208,38 +245,13 @@ type plexMetadata struct {
 	Collection              []struct {
 		Tag string `json:"tag"`
 	} `json:"Collection"`
-	Media []struct {
-		HasVoiceActivity flexString `json:"hasVoiceActivity"`
-		Part             []struct {
-			ID                  int        `json:"id"`
-			Key                 string     `json:"key"`
-			File                string     `json:"file"`
-			Size                int64      `json:"size"`
-			Indexes             flexString `json:"indexes"`
-			DeepAnalysisVersion flexString `json:"deepAnalysisVersion"`
-			RequiredBandwidths  flexString `json:"requiredBandwidths"`
-			Stream              []struct {
-				StreamType              int        `json:"streamType"`
-				Loudness                flexString `json:"loudness"`
-				LoudnessAnalysisVersion flexString `json:"loudnessAnalysisVersion"`
-				Gain                    flexString `json:"gain"`
-				GainOffset              flexString `json:"gainOffset"`
-				Peak                    flexString `json:"peak"`
-				LRA                     flexString `json:"lra"`
-				HasVoiceActivity        flexString `json:"hasVoiceActivity"`
-				RequiredBandwidths      flexString `json:"requiredBandwidths"`
-				MusicAnalysis           flexString `json:"musicAnalysis"`
-			} `json:"Stream"`
-		} `json:"Part"`
-	} `json:"Media"`
+	Media  []plexMediaEntry `json:"Media"`
 	Marker []struct {
-		Type string `json:"type"`
+		Type            string `json:"type"`
+		StartTimeOffset *int64 `json:"startTimeOffset"`
+		EndTimeOffset   *int64 `json:"endTimeOffset"`
 	} `json:"Marker"`
-	Chapter []struct {
-		ID     int        `json:"id"`
-		Filter flexString `json:"filter"`
-		Thumb  flexString `json:"thumb"`
-	} `json:"Chapter"`
+	Chapter []plexChapterEntry `json:"Chapter"`
 }
 
 func isFlexTruthy(v flexString) bool {
@@ -278,11 +290,10 @@ func (m plexMetadata) toMediaItem(library string) db.MediaItem {
 				prevParts++
 			}
 			partDeepOK := p.DeepAnalysisVersion != "" || p.RequiredBandwidths != ""
-			partHasStreams := false
 			partHasVideo := false
+			partHasAudio := false
 			for _, st := range p.Stream {
 				hasStreams = true
-				partHasStreams = true
 				switch st.StreamType {
 				case 1:
 					hasVideo = true
@@ -292,6 +303,7 @@ func (m plexMetadata) toMediaItem(library string) db.MediaItem {
 					}
 				case 2:
 					hasAudio = true
+					partHasAudio = true
 					if st.Loudness != "" || st.Gain != "" || st.GainOffset != "" || st.Peak != "" || st.LRA != "" || st.LoudnessAnalysisVersion != "" {
 						loudOK = true
 					}
@@ -303,24 +315,60 @@ func (m plexMetadata) toMediaItem(library string) db.MediaItem {
 					}
 				}
 			}
-			if partDeepOK || (partHasStreams && !partHasVideo) {
+			if partDeepOK || (m.Type == "track" && partHasAudio && !partHasVideo) {
 				deepParts++
 			}
 		}
 	}
 	prevOK := partCount > 0 && prevParts == partCount
 	deepOK := partCount > 0 && deepParts == partCount
-	if hasStreams && !hasAudio {
+	_ = hasStreams
+	// Only credible video/audio stream presence can exempt missing audio/video
+	// capabilities; subtitle-only or untyped streams never satisfy media checks.
+	// An episode or movie reporting only audio streams must NOT satisfy video
+	// preview/deep_analysis requirements (only tracks are legitimately audio-only).
+	if hasVideo && !hasAudio {
 		loudOK = true
 		voiceOK = true
 	}
-	if hasStreams && !hasVideo {
+	if m.Type == "track" && hasAudio && !hasVideo {
 		deepOK = true
 		prevOK = true
 	}
 
+	// Determine the strictest positive duration across metadata, media, and part
+	// entries. Absent duration (<= 0) is conservative and rejects marker offsets.
+	durationMs := m.Duration
+	for _, med := range m.Media {
+		if med.Duration > 0 && (durationMs <= 0 || med.Duration < durationMs) {
+			durationMs = med.Duration
+		}
+		for _, p := range med.Part {
+			if p.Duration > 0 && (durationMs <= 0 || p.Duration < durationMs) {
+				durationMs = p.Duration
+			}
+		}
+	}
+	// Tolerate small container/frame rounding (up to 500ms) while rejecting gross overruns.
+	const markerRoundingToleranceMs = 500
+	validMarker := func(start, end *int64) bool {
+		if start == nil || end == nil || durationMs <= 0 {
+			return false
+		}
+		s, e := *start, *end
+		if s < 0 || e <= s {
+			return false
+		}
+		if s >= durationMs || e > durationMs+markerRoundingToleranceMs {
+			return false
+		}
+		return true
+	}
 	introOK, creditsOK, adsOK := false, false, false
 	for _, mk := range m.Marker {
+		if !validMarker(mk.StartTimeOffset, mk.EndTimeOffset) {
+			continue
+		}
 		switch mk.Type {
 		case "intro":
 			introOK = true
@@ -330,20 +378,18 @@ func (m plexMetadata) toMediaItem(library string) db.MediaItem {
 			adsOK = true
 		}
 	}
-	// Distinguish chapter boundaries from generated chapter thumbnails:
-	// when Plex expands Chapter entries, require thumb/filter evidence on each
-	// chapter rather than treating bare chapter boundaries as verified thumbnails.
+	// A filter hint or chapterSource alone never proves chapter thumbnails exist.
+	// In bulk parsing, require explicit thumb paths on every chapter; InspectItem
+	// verifies actual image availability for both explicit and filter-only entries.
 	chapOK := false
 	if len(m.Chapter) > 0 {
 		chapOK = true
 		for _, ch := range m.Chapter {
-			if strings.TrimSpace(string(ch.Thumb)) == "" && strings.TrimSpace(string(ch.Filter)) == "" {
+			if strings.TrimSpace(string(ch.Thumb)) == "" {
 				chapOK = false
 				break
 			}
 		}
-	} else if m.ChapterSource != "" {
-		chapOK = true
 	}
 	var missing []string
 	if !loudOK {
@@ -386,23 +432,25 @@ func (m plexMetadata) toMediaItem(library string) db.MediaItem {
 	}
 	isDVR := m.ChannelIdentifier != "" || strings.TrimSpace(m.ChannelTitle) != "" || m.ChannelID != "" || isFlexTruthy(m.Live)
 	return db.MediaItem{
-		SeasonKey:        string(m.ParentRatingKey),
-		Key:              library + ":" + string(m.RatingKey),
-		RatingKey:        string(m.RatingKey),
-		Library:          library,
-		Kind:             m.Type,
-		Title:            m.Title,
-		GrandparentTitle: m.GrandparentTitle,
-		ParentTitle:      m.ParentTitle,
-		Collection:       collection,
-		IsDVR:            isDVR,
-		ParentIndex:      m.ParentIndex,
-		ItemIndex:        m.Index,
-		Bytes:            totalBytes,
-		Parts:            parts,
-		FileParts:        fileParts,
-		Missing:          missing,
-		Status:           status,
-		AddedAt:          m.AddedAt,
+		SeasonKey:            string(m.ParentRatingKey),
+		HasChapterBoundaries: len(m.Chapter) > 0,
+		Key:                  library + ":" + string(m.RatingKey),
+		RatingKey:            string(m.RatingKey),
+		Library:              library,
+		Kind:                 m.Type,
+		Title:                m.Title,
+		Year:                 m.Year,
+		GrandparentTitle:     m.GrandparentTitle,
+		ParentTitle:          m.ParentTitle,
+		Collection:           collection,
+		IsDVR:                isDVR,
+		ParentIndex:          m.ParentIndex,
+		ItemIndex:            m.Index,
+		Bytes:                totalBytes,
+		Parts:                parts,
+		FileParts:            fileParts,
+		Missing:              missing,
+		Status:               status,
+		AddedAt:              m.AddedAt,
 	}
 }
