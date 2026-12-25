@@ -285,7 +285,7 @@ func (q QueueRecord) CombinedStatusMessage() string {
 }
 
 // ParseTimeLeft converts a Sonarr/Radarr .NET TimeSpan string (e.g. "01:23:45", "2.04:30:00", "00:05:12.123")
-// into total seconds. Returns 0 if empty or unparseable.
+// into total seconds. Returns 0 if empty or unparsable.
 func ParseTimeLeft(raw string) int64 {
 	s := strings.TrimSpace(raw)
 	if s == "" {

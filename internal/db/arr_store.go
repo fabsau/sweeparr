@@ -3,6 +3,7 @@ package db
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -478,7 +479,7 @@ func (d *DB) GetArrItemsByIDs(serverID string, ids []ArrItemID) ([]ArrItem, erro
 		row := d.sql.QueryRow(`SELECT `+arrItemSelectCols+` FROM arr_items WHERE server_id=? AND instance_name=? AND kind=? AND external_id=?`,
 			serverID, id.InstanceName, id.Kind, id.ExternalID)
 		it, err := scanArrItem(row)
-		if err == sql.ErrNoRows {
+		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
 		if err != nil {
@@ -627,7 +628,7 @@ func (d *DB) ListArrQueueStrikes(serverID, instanceName string) ([]ArrQueueStrik
 func (d *DB) GetArrQueueStrike(serverID, instanceName, downloadID string) (*ArrQueueStrike, error) {
 	row := d.sql.QueryRow(`SELECT `+strikeSelectCols+` FROM arr_queue_strikes WHERE server_id=? AND instance_name=? AND download_id=?`, serverID, instanceName, downloadID)
 	s, err := scanStrike(row)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {

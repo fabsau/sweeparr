@@ -43,8 +43,16 @@ func main() {
 			port = "8080"
 		}
 		client := &http.Client{Timeout: 3 * time.Second}
-		resp, err := client.Get("http://127.0.0.1:" + port + "/healthz")
-		if err != nil || resp.StatusCode != http.StatusOK {
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://127.0.0.1:"+port+"/healthz", nil) //nolint:gosec // local loopback healthcheck against configured SWEEPARR_PORT
+		if err != nil {
+			os.Exit(1)
+		}
+		resp, err := client.Do(req) //nolint:gosec // local loopback healthcheck against configured SWEEPARR_PORT
+		if err != nil {
+			os.Exit(1)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
 			os.Exit(1)
 		}
 		os.Exit(0)
@@ -251,7 +259,7 @@ func runServer(ctx context.Context, env config.EnvConfig) {
 	defer database.Close()
 	config.SetDebugLogging(env.LogLevel, database.GetAppSetting("debug_logging") == "true")
 
-	authSvc, err := auth.NewService(database, env)
+	authSvc, err := auth.NewService(database, env) //nolint:contextcheck // startup OIDC discovery uses its own bounded timeout
 	if err != nil {
 		slog.Error("failed to initialize auth service", "error", err)
 		os.Exit(1)
@@ -306,7 +314,7 @@ func runServer(ctx context.Context, env config.EnvConfig) {
 	cancelServer()
 	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := srv.Shutdown(shutdown); err != nil {
+	if err := srv.Shutdown(shutdown); err != nil { //nolint:contextcheck // intentional detached graceful-shutdown timeout after parent ctx cancellation
 		_ = srv.Close()
 	}
 }

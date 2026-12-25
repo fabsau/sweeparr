@@ -5,16 +5,23 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 
 	_ "modernc.org/sqlite"
 )
 
+// ErrNotFound is returned when a requested row does not exist.
+var ErrNotFound = sql.ErrNoRows
+
 type DB struct {
-	sql *sql.DB
+	sql           *sql.DB
+	settingsMu    sync.RWMutex
+	settingsCache map[string]string
+	reserveMu     sync.Mutex
 }
 
 func Open(path string) (*DB, error) {
-	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(10000)&_pragma=cache_size(-4096)&_pragma=temp_store(MEMORY)&_pragma=mmap_size(33554432)&_pragma=journal_size_limit(4194304)&_pragma=foreign_keys(ON)&_pragma=secure_delete(ON)", path)
+	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(15000)&_pragma=cache_size(-8192)&_pragma=temp_store(MEMORY)&_pragma=mmap_size(33554432)&_pragma=journal_size_limit(4194304)&_pragma=foreign_keys(ON)&_pragma=secure_delete(ON)", path)
 	conn, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
@@ -22,11 +29,12 @@ func Open(path string) (*DB, error) {
 	if path == ":memory:" {
 		// Each connection would otherwise get its own empty in-memory database.
 		conn.SetMaxOpenConns(1)
+		conn.SetMaxIdleConns(1)
 	} else {
-		conn.SetMaxOpenConns(4) // Allow concurrent reads during writes in WAL mode.
+		conn.SetMaxOpenConns(16) // Allow concurrent reads during catalog sync writes in WAL mode.
+		conn.SetMaxIdleConns(8)
 	}
-	conn.SetMaxIdleConns(1)
-	d := &DB{sql: conn}
+	d := &DB{sql: conn, settingsCache: map[string]string{}}
 	if err := d.migrate(); err != nil {
 		_ = conn.Close()
 		return nil, err
@@ -117,6 +125,7 @@ func (d *DB) migrate() error {
 			title TEXT NOT NULL,
 			grandparent_title TEXT NOT NULL DEFAULT '',
 			parent_title TEXT NOT NULL DEFAULT '',
+			year INTEGER NOT NULL DEFAULT 0,
 			parent_index INTEGER NOT NULL DEFAULT 0,
 			item_index INTEGER NOT NULL DEFAULT 0,
 			bytes INTEGER NOT NULL DEFAULT 0,
@@ -293,6 +302,7 @@ func (d *DB) migrate() error {
 			PRIMARY KEY (server_id, instance_name, kind, external_id)
 		);`,
 		`CREATE INDEX IF NOT EXISTS idx_arr_items_plex ON arr_items(server_id, plex_item_key) WHERE plex_item_key<>'';`,
+		`CREATE INDEX IF NOT EXISTS idx_arr_items_server_plex_rank ON arr_items(server_id, plex_item_key, has_file DESC, custom_format_score DESC);`,
 		`CREATE INDEX IF NOT EXISTS idx_arr_items_hunt ON arr_items(server_id, has_file, cutoff_met, monitored, last_searched_at);`,
 		`CREATE INDEX IF NOT EXISTS idx_arr_items_inst ON arr_items(server_id, instance_name, updated_at);`,
 		`CREATE TABLE IF NOT EXISTS arr_queue_strikes (
@@ -365,7 +375,8 @@ func (d *DB) migrate() error {
 			last_seen_at INTEGER NOT NULL DEFAULT 0,
 			start_deadline_at INTEGER NOT NULL DEFAULT 0,
 			complete_deadline_at INTEGER NOT NULL DEFAULT 0,
-			updated_at INTEGER NOT NULL DEFAULT 0
+			updated_at INTEGER NOT NULL DEFAULT 0,
+			baseline_json TEXT NOT NULL DEFAULT ''
 		);`,
 		`CREATE TABLE IF NOT EXISTS season_analysis_batches (
 			server_id TEXT NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
@@ -394,11 +405,9 @@ func (d *DB) migrate() error {
 		}
 	}
 	for _, query := range []string{`SELECT task_json,history_hidden,execution_json,account_wait FROM upload_jobs LIMIT 0`, `SELECT login_method,reauth_at,mfa_stage FROM sessions LIMIT 0`, `SELECT last_used_step FROM user_mfa LIMIT 0`} {
-		rows, err := d.sql.Query(query)
-		if err != nil {
-			return fmt.Errorf("development database schema changed; use a fresh development database: %w", err)
+		if err := d.checkSchemaQuery(query); err != nil {
+			return err
 		}
-		rows.Close()
 	}
 
 	for _, query := range []string{
@@ -433,11 +442,15 @@ func (d *DB) migrate() error {
 	_, _ = d.sql.Exec(`ALTER TABLE events ADD COLUMN username TEXT NOT NULL DEFAULT ''`)
 	_, _ = d.sql.Exec(`ALTER TABLE library_prefs ADD COLUMN cap_modes_json TEXT NOT NULL DEFAULT '{}'`)
 	_, _ = d.sql.Exec(`ALTER TABLE items ADD COLUMN season_key TEXT NOT NULL DEFAULT ''`)
+	_, _ = d.sql.Exec(`ALTER TABLE items ADD COLUMN year INTEGER NOT NULL DEFAULT 0`)
 	_, _ = d.sql.Exec(`CREATE INDEX IF NOT EXISTS idx_items_server_season ON items(server_id, library, season_key) WHERE season_key<>''`)
 	_, _ = d.sql.Exec(`CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)`)
 	_, _ = d.sql.Exec(`CREATE INDEX IF NOT EXISTS idx_passkeys_user ON webauthn_credentials(user_id)`)
 	_, _ = d.sql.Exec(`CREATE INDEX IF NOT EXISTS idx_api_keys_user ON api_keys(user_id)`)
 	_, _ = d.sql.Exec(`CREATE INDEX IF NOT EXISTS idx_items_server_skipped ON items(server_id, skipped, updated_at DESC)`)
+	_, _ = d.sql.Exec(`CREATE INDEX IF NOT EXISTS idx_items_activity_queue ON items(server_id, skipped, status, priority_pos, added_at, item_key)`)
+	_, _ = d.sql.Exec(`CREATE INDEX IF NOT EXISTS idx_upload_jobs_waiting_scan ON upload_jobs(server_id, item_key, kind, status)`)
+	_, _ = d.sql.Exec(`ALTER TABLE analysis_reservations ADD COLUMN baseline_json TEXT NOT NULL DEFAULT ''`)
 	return nil
 }
 
@@ -472,6 +485,15 @@ func calcTotalPages(total, pageSize int) int {
 		return 1
 	}
 	return (total + pageSize - 1) / pageSize
+}
+
+func (d *DB) checkSchemaQuery(query string) error {
+	rows, err := d.sql.Query(query)
+	if err != nil {
+		return fmt.Errorf("development database schema changed; use a fresh development database: %w", err)
+	}
+	defer rows.Close()
+	return nil
 }
 
 func boolInt(b bool) int {

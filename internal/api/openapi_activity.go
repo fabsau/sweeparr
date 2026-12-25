@@ -26,8 +26,8 @@ func addActivitySchemas(spec, paths, serverID map[string]any) {
 		jobParams = append(jobParams, map[string]any{"name": name, "in": "query", "schema": text})
 	}
 	jobs["parameters"] = jobParams
-	schemas["ActivityRow"] = schemaObject(map[string]apiSchema{"record_id": integer, "bytes": integer, "time": integer, "next_at": integer, "priority": integer, "duration_ms": integer, "parent_index": integer, "item_index": integer, "can_retry": schemaType("boolean"), "added_caps": apiSchema{"type": "array", "items": text}, "missing_caps": apiSchema{"type": "array", "items": text}}, "id", "operation", "item_key", "title", "library", "kind", "grandparent_title", "parent_title", "status", "detail", "actor")
-	schemas["ActivityPage"] = schemaObject(map[string]apiSchema{"items": apiSchema{"type": "array", "items": schemaRef("ActivityRow")}, "total": integer, "total_pages": integer})
+	schemas["ActivityRow"] = schemaObject(map[string]apiSchema{"record_id": integer, "bytes": integer, "time": integer, "next_at": integer, "priority": integer, "duration_ms": integer, "parent_index": integer, "item_index": integer, "can_retry": schemaType("boolean"), "added_caps": {"type": "array", "items": text}, "missing_caps": {"type": "array", "items": text}}, "id", "operation", "item_key", "title", "library", "kind", "grandparent_title", "parent_title", "status", "detail", "actor")
+	schemas["ActivityPage"] = schemaObject(map[string]apiSchema{"items": {"type": "array", "items": schemaRef("ActivityRow")}, "total": integer, "total_pages": integer})
 	parameters := []map[string]any{serverID}
 	for _, name := range []string{"view", "item_key", "search", "status", "operation", "library", "capability", "sort", "since", "column_title", "column_actor", "selection", "page", "page_size"} {
 		parameters = append(parameters, map[string]any{"name": name, "in": "query", "schema": text})

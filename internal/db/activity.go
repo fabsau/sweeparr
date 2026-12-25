@@ -114,7 +114,7 @@ func activitySQL(serverID string, q ActivityQuery) (string, []any, string) {
 		clauses = append(clauses, "time>=?")
 		args = append(args, q.Since)
 	}
-	order := "CASE WHEN status='active' THEN 0 WHEN priority>0 THEN 1 ELSE 2 END,CASE WHEN priority>0 THEN priority END,time ASC,id ASC"
+	order := "CASE WHEN status='active' THEN 0 WHEN operation='upload' OR EXISTS(SELECT 1 FROM upload_jobs u WHERE u.item_key=operations.item_key AND u.kind='upload' AND u.status IN ('waiting_scan','retry')) THEN 1 WHEN priority>0 THEN 2 ELSE 3 END,CASE WHEN priority>0 THEN priority END,time DESC,id ASC"
 	if q.History {
 		order = "time DESC,id DESC"
 	}
@@ -150,9 +150,23 @@ func (d *DB) ActivityPage(ctx context.Context, serverID string, q ActivityQuery)
 	q.Page, q.PageSize = clampPagination(q.Page, q.PageSize)
 	query, args, order := activitySQL(serverID, q)
 	var count int
-	// The CTE belongs outside the count subquery for consistent SQLite planning.
-	if err := d.sql.QueryRowContext(ctx, "SELECT COUNT(*) FROM ("+query+")", args...).Scan(&count); err != nil {
-		return ActivityPage{}, err
+	unfilteredQueue := !q.History && q.ItemKey == "" && q.Search == "" && q.Title == "" && q.Actor == "" &&
+		q.Status == "" && q.Operation == "" && q.Library == "" && q.Capability == "" && q.Since == 0 && len(q.Libraries) == 0
+	if unfilteredQueue {
+		// Fast indexed count avoids materializing tens of thousands of CTE rows just to count.
+		var itemCount, transferCount int
+		if err := d.sql.QueryRowContext(ctx, `SELECT COUNT(*) FROM items WHERE server_id=? AND skipped=0 AND (status IN ('pending','retry','scanning','active') OR priority_pos>0)`, serverID).Scan(&itemCount); err != nil {
+			return ActivityPage{}, err
+		}
+		if err := d.sql.QueryRowContext(ctx, `SELECT COUNT(*) FROM upload_jobs WHERE server_id=? AND status IN ('waiting_scan','queued','uploading','retry')`, serverID).Scan(&transferCount); err != nil {
+			return ActivityPage{}, err
+		}
+		count = itemCount + transferCount
+	} else {
+		// The CTE belongs outside the count subquery for consistent SQLite planning.
+		if err := d.sql.QueryRowContext(ctx, "SELECT COUNT(*) FROM ("+query+")", args...).Scan(&count); err != nil {
+			return ActivityPage{}, err
+		}
 	}
 	rows, err := d.sql.QueryContext(ctx, query+" ORDER BY "+order+" LIMIT ? OFFSET ?", append(args, q.PageSize, (q.Page-1)*q.PageSize)...)
 	if err != nil {

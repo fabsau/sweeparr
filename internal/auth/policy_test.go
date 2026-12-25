@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -330,11 +331,11 @@ func TestPasswordChangeNeedsFreshProofAndEndsSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, token, _, err := svc.LoginPassword("owner", "correct horse battery staple")
+	_, _, _, err = svc.LoginPassword("owner", "correct horse battery staple")
 	if err != nil {
 		t.Fatal(err)
 	}
-	token = staleSession(t, database, user.ID)
+	token := staleSession(t, database, user.ID)
 	request := loginRequest(token, nil)
 	if err := svc.ChangePassword(user.ID, "a different secure passphrase", request); err == nil {
 		t.Fatal("password changed without fresh verification")
@@ -363,12 +364,12 @@ func TestAdministrativeVerificationUsesAuthenticatedCredentialType(t *testing.T)
 	if _, _, err := svc.SetupAdmin("owner", "correct horse battery staple", ""); err != nil {
 		t.Fatal(err)
 	}
-	_, token, _, err := svc.LoginPassword("owner", "correct horse battery staple")
+	_, _, _, err := svc.LoginPassword("owner", "correct horse battery staple")
 	if err != nil {
 		t.Fatal(err)
 	}
 	stored, _ := database.GetUserByUsername("owner")
-	token = staleSession(t, database, stored.ID)
+	token := staleSession(t, database, stored.ID)
 	request := loginRequest(token, nil)
 	request.URL.Path = "/api/users/example/password"
 	request.Header.Set("Authorization", "Bearer ")
@@ -402,18 +403,18 @@ func TestProfileChangeRequiresPasswordTOTPAndPasskeyProof(t *testing.T) {
 		t.Fatal(err)
 	}
 	current := svc.EffectiveUser(stored)
-	token, _, err := svc.issueSession(user.ID, "passkey", "")
+	_, _, err = svc.issueSession(user.ID, "passkey", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	token = staleSession(t, database, user.ID)
+	token := staleSession(t, database, user.ID)
 	request := loginRequest(token, nil)
 	username, email := "renamed", "renamed@example.test"
 	for _, proof := range []struct{ password, code string }{{"", code}, {password, ""}, {password, code}} {
 		if err := svc.Reauthenticate(current, proof.password, proof.code, "", nil, request); err == nil {
 			t.Fatal("incomplete credential proof accepted")
 		}
-		if _, err := svc.UpdateProfile(user.ID, &username, nil, &email, request); err != ErrIdentityVerificationRequired {
+		if _, err := svc.UpdateProfile(user.ID, &username, nil, &email, request); !errors.Is(err, ErrIdentityVerificationRequired) {
 			t.Fatalf("profile changed without all factors: %v", err)
 		}
 	}

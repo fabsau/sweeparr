@@ -201,7 +201,7 @@ func releaseHistory(ctx context.Context, database *db.DB, channel string) ([]rel
 		}
 		var releases []githubRelease
 		decodeErr := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&releases)
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
 			return nil, fmt.Errorf("GitHub release history returned HTTP %d", resp.StatusCode)
 		}

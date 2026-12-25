@@ -52,7 +52,7 @@ const itemArrJSON = `(SELECT json_object(
 	'cutoff_met', CASE WHEN a.cutoff_met!=0 THEN json('true') ELSE json('false') END,
 	'custom_formats', json(a.custom_formats_json),
 	'last_searched_at', a.last_searched_at
-) FROM arr_items a WHERE a.server_id=items.server_id AND a.plex_item_key=items.item_key ORDER BY a.has_file DESC, a.custom_format_score DESC LIMIT 1)`
+) FROM arr_items a WHERE a.server_id=items.server_id AND a.plex_item_key=items.item_key AND a.plex_item_key<>'' ORDER BY a.has_file DESC, a.custom_format_score DESC LIMIT 1)`
 
 func scanMediaWithEnrichments(row scannerRow) (MediaItem, error) {
 	var transferRaw, arrRaw sql.NullString

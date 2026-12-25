@@ -50,7 +50,7 @@ func TestReleaseHistoryChannelsCacheAndOfflineGate(t *testing.T) {
 	calls = 0
 	releaseClient = &http.Client{Transport: historyTransport(func(r *http.Request) (*http.Response, error) {
 		calls++
-		body := "[]"
+		var body string
 		if r.URL.Query().Get("page") == "1" {
 			items := []string{}
 			for i := range 30 {

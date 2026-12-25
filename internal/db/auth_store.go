@@ -171,7 +171,7 @@ func (d *DB) scanUser(row scannerRow) (*User, error) {
 		&u.OIDCSubject, &u.OIDCIssuer, &canKeyInt, &reqMfaInt, &reqPkInt, &mustPwInt, &u.CreatedAt,
 		&u.MFACount, &u.PasskeyCount, &u.SessionCount,
 	)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
@@ -221,7 +221,7 @@ func (d *DB) GetSessionByTokenHash(hash string) (*Session, error) {
 	var mfaInt int
 	err := d.sql.QueryRow(`SELECT id, user_id, token_hash, ip_address, user_agent, login_method, reauth_at, mfa_stage, mfa_pending, expires_at, created_at FROM sessions WHERE token_hash=?`, hash).
 		Scan(&s.ID, &s.UserID, &s.TokenHash, &s.IPAddress, &s.UserAgent, &s.LoginMethod, &s.ReauthAt, &s.MFAStage, &mfaInt, &s.ExpiresAt, &s.CreatedAt)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
@@ -454,7 +454,7 @@ func (d *DB) GetAPIKeyByHash(hash string) (*APIKey, error) {
 	var scopesRaw, serversRaw, libsRaw string
 	err := d.sql.QueryRow(`SELECT id, user_id, name, prefix, key_hash, scopes_json, allowed_servers_json, allowed_libraries_json, expires_at, last_used_at, created_at FROM api_keys WHERE key_hash=?`, hash).
 		Scan(&k.ID, &k.UserID, &k.Name, &k.Prefix, &k.KeyHash, &scopesRaw, &serversRaw, &libsRaw, &k.ExpiresAt, &k.LastUsedAt, &k.CreatedAt)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
@@ -577,13 +577,36 @@ func (d *DB) RevokeUserOIDC(userID string) error {
 }
 
 func (d *DB) GetAppSetting(key string) string {
+	d.settingsMu.RLock()
+	if val, ok := d.settingsCache[key]; ok {
+		d.settingsMu.RUnlock()
+		return val
+	}
+	d.settingsMu.RUnlock()
+
 	var val string
-	_ = d.sql.QueryRow(`SELECT value FROM app_settings WHERE key=?`, key).Scan(&val)
+	err := d.sql.QueryRow(`SELECT value FROM app_settings WHERE key=?`, key).Scan(&val)
+	if err == nil || errors.Is(err, sql.ErrNoRows) {
+		d.settingsMu.Lock()
+		if d.settingsCache == nil {
+			d.settingsCache = map[string]string{}
+		}
+		d.settingsCache[key] = val
+		d.settingsMu.Unlock()
+	}
 	return val
 }
 
 func (d *DB) SetAppSetting(key, val string) error {
 	_, err := d.sql.Exec(`INSERT INTO app_settings(key, value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, val)
+	if err == nil {
+		d.settingsMu.Lock()
+		if d.settingsCache == nil {
+			d.settingsCache = map[string]string{}
+		}
+		d.settingsCache[key] = val
+		d.settingsMu.Unlock()
+	}
 	return err
 }
 
@@ -598,7 +621,18 @@ func (d *DB) SetAppSettings(settings map[string]string) error {
 			return err
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	d.settingsMu.Lock()
+	if d.settingsCache == nil {
+		d.settingsCache = map[string]string{}
+	}
+	for key, value := range settings {
+		d.settingsCache[key] = value
+	}
+	d.settingsMu.Unlock()
+	return nil
 }
 
 func (d *DB) UpdateUserProfile(userID string, username, displayName, email *string) error {

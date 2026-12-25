@@ -283,7 +283,7 @@ func (s *Service) finishPasskeyAssertion(u *db.User, purpose, challengeID string
 	if err != nil {
 		return err
 	}
-	stepReq, err := http.NewRequestWithContext(origReq.Context(), http.MethodPost, origReq.URL.String(), bytes.NewReader(assertionBytes))
+	stepReq, err := http.NewRequestWithContext(origReq.Context(), http.MethodPost, origReq.URL.String(), bytes.NewReader(assertionBytes)) //nolint:gosec // internal re-dispatch of current request URL to webauthn verifier
 	if err != nil {
 		return errors.New("passkey verification failed")
 	}

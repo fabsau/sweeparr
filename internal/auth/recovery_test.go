@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"errors"
 	"net/http/httptest"
 	"strings"
 	"sync"
@@ -40,7 +41,7 @@ func TestRecoveryCodesSingleUseRotationAndRevocation(t *testing.T) {
 		}
 		seen[code] = true
 	}
-	if _, err := svc.GenerateRecoveryCodes(user, loginRequest(staleSession(t, database, user.ID), nil)); err != ErrIdentityVerificationRequired {
+	if _, err := svc.GenerateRecoveryCodes(user, loginRequest(staleSession(t, database, user.ID), nil)); !errors.Is(err, ErrIdentityVerificationRequired) {
 		t.Fatal("stale proof generated codes", err)
 	}
 	replacement, err := svc.GenerateRecoveryCodes(user, request)

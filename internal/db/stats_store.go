@@ -351,6 +351,38 @@ func (d *DB) ReserveParts(serverID string, parts []string, totalBytes int64, win
 	return nil
 }
 
+// UnreservedBytes returns the incremental Drive budget bytes required for an
+// item's parts that are not already covered by an active reservation.
+func (d *DB) UnreservedBytes(serverID string, parts []string, totalBytes int64) int64 {
+	if totalBytes <= 0 {
+		return 0
+	}
+	if len(parts) == 0 {
+		return totalBytes
+	}
+	now := time.Now().Unix()
+	_, _ = d.sql.Exec(`DELETE FROM reservations WHERE server_id=? AND expires_at <= ?`, serverID, now)
+	var reserved int64
+	perPart := totalBytes / int64(len(parts))
+	for _, p := range parts {
+		if p == "" {
+			continue
+		}
+		var b int64
+		if err := d.sql.QueryRow(`SELECT bytes FROM reservations WHERE server_id=? AND part_key=? AND expires_at > ?`, serverID, p, now).Scan(&b); err == nil {
+			if b > perPart {
+				reserved += perPart
+			} else {
+				reserved += b
+			}
+		}
+	}
+	if reserved >= totalBytes {
+		return 0
+	}
+	return totalBytes - reserved
+}
+
 func (d *DB) UsedBudgetBytes(serverID string) (int64, int, int64) {
 	now := time.Now().Unix()
 	_, _ = d.sql.Exec(`DELETE FROM reservations WHERE server_id=? AND expires_at <= ?`, serverID, now)

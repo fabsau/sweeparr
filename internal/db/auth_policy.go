@@ -3,6 +3,7 @@ package db
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 )
 
@@ -40,7 +41,7 @@ func (d *DB) SaveAuthenticationPolicy(raw, issuer string) error {
 	if err == nil {
 		return fmt.Errorf("%s would have no usable sign-in method", blocked)
 	}
-	if err != sql.ErrNoRows {
+	if !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
 	if _, err := tx.Exec(`UPDATE app_settings SET value=? WHERE key='authentication_policy'`, raw); err != nil {

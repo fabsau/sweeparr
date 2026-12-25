@@ -1,7 +1,6 @@
 package db
 
 import (
-	"database/sql"
 	"encoding/json"
 	"strings"
 )
@@ -26,15 +25,6 @@ const currentTransferJob = `u.kind='upload' AND u.id=(SELECT MAX(n.id) FROM uplo
 const transferStateSQL = `CASE WHEN SUM(u.status='uploading')>0 THEN 'uploading' WHEN SUM(u.status='failed')>0 THEN 'failed' WHEN SUM(u.status='retry')>0 THEN 'retry' WHEN SUM(u.status='waiting_scan')>0 THEN 'waiting_scan' WHEN SUM(u.status='queued')>0 THEN 'queued' ELSE 'uploaded' END`
 const transferJSON = `CASE WHEN COUNT(*)=0 THEN NULL ELSE json_object('status',` + transferStateSQL + `,'total',COUNT(*),'completed',SUM(u.status='uploaded'),'waiting',SUM(u.status='waiting_scan'),'queued',SUM(u.status='queued'),'running',SUM(u.status='uploading'),'retrying',SUM(u.status='retry'),'failed',SUM(u.status='failed'),'bytes',COALESCE(SUM(u.bytes),0),'completed_bytes',COALESCE(SUM(CASE WHEN u.status='uploaded' THEN u.bytes ELSE 0 END),0),'retry_at',COALESCE(MIN(CASE WHEN u.status='retry' AND u.next_at>0 THEN u.next_at END),0)) END`
 const itemTransferJSON = `(SELECT ` + transferJSON + ` FROM upload_jobs u WHERE u.server_id=items.server_id AND u.item_key=items.item_key AND ` + currentTransferJob + `)`
-
-func scanMediaTransfer(row scannerRow) (MediaItem, error) {
-	var raw sql.NullString
-	item, err := scanMediaItem(row, &raw)
-	if err == nil && raw.Valid {
-		err = json.Unmarshal([]byte(raw.String), &item.Transfer)
-	}
-	return item, err
-}
 
 func (d *DB) groupTransfers(where string, args []any, groups []GroupRow) error {
 	if len(groups) == 0 {

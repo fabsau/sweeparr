@@ -229,7 +229,7 @@ func (d *DB) UpdateUpload(serverID string, id int64, status, message string, nex
 	if status == "uploaded" || status == "failed" || status == "no_transfer" {
 		finishedAt = time.Now().Unix()
 	}
-	_, err := d.sql.Exec(`UPDATE upload_jobs SET status=?,error=?,next_at=?,finished_at=?,account_wait='',analysis_verified=CASE WHEN ?='waiting_scan' THEN 0 ELSE analysis_verified END,scan_verified=CASE WHEN ?='waiting_scan' THEN 0 ELSE scan_verified END WHERE server_id=? AND id=?`, status, message, nextAt, finishedAt, status, status, serverID, id)
+	_, err := d.sql.Exec(`UPDATE upload_jobs SET status=?,error=?,next_at=?,finished_at=?,account_wait='',analysis_verified=CASE WHEN ?='waiting_scan' THEN 0 ELSE analysis_verified END,scan_verified=CASE WHEN ?='waiting_scan' THEN 0 ELSE scan_verified END,verified_part_key=CASE WHEN ?='waiting_scan' THEN '' ELSE verified_part_key END WHERE server_id=? AND id=?`, status, message, nextAt, finishedAt, status, status, status, serverID, id)
 	return err
 }
 
@@ -260,7 +260,7 @@ func (d *DB) DeferUploadAccount(serverID string, id int64, pool string, message 
 }
 
 func (d *DB) InvalidateUpload(serverID string, id int64, message string) error {
-	_, err := d.sql.Exec(`UPDATE upload_jobs SET status='failed',scan_verified=0,error=?,finished_at=? WHERE server_id=? AND id=?`, message, time.Now().Unix(), serverID, id)
+	_, err := d.sql.Exec(`UPDATE upload_jobs SET status='failed',scan_verified=0,analysis_verified=0,verified_part_key='',error=?,finished_at=? WHERE server_id=? AND id=?`, message, time.Now().Unix(), serverID, id)
 	return err
 }
 
