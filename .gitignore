@@ -13,6 +13,8 @@ coverage.*
 /web/dist/
 /web/.vite/
 /web/coverage/
+/web/test-results/
+/web/playwright-report/
 
 # Local SQLite state, secrets & runtime config
 /state/
@@ -33,8 +35,9 @@ Thumbs.db
 .idea/
 .vscode/
 
-# Local agent instructions
+# Local agent instructions & scratch archives
 /AGENTS.md
+/.local/
 
 # Python verification tools
 __pycache__/

@@ -13,13 +13,13 @@ TARGET_UID="${PUID:-${SWEEPARR_UID:-1000}}"
 TARGET_GID="${PGID:-${SWEEPARR_GID:-1000}}"
 
 case "$TARGET_UID" in
-  ''|*[!0-9]*)
+  '' | *[!0-9]*)
     echo "ERROR: PUID/SWEEPARR_UID must be a positive integer (got: '$TARGET_UID')" >&2
     exit 1
     ;;
 esac
 case "$TARGET_GID" in
-  ''|*[!0-9]*)
+  '' | *[!0-9]*)
     echo "ERROR: PGID/SWEEPARR_GID must be a positive integer (got: '$TARGET_GID')" >&2
     exit 1
     ;;
@@ -33,10 +33,10 @@ fi
 DATA_DIR="${SWEEPARR_DATA_DIR:-/data}"
 DEMO_MODE="${SWEEPARR_DEMO_MODE:-}"
 for arg in "$@"; do
-  case "$arg" in -demo|--demo|-demo=true|--demo=true) DEMO_MODE=true ;; esac
+  case "$arg" in -demo | --demo | -demo=true | --demo=true) DEMO_MODE=true ;; esac
 done
 case "$DEMO_MODE" in
-  1|[Tt][Rr][Uu][Ee]) exec su-exec "${TARGET_UID}:${TARGET_GID}" /app/sweeparr "$@" ;;
+  1 | [Tt][Rr][Uu][Ee]) exec su-exec "${TARGET_UID}:${TARGET_GID}" /app/sweeparr "$@" ;;
 esac
 if [ -d "$DATA_DIR" ]; then
   CUR_OWNER="$(stat -c '%u:%g' "$DATA_DIR" 2>/dev/null || true)"

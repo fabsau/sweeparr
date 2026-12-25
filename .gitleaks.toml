@@ -1,0 +1,8 @@
+title = "Sweeparr Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Test fixtures, demo placeholders, and local archive"
+paths = ['''^\.local/''', '''^web/src/__tests__/''', '''_test\.go$''']

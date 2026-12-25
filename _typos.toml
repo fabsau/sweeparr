@@ -1,0 +1,55 @@
+[files]
+extend-exclude = [
+  ".local/**",
+  "flake.lock",
+  "web/package-lock.json",
+  "web/src/generated/**",
+  "web/src/locales/*.ts",
+  "web/dist/**",
+  "scripts/openapi/package-lock.json",
+  "*.svg",
+  "*.png",
+  "*.go.sum",
+  "go.sum",
+]
+
+[default.extend-identifiers]
+sweeparr = "sweeparr"
+Sweeparr = "Sweeparr"
+sonarr = "sonarr"
+radarr = "radarr"
+lidarr = "lidarr"
+readarr = "readarr"
+prowlarr = "prowlarr"
+bazarr = "bazarr"
+sabnzbd = "sabnzbd"
+rclone = "rclone"
+webauthn = "webauthn"
+WebAuthn = "WebAuthn"
+oidc = "oidc"
+OIDC = "OIDC"
+totp = "totp"
+TOTP = "TOTP"
+bif = "bif"
+BIF = "BIF"
+chi = "chi"
+goleak = "goleak"
+redocly = "redocly"
+knip = "knip"
+trak = "trak"
+Trak = "Trak"
+cleanTrak = "cleanTrak"
+qtTrak = "qtTrak"
+fpr = "fpr"
+lok = "lok"
+stratOrder = "stratOrder"
+
+[default.extend-words]
+ba = "ba"
+nd = "nd"
+ue = "ue"
+ser = "ser"
+ot = "ot"
+fo = "fo"
+te = "te"
+als = "als"

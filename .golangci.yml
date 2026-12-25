@@ -1,0 +1,58 @@
+version: "2"
+
+linters:
+  enable:
+    - errcheck
+    - govet
+    - staticcheck
+    - gosec
+    - ineffassign
+    - unused
+    - bodyclose
+    - sqlclosecheck
+    - nilerr
+    - errorlint
+    - noctx
+    - contextcheck
+  exclusions:
+    rules:
+      - path: _test\.go$
+        linters:
+          - gosec
+          - errcheck
+          - noctx
+          - contextcheck
+          - bodyclose
+      - path: ^internal/db/
+        linters:
+          - noctx
+        text: "database/sql"
+      - path: ^internal/db/
+        linters:
+          - gosec
+        text: "G20[12]:"
+      - path: ^internal/demo/
+        linters:
+          - gosec
+        text: "G101:|G117:"
+      - path: ^internal/(arr|media/plex|preview/mpg)/client\.go$
+        linters:
+          - gosec
+        text: "G402:"
+      - linters:
+          - errcheck
+        text: "Error return value of `.*\\.(Close|Rollback|SetReadDeadline)` is not checked"
+      - linters:
+          - gosec
+        text: "G124:|G304:|G703:|G117:"
+      - linters:
+          - staticcheck
+        text: "QF100[123]:|ST1005:"
+    paths:
+      - web/
+      - .local/
+      - tools/
+
+formatters:
+  enable:
+    - gofmt

@@ -7,6 +7,7 @@ All Sweeparr frontend and backend assets are compiled and embedded directly into
 - **Frontend (Node / Vite)**: Pinned via `web/package.json` and `web/package-lock.json` (`npm ci --ignore-scripts`).
 
 ## Backend Dependencies (`go.mod`)
+
 | Package | Version | License |
 | --- | --- | --- |
 | `github.com/coreos/go-oidc/v3` | `v3.21.0` | Apache-2.0 |
@@ -19,6 +20,7 @@ All Sweeparr frontend and backend assets are compiled and embedded directly into
 | `modernc.org/sqlite` | `v1.63.0` | BSD-3-Clause |
 
 ## Frontend Dependencies (`web/package.json`)
+
 | Package | Resolved Version | License |
 | --- | --- | --- |
 | `@simplewebauthn/browser` | `13.3.0` | MIT |

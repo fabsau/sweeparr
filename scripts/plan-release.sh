@@ -49,8 +49,8 @@ if [[ "$channel" != stable ]]; then
   tag="${candidate}-${channel}.${run_number}"
   # A dependency merge may be discovered by both the push and the scheduled poll.
   while IFS= read -r existing; do
-    if [[ "$existing" == "$candidate-$channel."* && "$existing" != "$tag" ]] &&
-      gh release view "$existing" --repo "$repo" --json isDraft --jq '.isDraft' 2>/dev/null | grep -qx false; then
+    if [[ "$existing" == "$candidate-$channel."* && "$existing" != "$tag" ]] \
+      && gh release view "$existing" --repo "$repo" --json isDraft --jq '.isDraft' 2>/dev/null | grep -qx false; then
       exit 0
     fi
   done < <(git tag --points-at "$source")
@@ -62,4 +62,4 @@ if gh release view "$tag" --repo "$repo" --json isDraft --jq '.isDraft' 2>/dev/n
   [[ "$channel" == stable || "${GITHUB_RUN_ATTEMPT:-1}" != 1 ]] || exit 0
   published=true
 fi
-printf 'tag=%s\nversion=%s\nsource=%s\nchannel=%s\npublished=%s\n' "$tag" "$tag" "$source" "$channel" "$published" >> "$GITHUB_OUTPUT"
+printf 'tag=%s\nversion=%s\nsource=%s\nchannel=%s\npublished=%s\n' "$tag" "$tag" "$source" "$channel" "$published" >>"$GITHUB_OUTPUT"

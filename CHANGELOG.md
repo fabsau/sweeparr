@@ -26,7 +26,6 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - Merge transfer operations into Activity Queue and History; remove the Transfers tab. Use server-side combined search/sort/pagination and full exports, preserving safe operation-specific actions.
 - Show analysis/upload stages in catalog status; share column date filters including Added; keep table headers and toolbars on one row and shorten queue prioritization to Next.
 
-
 - Unify settings categories, user roles/server grants, session details/revocation, API-key timestamps, table controls and responsive row actions. Use one searchable transfer activity table with complete filtered exports.
 - Present Plex analysis and rclone transfers through shared operation panels; show offline streams explicitly and remove duplicate mobile stream and failure counters.
 - Add safe Plex connection editing, TLS verification and draft connection probes; cancel and wait for replaced workers before reconnecting status streams.
@@ -58,10 +57,9 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [0.9.1](https://github.com/fabsau/sweeparr/compare/v0.9.0...v0.9.1) (2026-11-25)
 
-
 ### Dependencies
 
-* update frontend dependencies and migrate build toolchain ([#8](https://github.com/fabsau/sweeparr/issues/8)) ([f5a877a](https://github.com/fabsau/sweeparr/commit/f5a877ae79335b55a460517bea0f666c2855cf28))
+- update frontend dependencies and migrate build toolchain ([#8](https://github.com/fabsau/sweeparr/issues/8)) ([f5a877a](https://github.com/fabsau/sweeparr/commit/f5a877ae79335b55a460517bea0f666c2855cf28))
 
 ## [0.9.0](https://github.com/fabsau/sweeparr/releases/tag/v0.9.0) (2026-11-25)
 

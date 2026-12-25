@@ -66,7 +66,6 @@ Use `ghcr.io/fabsau/sweeparr:latest` for approved stable releases. Version branc
 
 Images support **linux/amd64** and **linux/arm64**. Docker selects the correct platform automatically. Releases publish container images and notes; standalone binaries are not attached. The image links to this README through its OCI documentation annotation. [GHCR limits package descriptions to 512 characters of plain text](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#labelling-container-images), so the package uses a short description and links here for the full documentation. Build provenance is published as a separate registry attestation so the runnable image index contains only the two supported platforms.
 
-
 ## Demo
 
 Run `docker run --rm -p 127.0.0.1:8080:8080 -e SWEEPARR_DEMO_MODE=true ghcr.io/fabsau/sweeparr:latest` and open `http://localhost:8080`. The sign-in page lists separately generated Admin, Operator and Viewer credentials, with a fill button for each role. Passwords rotate at every reset. Local account, credential, policy and path settings are editable; role permissions still apply. Plex connections, OIDC discovery and rclone jobs are simulated without external requests or media filesystem access. State stays in memory and resets every 15 minutes, or immediately with Reset above Workspace in the sidebar (also available at sign-in). Entered replacement passwords are never published: the affected fill card becomes unavailable until reset. No volumes or real integration credentials are needed. Set `SWEEPARR_PUBLIC_URL` to the demo’s HTTPS origin when testing passkeys on a deployed hostname.
@@ -151,7 +150,6 @@ Optional `maintenance` jobs run on the configured rclone instance and appear in 
 - `move` requires exactly one destination and a bounded `max_deletes`. It snapshots a validated file list before moving each file through rclone. New files cannot expand an in-progress move.
 - `whiteout` requires a `marker_dir` and a bounded `max_deletes`. It processes empty UnionFS markers ending in `_HIDDEN~`. A marker is removed only after its target is absent from every configured remote. Directory markers require `allow_tree_deletes: true`, and their files count against the same deletion limit.
 - Use `dry_run: true` on a maintenance job to review its behavior before enabling writes.
-
 
 Reverse proxy client addresses are trusted only when the immediate proxy is listed in `server.trusted_proxies` or `SWEEPARR_TRUSTED_PROXIES` as IP addresses or CIDRs. Configure the exact proxy network. Direct HTTP uses connection peer addresses.
 

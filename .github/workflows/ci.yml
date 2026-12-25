@@ -32,6 +32,10 @@ jobs:
         working-directory: web
         run: npm ci
 
+      - name: Lint & Dead-Code Check (Biome & Knip)
+        working-directory: web
+        run: npm run lint && npm run knip
+
       - name: Run Frontend Unit & Component Tests
         working-directory: web
         run: npm test
@@ -40,27 +44,10 @@ jobs:
         working-directory: web
         run: npm run build
 
-      - name: Verify 5-locale key parity
+      - name: Run Tier-2 Policy Linter (incl. 5-locale key + placeholder parity)
         run: |
-          python3 - << 'PY'
-          import glob, re, sys
-          locales = {}
-          for path in sorted(glob.glob("web/src/locales/*.ts")):
-              with open(path, encoding="utf-8") as f:
-                  locales[path] = set(re.findall(r'^\s*"([^"]+)":', f.read(), re.M))
-          base_path = "web/src/locales/en.ts"
-          base = locales[base_path]
-          failed = False
-          for path, keys in locales.items():
-              missing = sorted(base - keys)
-              extra = sorted(keys - base)
-              if missing or extra:
-                  print(f"Locale parity mismatch in {path}: missing={missing}, extra={extra}")
-                  failed = True
-          if failed:
-              sys.exit(1)
-          print(f"All {len(locales)} locales have 100% parity ({len(base)} keys).")
-          PY
+          python3 linters/policy_lint.py --root .
+          python3 -m unittest discover -s linters/tests -v
 
   backend:
     name: Go Vet & Race Tests
@@ -91,8 +78,13 @@ jobs:
       - name: Verify container index validation
         run: python3 -m unittest discover -s scripts/tests
 
-      - name: Go Vet
+      - name: Go Vet & golangci-lint
         run: go vet ./...
+
+      - name: Run golangci-lint
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.16.0
 
       - name: Install pinned rclone for local RC contract tests
         env:
@@ -112,8 +104,42 @@ jobs:
           chmod 0755 "$directory/rclone-v${RCLONE_VERSION}-linux-amd64/rclone"
           echo "$directory/rclone-v${RCLONE_VERSION}-linux-amd64" >> "$GITHUB_PATH"
 
-      - name: Go Test (race)
+      - name: Go Test (race, strict)
+        env:
+          STRICT_TESTS: "1"
         run: go test -race -count=1 ./...
+
+  e2e:
+    name: Playwright E2E & Accessibility
+    runs-on: ubuntu-26.04
+    needs: [frontend, backend]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install web dependencies & build embedded UI
+        working-directory: web
+        run: npm ci && npm run build
+
+      - name: Install Playwright Chromium
+        working-directory: web
+        run: npx playwright install --with-deps chromium
+
+      - name: Run Playwright E2E suite (desktop, tablet, mobile)
+        working-directory: web
+        run: npm run e2e
 
   docker:
     name: Docker Build Check

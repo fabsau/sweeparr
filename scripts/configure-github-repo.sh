@@ -19,9 +19,9 @@ gh api -X PATCH "repos/${REPO}" \
   --field delete_branch_on_merge=true \
   --field squash_merge_commit_title=PR_TITLE \
   --field squash_merge_commit_message=PR_BODY \
-  --field security_and_analysis[secret_scanning][status]=enabled \
-  --field security_and_analysis[secret_scanning_push_protection][status]=enabled \
-  --field security_and_analysis[dependabot_security_updates][status]=enabled \
+  --field 'security_and_analysis[secret_scanning][status]=enabled' \
+  --field 'security_and_analysis[secret_scanning_push_protection][status]=enabled' \
+  --field 'security_and_analysis[dependabot_security_updates][status]=enabled' \
   >/dev/null
 
 echo "Enabling Dependabot vulnerability alerts..."
@@ -31,7 +31,8 @@ echo "Enabling automated security fixes..."
 gh api -X PUT "repos/${REPO}/automated-security-fixes" >/dev/null
 
 echo "Applying repository ruleset to protect main (PR required, no force push, CI checks required)..."
-RULESET_PAYLOAD=$(cat << 'JSON'
+RULESET_PAYLOAD=$(
+  cat <<'JSON'
 {
   "name": "Protect main",
   "target": "branch",
@@ -83,15 +84,16 @@ JSON
 
 EXISTING_ID=$(gh api "repos/${REPO}/rulesets" --jq '.[] | select(.name=="Protect main") | .id' 2>/dev/null || true)
 if [ -n "${EXISTING_ID}" ]; then
-  gh api -X PUT "repos/${REPO}/rulesets/${EXISTING_ID}" --input - <<< "${RULESET_PAYLOAD}" >/dev/null
+  gh api -X PUT "repos/${REPO}/rulesets/${EXISTING_ID}" --input - <<<"${RULESET_PAYLOAD}" >/dev/null
   echo "Updated existing ruleset #${EXISTING_ID}."
 else
-  gh api -X POST "repos/${REPO}/rulesets" --input - <<< "${RULESET_PAYLOAD}" >/dev/null
+  gh api -X POST "repos/${REPO}/rulesets" --input - <<<"${RULESET_PAYLOAD}" >/dev/null
   echo "Created ruleset 'Protect main'."
 fi
 
 echo "Applying tag ruleset to protect release tags..."
-TAG_RULESET_PAYLOAD=$(cat << 'JSON'
+TAG_RULESET_PAYLOAD=$(
+  cat <<'JSON'
 {
   "name": "Protect release tags",
   "target": "tag",
@@ -112,10 +114,10 @@ JSON
 
 EXISTING_TAG_ID=$(gh api "repos/${REPO}/rulesets" --jq '.[] | select(.name=="Protect release tags") | .id' 2>/dev/null || true)
 if [ -n "${EXISTING_TAG_ID}" ]; then
-  gh api -X PUT "repos/${REPO}/rulesets/${EXISTING_TAG_ID}" --input - <<< "${TAG_RULESET_PAYLOAD}" >/dev/null
+  gh api -X PUT "repos/${REPO}/rulesets/${EXISTING_TAG_ID}" --input - <<<"${TAG_RULESET_PAYLOAD}" >/dev/null
   echo "Updated existing tag ruleset #${EXISTING_TAG_ID}."
 else
-  gh api -X POST "repos/${REPO}/rulesets" --input - <<< "${TAG_RULESET_PAYLOAD}" >/dev/null
+  gh api -X POST "repos/${REPO}/rulesets" --input - <<<"${TAG_RULESET_PAYLOAD}" >/dev/null
   echo "Created ruleset 'Protect release tags'."
 fi
 
@@ -127,7 +129,7 @@ gh api -X PUT "repos/${REPO}/actions/permissions" \
   >/dev/null
 
 gh api -X PUT "repos/${REPO}/actions/permissions/selected-actions" \
-  --input - << 'JSON' >/dev/null
+  --input - <<'JSON' >/dev/null
 {
   "github_owned_allowed": true,
   "verified_allowed": false,

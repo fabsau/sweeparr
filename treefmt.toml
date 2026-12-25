@@ -1,0 +1,36 @@
+excludes = [
+  "flake.lock",
+  "*.patch",
+  "*.svg",
+  "*.png",
+  "*.ico",
+  "web/dist/**",
+  "web/node_modules/**",
+  "web/src/generated/**",
+  "scripts/openapi/node_modules/**",
+  ".local/**",
+]
+
+[formatter.go]
+command = "gofmt"
+options = ["-w"]
+includes = ["*.go"]
+
+[formatter.python]
+command = "ruff"
+options = ["format"]
+includes = ["*.py"]
+
+[formatter.shell]
+command = "shfmt"
+options = ["-w", "-i", "2", "-ci", "-bn"]
+includes = ["*.sh", ".githooks/*"]
+
+[formatter.nix]
+command = "nixfmt"
+includes = ["*.nix"]
+
+[formatter.toml]
+command = "taplo"
+options = ["fmt"]
+includes = ["*.toml"]

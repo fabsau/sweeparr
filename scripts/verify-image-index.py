@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Validate the runnable index before a Sweeparr image can be published/promoted."""
+
 import argparse
 import json
 import sys
@@ -7,7 +8,9 @@ import sys
 
 def verify(index, version):
     manifests = index.get("manifests", [])
-    platforms = [(entry.get("platform", {}).get("os"), entry.get("platform", {}).get("architecture")) for entry in manifests]
+    platforms = [
+        (entry.get("platform", {}).get("os"), entry.get("platform", {}).get("architecture")) for entry in manifests
+    ]
     if sorted(platforms) != [("linux", "amd64"), ("linux", "arm64")]:
         raise ValueError(f"expected only linux/amd64 and linux/arm64; found {platforms}")
     for entry in manifests:

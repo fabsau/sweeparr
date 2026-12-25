@@ -1,0 +1,21 @@
+ignores:
+  - ".git/**"
+  - ".local/**"
+  - "web/node_modules/**"
+  - "web/dist/**"
+  - "web/test-results/**"
+  - "scripts/openapi/node_modules/**"
+
+config:
+  default: true
+  MD013: false # Long tables, URLs, and code blocks are normal in technical docs
+  MD022: false
+  MD024:
+    siblings_only: true
+  MD029: false
+  MD032: false
+  MD033: false # Allow GitHub alert / semantic HTML where needed
+  MD036: false
+  MD040: false
+  MD041: false
+  MD060: false # Compact markdown tables are fine

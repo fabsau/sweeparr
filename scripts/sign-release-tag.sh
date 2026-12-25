@@ -20,17 +20,24 @@ if [[ -n "${RELEASE_SIGNING_KEY:-}" && -n "${RELEASE_SIGNING_EMAIL:-}" ]]; then
   export GNUPGHOME
   GNUPGHOME=$(mktemp -d)
   chmod 700 "$GNUPGHOME"
-  cleanup() { gpgconf --homedir "$GNUPGHOME" --kill gpg-agent || true; rm -rf "$GNUPGHOME"; }
+  # shellcheck disable=SC2329
+  cleanup() {
+    gpgconf --homedir "$GNUPGHOME" --kill gpg-agent || true
+    rm -rf "$GNUPGHOME"
+  }
   trap cleanup EXIT
   printf '%s' "$RELEASE_SIGNING_KEY" | gpg --batch --import
   unset RELEASE_SIGNING_KEY
   fingerprint=$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "fpr" { print $10; exit }')
   [[ "$fingerprint" =~ ^[A-F0-9]{40,64}$ ]]
   export RELEASE_PASSPHRASE_FILE="$GNUPGHOME/passphrase"
-  (umask 077; printf '%s' "${RELEASE_SIGNING_PASSPHRASE:-}" > "$RELEASE_PASSPHRASE_FILE")
+  (
+    umask 077
+    printf '%s' "${RELEASE_SIGNING_PASSPHRASE:-}" >"$RELEASE_PASSPHRASE_FILE"
+  )
   unset RELEASE_SIGNING_PASSPHRASE
   wrapper="$GNUPGHOME/sign"
-  cat > "$wrapper" <<'GPG'
+  cat >"$wrapper" <<'GPG'
 #!/usr/bin/env bash
 exec gpg --batch --pinentry-mode loopback --passphrase-file "$RELEASE_PASSPHRASE_FILE" "$@"
 GPG
