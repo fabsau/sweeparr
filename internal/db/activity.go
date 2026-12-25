@@ -114,7 +114,7 @@ func activitySQL(serverID string, q ActivityQuery) (string, []any, string) {
 		clauses = append(clauses, "time>=?")
 		args = append(args, q.Since)
 	}
-	order := "CASE WHEN status='active' THEN 0 WHEN operation='upload' OR EXISTS(SELECT 1 FROM upload_jobs u WHERE u.item_key=operations.item_key AND u.kind='upload' AND u.status IN ('waiting_scan','retry')) THEN 1 WHEN priority>0 THEN 2 ELSE 3 END,CASE WHEN priority>0 THEN priority END,time DESC,id ASC"
+	order := "CASE WHEN status='active' THEN 0 WHEN operation='upload' THEN 1 WHEN priority>0 THEN 2 ELSE 3 END,CASE WHEN priority>0 THEN priority END,time DESC,id ASC"
 	if q.History {
 		order = "time DESC,id DESC"
 	}

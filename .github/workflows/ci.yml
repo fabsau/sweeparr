@@ -78,13 +78,18 @@ jobs:
       - name: Verify container index validation
         run: python3 -m unittest discover -s scripts/tests
 
-      - name: Go Vet & golangci-lint
+      - name: Go Vet
         run: go vet ./...
 
       - name: Run golangci-lint
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
         with:
           version: v2.16.0
+
+      - name: Install ffmpeg for media container tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
 
       - name: Install pinned rclone for local RC contract tests
         env:
