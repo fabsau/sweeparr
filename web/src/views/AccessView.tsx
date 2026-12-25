@@ -498,7 +498,7 @@ export function AccessView({
                                   title: "access.reset_mfa_title",
                                   text: "access.reset_mfa_msg",
                                   run: () =>
-                                    secureApi(endpoint + "/reset-auth", "POST", { mfa: true, passkeys: false }),
+                                    secureApi(`${endpoint}/reset-auth`, "POST", { mfa: true, passkeys: false }),
                                   done: "access.mfa_reset_done",
                                 },
                                 passkeys: {
@@ -506,28 +506,28 @@ export function AccessView({
                                   title: "access.reset_passkey_title",
                                   text: "access.reset_passkey_msg",
                                   run: () =>
-                                    secureApi(endpoint + "/reset-auth", "POST", { mfa: false, passkeys: true }),
+                                    secureApi(`${endpoint}/reset-auth`, "POST", { mfa: false, passkeys: true }),
                                   done: "access.passkey_reset_done",
                                 },
                                 oidc: {
                                   label: "access.revoke_oidc",
                                   title: "access.revoke_oidc_title",
                                   text: "access.revoke_oidc_msg",
-                                  run: () => secureApi(endpoint + "/revoke-oidc", "POST"),
+                                  run: () => secureApi(`${endpoint}/revoke-oidc`, "POST"),
                                   done: "access.oidc_revoked",
                                 },
                                 keys: {
                                   label: "access.revoke_user_keys",
                                   title: "access.revoke_user_keys_title",
                                   text: "access.revoke_user_keys_msg",
-                                  run: () => secureApi(endpoint + "/api-keys", "DELETE"),
+                                  run: () => secureApi(`${endpoint}/api-keys`, "DELETE"),
                                   done: "access.user_keys_revoked",
                                 },
                                 sessions: {
                                   label: "access.kill_sessions",
                                   title: "access.kill_sessions_title",
                                   text: "access.kill_sessions_msg",
-                                  run: () => secureApi(endpoint + "/kill-sessions", "POST"),
+                                  run: () => secureApi(`${endpoint}/kill-sessions`, "POST"),
                                   done: "access.sessions_killed",
                                 },
                                 delete: {

@@ -428,7 +428,7 @@ export function EngineOperations({
                     { label: t("evidence.checked"), value: fmtDateTime(plex.metadata_checked) },
                     {
                       label: t(plex.metadata_ok ? "evidence.verified" : "evidence.failed"),
-                      value: fmtNum(plex.metadata_latency_ms || 0) + " ms",
+                      value: `${fmtNum(plex.metadata_latency_ms || 0)} ms`,
                     },
                   ]}
                 />

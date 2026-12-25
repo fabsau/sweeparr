@@ -247,7 +247,7 @@ export function AuthGate({ status, onSuccess }: Props) {
               onChange={(event) => setRecoveryCode(event.target.value)}
             />
           </label>
-          <button className="btn btn-primary" disabled={busy}>
+          <button type="submit" className="btn btn-primary" disabled={busy}>
             {t("recovery.sign_in")}
           </button>
           <button

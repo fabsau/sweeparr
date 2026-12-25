@@ -6,7 +6,7 @@ const language =
 document.documentElement.lang = language;
 for (const node of document.querySelectorAll("[data-text]"))
   node.textContent = translations[language][node.dataset.text];
-document.title = translations[language].title + " · Sweeparr";
+document.title = `${translations[language].title} · Sweeparr`;
 let timer,
   controller,
   attempts = 0,

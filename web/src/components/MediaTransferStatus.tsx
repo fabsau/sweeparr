@@ -130,7 +130,7 @@ export function MediaTransferStatus({ state, serverId, itemKey, canScan, onChang
             {job.created_at ? (
               <div className="small muted">
                 {fmtDateTime(job.created_at)}
-                {job.finished_at ? " → " + fmtDateTime(job.finished_at) : ""}
+                {job.finished_at ? ` → ${fmtDateTime(job.finished_at)}` : ""}
               </div>
             ) : null}
             {job.account && (

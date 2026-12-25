@@ -951,12 +951,10 @@ function AppInner() {
               >
                 <UserIcon size={17} strokeWidth={1.6} aria-hidden="true" />
                 {(!sidebarCollapsed || mobileMenuOpen) && (
-                  <>
-                    <span className="sidebar-item-label">
-                      {authStatus.user.username}{" "}
-                      <span className="muted small">({t(`role.${authStatus.user.role}`)})</span>
-                    </span>
-                  </>
+                  <span className="sidebar-item-label">
+                    {authStatus.user.username}{" "}
+                    <span className="muted small">({t(`role.${authStatus.user.role}`)})</span>
+                  </span>
                 )}
               </a>
               <button

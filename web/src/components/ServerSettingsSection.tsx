@@ -402,7 +402,7 @@ export function LibrariesAndCapsCard({
           <h3>{t("settings.libs_caps")}</h3>
           <InfoPopover
             title={t("settings.libs_caps")}
-            text={t("settings.libs_caps.tip") + " " + t("settings.analysis_help")}
+            text={`${t("settings.libs_caps.tip")} ${t("settings.analysis_help")}`}
           />
         </div>
       </div>
@@ -455,7 +455,7 @@ export function LibrariesAndCapsCard({
                           {t(c.labelKey)}
                           <SelectMenu
                             compact
-                            ariaLabel={lib.title + " · " + t(c.labelKey)}
+                            ariaLabel={`${lib.title} · ${t(c.labelKey)}`}
                             value={
                               disabledOnServer || !activeCaps.includes(c.id)
                                 ? "off"
@@ -466,7 +466,7 @@ export function LibrariesAndCapsCard({
                             disabled={!canScan || !enabled || disabledOnServer}
                             options={["required", "optional", "off"].map((value) => ({
                               value,
-                              label: t("settings.analysis_" + value),
+                              label: t(`settings.analysis_${value}`),
                             }))}
                             onChange={(value) => setPolicy(lib, c.id, value)}
                           />
