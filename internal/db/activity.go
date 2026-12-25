@@ -49,6 +49,21 @@ type ActivityPage struct {
 	TotalPages int           `json:"total_pages"`
 }
 
+func isUnfilteredQueue(q ActivityQuery) bool {
+	return !q.History && q.ItemKey == "" && q.Search == "" && q.Title == "" && q.Actor == "" &&
+		q.Status == "" && q.Operation == "" && q.Library == "" && q.Capability == "" && q.Since == 0 && len(q.Libraries) == 0
+}
+
+func unfilteredQueueSQL(serverID, activeItem, analysis, transfer string, need int) (string, []any, string) {
+	// Pre-limit each branch to page*pageSize before UNION ALL so large catalogs
+	// never materialize and sort tens of thousands of rows just to serve 50.
+	limitedAnalysis := `SELECT * FROM (SELECT * FROM (` + analysis + `) ORDER BY CASE WHEN status='active' THEN 0 WHEN priority>0 THEN 1 ELSE 2 END, CASE WHEN priority>0 THEN priority END, time DESC, id ASC LIMIT ?)`
+	limitedTransfer := `SELECT * FROM (` + transfer + ` ORDER BY CASE WHEN status='uploading' THEN 0 WHEN kind='upload' THEN 1 ELSE 2 END, CASE WHEN finished_at>0 THEN finished_at ELSE created_at END DESC, id ASC LIMIT ?)`
+	base := "WITH operations AS (" + limitedAnalysis + " UNION ALL " + limitedTransfer + ") "
+	order := "CASE WHEN status='active' THEN 0 WHEN operation='upload' THEN 1 WHEN priority>0 THEN 2 ELSE 3 END,CASE WHEN priority>0 THEN priority END,time DESC,id ASC"
+	return base + "SELECT * FROM operations", []any{activeItem, serverID, need, serverID, need}, order
+}
+
 // UNION before filtering, sorting and pagination keeps both operation types in
 // one dataset. No preview limits or client-side merging can hide matching rows.
 func activitySQL(serverID string, q ActivityQuery) (string, []any, string) {
@@ -71,6 +86,9 @@ func activitySQL(serverID string, q ActivityQuery) (string, []any, string) {
  bytes,CASE WHEN finished_at>0 THEN finished_at ELSE created_at END,next_at,0,0,'system','[]',
  CASE WHEN status='waiting_scan' THEN COALESCE((SELECT missing_json FROM items i WHERE i.server_id=upload_jobs.server_id AND i.item_key=upload_jobs.item_key),'[]') ELSE '[]' END,(scan_verified=1 AND status IN ('retry','failed'))
  FROM upload_jobs WHERE server_id=? AND ` + transferWhere
+	if isUnfilteredQueue(q) && q.Sort == "" && q.Page > 0 && q.PageSize > 0 {
+		return unfilteredQueueSQL(serverID, q.ActiveItem, analysis, transfer, q.Page*q.PageSize)
+	}
 	base := "WITH operations AS (" + analysis + " UNION ALL " + transfer + ") "
 	clauses := []string{"1=1"}
 	args := []any{serverID, serverID}
@@ -150,9 +168,7 @@ func (d *DB) ActivityPage(ctx context.Context, serverID string, q ActivityQuery)
 	q.Page, q.PageSize = clampPagination(q.Page, q.PageSize)
 	query, args, order := activitySQL(serverID, q)
 	var count int
-	unfilteredQueue := !q.History && q.ItemKey == "" && q.Search == "" && q.Title == "" && q.Actor == "" &&
-		q.Status == "" && q.Operation == "" && q.Library == "" && q.Capability == "" && q.Since == 0 && len(q.Libraries) == 0
-	if unfilteredQueue {
+	if isUnfilteredQueue(q) {
 		// Fast indexed count avoids materializing tens of thousands of CTE rows just to count.
 		var itemCount, transferCount int
 		if err := d.sql.QueryRowContext(ctx, `SELECT COUNT(*) FROM items WHERE server_id=? AND skipped=0 AND (status IN ('pending','retry','scanning','active') OR priority_pos>0)`, serverID).Scan(&itemCount); err != nil {

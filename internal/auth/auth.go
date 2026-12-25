@@ -140,7 +140,7 @@ func (s *Service) SetupAdmin(username, password, displayName string, ip ...strin
 	if err := ValidatePasswordStrength(password, username); err != nil {
 		return nil, "", err
 	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), 12)
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), passwordBcryptCost())
 	if err != nil {
 		return nil, "", err
 	}
@@ -222,7 +222,7 @@ func (s *Service) CreateUser(username, password, displayName, email, role string
 	}
 	canKeys = canKeys || role == RoleAdmin
 
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), 12)
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), passwordBcryptCost())
 	if err != nil {
 		return nil, err
 	}
@@ -305,7 +305,7 @@ func (s *Service) ChangePassword(userID, newPassword string, r *http.Request) er
 		return err
 	}
 
-	hash, err := bcrypt.GenerateFromPassword([]byte(newPassword), 12)
+	hash, err := bcrypt.GenerateFromPassword([]byte(newPassword), passwordBcryptCost())
 	if err != nil {
 		return err
 	}
@@ -854,7 +854,7 @@ func (s *Service) AdminSetPassword(userID, newPassword string, mustChange bool) 
 	if err := ValidatePasswordStrength(newPassword, u.Username); err != nil {
 		return err
 	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(newPassword), 12)
+	hash, err := bcrypt.GenerateFromPassword([]byte(newPassword), passwordBcryptCost())
 	if err != nil {
 		return err
 	}
