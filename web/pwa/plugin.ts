@@ -2,11 +2,11 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { Plugin } from "vite";
-import { en } from "../src/locales/en";
-import { de } from "../src/locales/de";
-import { fr } from "../src/locales/fr";
-import { it } from "../src/locales/it";
-import { es } from "../src/locales/es";
+import { en } from "../src/locales/en.ts";
+import { de } from "../src/locales/de.ts";
+import { fr } from "../src/locales/fr.ts";
+import { it } from "../src/locales/it.ts";
+import { es } from "../src/locales/es.ts";
 
 export function pwaAssets(): Plugin {
   return {

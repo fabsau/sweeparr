@@ -1,6 +1,6 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
-import { pwaAssets } from "./pwa/plugin";
+import { pwaAssets } from "./pwa/plugin.ts";
 
 export default defineConfig({
   plugins: [react(), pwaAssets()],

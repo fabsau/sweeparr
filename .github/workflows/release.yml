@@ -130,7 +130,7 @@ jobs:
             org.opencontainers.image.licenses=MIT
             org.opencontainers.image.version=${{ needs.plan.outputs.version }}
             org.opencontainers.image.title=Sweeparr
-            org.opencontainers.image.description=Sweeparr: self-hosted Plex media analysis, Sonarr/Radarr/Lidarr webhooks, and verified rclone uploads. Configure scanning, transfer policies, access and activity in one local web interface. Documentation and container setup: https://github.com/fabsau/sweeparr#readme
+            org.opencontainers.image.description=Self-hosted Plex media scanner, Sonarr/Radarr/Lidarr webhook coordinator, and verified rclone uploader.
             io.github.fabsau.sweeparr.channel=${{ needs.plan.outputs.channel }}
             ${{ needs.plan.outputs.channel == 'nightly' && 'io.github.fabsau.sweeparr.nightly=true' || '' }}
           annotations: |
@@ -140,7 +140,7 @@ jobs:
             org.opencontainers.image.licenses=MIT
             org.opencontainers.image.version=${{ needs.plan.outputs.version }}
             org.opencontainers.image.title=Sweeparr
-            org.opencontainers.image.description=Sweeparr: self-hosted Plex media analysis, Sonarr/Radarr/Lidarr webhooks, and verified rclone uploads. Configure scanning, transfer policies, access and activity in one local web interface. Documentation and container setup: https://github.com/fabsau/sweeparr#readme
+            org.opencontainers.image.description=Self-hosted Plex media scanner, Sonarr/Radarr/Lidarr webhook coordinator, and verified rclone uploader.
 
       - name: Build local image for Trivy vulnerability scan
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -156,6 +156,8 @@ jobs:
       - name: Scan image with Trivy
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
+          # renovate: datasource=github-releases depName=aquasecurity/trivy
+          version: v0.77.0
           image-ref: sweeparr:scan
           format: sarif
           output: trivy-image.sarif
