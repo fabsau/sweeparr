@@ -81,10 +81,23 @@ jobs:
       - name: Go Vet
         run: go vet ./...
 
-      - name: Run golangci-lint
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
-        with:
-          version: v2.16.0
+      - name: Run pinned golangci-lint
+        env:
+          # renovate: datasource=github-releases depName=golangci/golangci-lint extractVersion=^v(?<version>.+)$
+          GOLANGCI_LINT_VERSION: 2.16.0
+          GOLANGCI_LINT_SHA256: 9bb2f6f4a1d527a30f4dbf185efcb6435e86578f3bef62eb0a476467ca15e758
+        run: |
+          set -euo pipefail
+          archive="golangci-lint-${GOLANGCI_LINT_VERSION}-linux-amd64.tar.gz"
+          directory="${RUNNER_TEMP}/golangci-lint"
+          mkdir -p "$directory"
+          cd "$directory"
+          curl --fail --silent --show-error --location --retry 3 --max-time 120 \
+            "https://github.com/golangci/golangci-lint/releases/download/v${GOLANGCI_LINT_VERSION}/${archive}" -o "$archive"
+          printf '%s  %s\n' "$GOLANGCI_LINT_SHA256" "$archive" | sha256sum --check
+          tar -xzf "$archive"
+          cd "$GITHUB_WORKSPACE"
+          "${directory}/golangci-lint-${GOLANGCI_LINT_VERSION}-linux-amd64/golangci-lint" run
 
       - name: Install ffmpeg for media container tests
         run: |
