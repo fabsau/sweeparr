@@ -111,15 +111,15 @@ input[type="number"] {
   opacity: 0.35;
   cursor: not-allowed;
 }
-.stepper-input {
+.number-stepper .stepper-input.stepper-input.stepper-input {
   flex: 1;
   min-width: 0;
-  border: none !important;
-  background: transparent !important;
+  border: none;
+  background: transparent;
   text-align: center;
   font-family: var(--mono);
   font-weight: 500;
-  padding: 6px 8px !important;
+  padding: 6px 8px;
 }
 
 /* Click-Triggered Info Popover */
@@ -552,6 +552,18 @@ tr.drop-after td,
 .priority-row.drop-after {
   box-shadow: inset 0 -2px 0 0 var(--accent);
 }
+/* A status and its explanation are one unbreakable table control. */
+.operation-status-detail {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+.operation-status-detail > * {
+  flex-shrink: 0;
+}
+
 tr[draggable="true"] td * {
   pointer-events: none;
 }
@@ -623,13 +635,13 @@ tr.selectable-row:focus-visible {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
+  :root:not(#_) *,
+  :root:not(#_) *::before,
+  :root:not(#_) *::after {
+    animation-duration: 0.01ms;
+    animation-iteration-count: 1;
+    transition-duration: 0.01ms;
+    scroll-behavior: auto;
   }
 }
 
@@ -759,17 +771,6 @@ tr.selectable-row:focus-visible {
   min-width: 0;
 }
 
-/* A status and its explanation are one unbreakable table control. */
-.operation-status-detail {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: nowrap;
-  white-space: nowrap;
-}
-.operation-status-detail > * {
-  flex-shrink: 0;
-}
 .tab-btn > svg {
   flex-shrink: 0;
 }

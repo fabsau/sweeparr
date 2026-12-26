@@ -137,15 +137,6 @@
   background: var(--surface-2);
   border-color: rgba(15, 23, 42, 0.32);
 }
-[data-theme="light"] .btn-ghost {
-  background: transparent;
-  border-color: var(--border);
-  box-shadow: none;
-}
-[data-theme="light"] .btn-ghost:hover:not(:disabled) {
-  background: var(--surface-2);
-  border-color: var(--border-strong);
-}
 [data-theme="light"] .btn-primary {
   background: var(--accent);
   color: var(--accent-on);
@@ -155,16 +146,6 @@
 [data-theme="light"] .btn-primary:hover:not(:disabled) {
   background: var(--accent-hover);
   border-color: var(--accent-hover);
-}
-[data-theme="light"] .btn-danger {
-  background: var(--rose-soft);
-  color: var(--rose);
-  border-color: var(--rose-border);
-  box-shadow: none;
-}
-[data-theme="light"] .btn-danger:hover:not(:disabled) {
-  background: rgba(185, 28, 28, 0.16);
-  border-color: var(--rose);
 }
 .btn-blue {
   background: var(--cyan-soft);
@@ -185,6 +166,16 @@
   color: var(--rose);
   border-color: var(--rose-border);
 }
+[data-theme="light"] .btn-danger {
+  background: var(--rose-soft);
+  color: var(--rose);
+  border-color: var(--rose-border);
+  box-shadow: none;
+}
+[data-theme="light"] .btn-danger:hover:not(:disabled) {
+  background: rgba(185, 28, 28, 0.16);
+  border-color: var(--rose);
+}
 .btn-ghost {
   background: transparent;
   border-color: var(--border);
@@ -193,6 +184,15 @@
 .btn-ghost:hover:not(:disabled) {
   background: var(--surface-2);
   color: var(--text);
+}
+[data-theme="light"] .btn-ghost {
+  background: transparent;
+  border-color: var(--border);
+  box-shadow: none;
+}
+[data-theme="light"] .btn-ghost:hover:not(:disabled) {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
 }
 .btn-sm {
   min-height: 32px;
@@ -416,6 +416,12 @@ textarea:focus {
 .table-columns-menu {
   right: auto;
 }
+.dropdown-title {
+  padding: 4px 8px;
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 500;
+}
 .table-columns-menu .dropdown-title {
   flex: none;
 }
@@ -530,12 +536,6 @@ textarea:focus {
   .data-table td {
     padding: 6px;
   }
-}
-.dropdown-title {
-  padding: 4px 8px;
-  font-size: 12px;
-  color: var(--muted);
-  font-weight: 500;
 }
 .dropdown-item {
   text-align: left;
@@ -676,13 +676,6 @@ textarea:focus {
   border-color: var(--border);
   opacity: 0.88;
 }
-[data-theme="light"] .ro-info-card,
-[data-theme="light"] .priority-row,
-[data-theme="light"] .queue-row,
-[data-theme="light"] .engine-subbox {
-  background: var(--surface-subtle);
-  border-color: var(--border);
-}
 .media-table th,
 .media-table td {
   padding: 10px 12px;
@@ -705,8 +698,8 @@ textarea:focus {
 .media-table tbody tr.selectable-row:hover {
   background: var(--surface-2);
 }
-.media-table tbody tr.row-selected {
-  background: var(--accent-soft) !important;
+.media-table tbody tr.selectable-row.row-selected {
+  background: var(--accent-soft);
   box-shadow: inset 3px 0 0 var(--accent);
 }
 .media-table tbody tr.row-selected .row-title-cell .strong {
@@ -779,15 +772,15 @@ textarea:focus {
   border-left: 1px solid var(--border);
   border-right: 1px solid var(--border);
 }
-.page-jump-input {
+.page-stepper-form input.page-jump-input.page-jump-input {
   width: 48px;
-  min-height: 28px !important;
-  padding: 2px 4px !important;
+  min-height: 28px;
+  padding: 2px 4px;
   text-align: center;
   font-family: var(--mono);
   font-weight: 500;
-  border: none !important;
-  background: transparent !important;
+  border: none;
+  background: transparent;
 }
 
 /* Subpage Cards & Settings */
@@ -838,6 +831,15 @@ textarea:focus {
   gap: 8px;
   min-width: 0;
 }
+.section-head-btn {
+  cursor: pointer;
+  background: none;
+  border: 0;
+  width: 100%;
+  text-align: left;
+  padding: 0;
+  color: inherit;
+}
 .ro-info-card {
   display: flex;
   flex-direction: column;
@@ -872,6 +874,13 @@ textarea:focus {
   background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
+}
+[data-theme="light"] .ro-info-card,
+[data-theme="light"] .priority-row,
+[data-theme="light"] .queue-row,
+[data-theme="light"] .engine-subbox {
+  background: var(--surface-subtle);
+  border-color: var(--border);
 }
 .log-row {
   padding: 8px 12px;

@@ -330,13 +330,12 @@ export function SettingsView({
             </div>
             <div className="field" style={{ marginTop: 4 }}>
               {labelWithTip(t("settings.accent_color"), t("settings.accent_color.tip"))}
-              <div className="accent-swatch-row" role="radiogroup" aria-label={t("settings.accent_color")}>
+              <div className="accent-swatch-row">
                 {ACCENT_OPTIONS.map((opt) => (
                   <button
                     key={opt.id}
                     type="button"
-                    role="radio"
-                    aria-checked={accentColor === opt.id}
+                    aria-pressed={accentColor === opt.id}
                     className={`accent-swatch-btn ${accentColor === opt.id ? "active" : ""}`}
                     onClick={() => onAccentColorChange(opt.id)}
                   >

@@ -2,7 +2,7 @@ import { RecoveryCodesCard, useRecoveryCodes } from "../components/RecoveryCodes
 import { LoadingState } from "../components/LoadingState";
 import { ModalShell } from "../components/Modals";
 import type React from "react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { startRegistration } from "@simplewebauthn/browser";
 import { QRCodeSVG } from "qrcode.react";
@@ -46,6 +46,7 @@ export function AccountView({
   const profileDirty =
     username !== user.username || displayName !== (user.display_name || "") || email !== (user.email || "");
   useEffect(() => {
+    void user.id;
     setUsername(user.username);
     setDisplayName(user.display_name || "");
     setEmail(user.email || "");
@@ -108,25 +109,29 @@ export function AccountView({
     setLoadError("");
   }
 
+  const accountRefs = useRef({ load, recoveryStatus: recovery.status, toast, t, onUserRefresh });
+  accountRefs.current = { load, recoveryStatus: recovery.status, toast, t, onUserRefresh };
   useEffect(() => {
-    void recovery.status().catch(() => undefined);
-    void load().catch((error: Error) => setLoadError(error.message));
+    void user.id;
+    void accountRefs.current.recoveryStatus().catch(() => undefined);
+    void accountRefs.current.load().catch((error: Error) => setLoadError(error.message));
   }, [user.id]);
 
   useEffect(() => {
+    const { toast: showToast, t: translate, onUserRefresh: refreshUser } = accountRefs.current;
     const params = new URLSearchParams(window.location.search);
     if (params.get("oidc_account_match") === "1") {
-      toast(t("auth.oidc_account_match"), "info");
+      showToast(translate("auth.oidc_account_match"), "info");
       window.history.replaceState({}, "", window.location.pathname);
     } else if (params.get("security_verified") === "1") {
-      toast(t("auth.identity_verified"), "success");
+      showToast(translate("auth.identity_verified"), "success");
       window.history.replaceState({}, "", window.location.pathname);
     } else if (params.get("oidc_linked") === "1") {
-      toast(t("account.oidc_linked_ok"));
-      void onUserRefresh();
+      showToast(translate("account.oidc_linked_ok"));
+      void refreshUser();
       window.history.replaceState({}, "", window.location.pathname);
     } else if (params.get("oidc_error")) {
-      toast(params.get("oidc_error") || "OIDC link failed");
+      showToast(params.get("oidc_error") || "OIDC link failed");
       window.history.replaceState({}, "", window.location.pathname);
     }
   }, []);
@@ -324,7 +329,6 @@ export function AccountView({
                 minLength={10}
                 maxLength={72}
                 required
-                autoFocus
               />
             </label>
             <label className="field">

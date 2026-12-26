@@ -16,7 +16,6 @@ import { DataTableHead, TableTools, sortBy, useTableLayout } from "../components
 import { InfoPopover, SelectMenu } from "../components/Controls";
 import type { ServerSummary } from "../types";
 import { useLocaleFormat } from "../utils/format";
-
 interface OpenAPIOp {
   summary?: string;
   description?: string;
@@ -389,9 +388,10 @@ export function ApiDocsView({ serverId = "", servers = [] }: { serverId?: string
             const sampleCurl = `curl -X ${ep.method} "${baseUrl}${resolved}" \\\n  -H "X-Api-Key: $SWEEPARR_API_KEY"`;
             return (
               <div key={ep.id} className="ro-info-card" style={{ gap: 8 }}>
-                <div
-                  className="section-head-row"
-                  style={{ cursor: "pointer" }}
+                <button
+                  type="button"
+                  className="section-head-row section-head-btn"
+                  aria-expanded={isOpen}
                   onClick={() => setExpanded((prev) => ({ ...prev, [ep.id]: !prev[ep.id] }))}
                 >
                   <div className="action-group" style={{ gap: 8 }}>
@@ -409,7 +409,7 @@ export function ApiDocsView({ serverId = "", servers = [] }: { serverId?: string
                     <code className="mono strong">{resolved}</code>
                   </div>
                   <span className="small muted">{ep.summary}</span>
-                </div>
+                </button>
                 {isOpen && (
                   <div
                     style={{

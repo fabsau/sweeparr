@@ -211,10 +211,9 @@ export function MediaServersCard({
       </div>
 
       {panel && (
-        <div
+        <section
           className="engine-subbox"
           style={{ marginTop: 8, gap: 8, borderColor: "var(--border-strong)" }}
-          role="region"
           aria-label="Server diagnostics"
         >
           <div className="section-head-row">
@@ -290,7 +289,7 @@ export function MediaServersCard({
                 ))}
               </div>
             ))}
-        </div>
+        </section>
       )}
       {addButton && <div className="modal-actions">{addButton}</div>}
     </div>
@@ -316,7 +315,10 @@ export function LibrariesAndCapsCard({
     cfg.library_priority,
     libraries.map((lib) => lib.title),
   );
-  const orderedLibs = names.map((name) => libraries.find((lib) => lib.title === name)!);
+  const orderedLibs = names.flatMap((name) => {
+    const lib = libraries.find((item) => item.title === name);
+    return lib ? [lib] : [];
+  });
   const reorder = useRowReorder(names, canScan, reorderLib);
   const canDrag = reorder.canDrag;
 

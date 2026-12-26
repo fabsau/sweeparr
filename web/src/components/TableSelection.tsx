@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
 import { serverApi } from "../api";
@@ -43,20 +43,22 @@ export function useTableSelection<T extends { id: string }>({
   const anchor = useRef<string | null>(null);
   const revision = useRef(0);
 
-  function clear() {
+  const clear = useCallback(() => {
     revision.current++;
     anchor.current = null;
     setSelected(new Map());
     setMatchingLoaded(false);
     setLoading(false);
-  }
+  }, []);
 
   useEffect(() => {
+    void scope;
+    void enabled;
     clear();
     return () => {
       revision.current++;
     };
-  }, [scope, enabled]);
+  }, [scope, enabled, clear]);
 
   function change(row: T, checked: boolean, range: boolean) {
     if (!enabled) return;
@@ -124,7 +126,9 @@ export function useTableSelection<T extends { id: string }>({
       onClick: (event: React.MouseEvent<HTMLTableRowElement>) => {
         if (
           event.target instanceof Element &&
-          event.target.closest("button,a,input,label,select,textarea,[role=button]")
+          event.target.closest(
+            "button,a,input,label,select,textarea,[role=button],.table-select-cell,.table-action-cell",
+          )
         )
           return;
         if (event.shiftKey) window.getSelection()?.removeAllRanges();
@@ -141,7 +145,7 @@ export function useTableSelection<T extends { id: string }>({
   function cell(row: T, label: string) {
     return (
       enabled && (
-        <td key="select" className="table-select-cell" onClick={(event) => event.stopPropagation()}>
+        <td key="select" className="table-select-cell">
           <Checkbox
             checked={selected.has(row.id)}
             ariaLabel={label}
@@ -172,7 +176,7 @@ export function TableSelectionBar({
   if (!count) return null;
   const label = t("explorer.selected_count", { count: fmtNum(count) });
   return (
-    <div className="priority-row table-selection-bar" role="region" aria-label={label}>
+    <section className="priority-row table-selection-bar" aria-label={label}>
       <span className="mono small">
         {label}
         {allMatching ? ` (${t("filter.all")})` : ""}
@@ -184,7 +188,7 @@ export function TableSelectionBar({
           <span>{t("explorer.clear_selection")}</span>
         </button>
       </div>
-    </div>
+    </section>
   );
 }
 

@@ -30,6 +30,7 @@ export function TransferAccounts({ serverId, revision }: { serverId: string; rev
     }
   }, [serverId]);
   useEffect(() => {
+    void revision;
     void load();
   }, [load, revision]);
   const pool = result?.pools?.find((entry) => entry.id === selected) || result?.pools?.[0];
@@ -104,7 +105,7 @@ export function TransferAccounts({ serverId, revision }: { serverId: string; rev
               </button>
             </div>
           )}
-          <div className="account-status-list" aria-label={t("transfers.accounts")}>
+          <section className="account-status-list" aria-label={t("transfers.accounts")}>
             {(pool.accounts || []).map((account) => {
               const blocked = account.blocked_until > Date.now() / 1000;
               return (
@@ -140,7 +141,7 @@ export function TransferAccounts({ serverId, revision }: { serverId: string; rev
                 </div>
               );
             })}
-          </div>
+          </section>
         </>
       )}
     </section>

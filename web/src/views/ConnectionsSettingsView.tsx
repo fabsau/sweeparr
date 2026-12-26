@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useNestedStableList, useStableList } from "../utils/listKeys";
 import { CheckCircle2, FolderSearch, PlugZap, Plus, Save, Trash2 } from "lucide-react";
 import { api, serverApi } from "../api";
 import { AddPlexServer } from "../components/AddPlexServer";
@@ -105,8 +106,12 @@ export function ConnectionsSettingsView({
   const [deleting, setDeleting] = useState(false);
 
   const [loadedServer, setLoadedServer] = useState("");
-
+  const stableArrInstances = useStableList(arrInstances);
+  const nestedArrMappings = useNestedStableList();
+  const stableDlDraft = useStableList(dlDraft);
+  const stablePathMappings = useStableList(pathMappings);
   useEffect(() => {
+    void serverId;
     setPathMappings(status?.config.path_mappings || []);
     setSavedPathMappings(status?.config.path_mappings || []);
   }, [serverId, status?.config.path_mappings]);
@@ -426,8 +431,8 @@ export function ConnectionsSettingsView({
 
           {arrInstances.length === 0 && <p className="muted small">{t("connections.no_arr_instances")}</p>}
 
-          {arrInstances.map((inst, idx) => (
-            <div key={idx} className="ro-info-card form-section">
+          {stableArrInstances.map(({ item: inst, index: idx, key }) => (
+            <div key={key} className="ro-info-card form-section">
               <div className="field-grid">
                 <label className="field">
                   <span>{t("arr.settings.instance_name")}</span>
@@ -523,8 +528,8 @@ export function ConnectionsSettingsView({
                   <span className="small strong">{t("arr.settings.path_mappings")}</span>
                   <InfoPopover text={t("arr.settings.path_mappings_help")} />
                 </div>
-                {(inst.path_mappings || []).map((pm, pmIdx) => (
-                  <div key={pmIdx} className="action-group" style={{ gap: 8, marginBottom: 6, flexWrap: "nowrap" }}>
+                {nestedArrMappings(key, inst.path_mappings || []).map(({ item: pm, index: pmIdx, key: pmKey }) => (
+                  <div key={pmKey} className="action-group" style={{ gap: 8, marginBottom: 6, flexWrap: "nowrap" }}>
                     <input
                       style={{ flex: 1 }}
                       value={pm.remote}
@@ -656,8 +661,8 @@ export function ConnectionsSettingsView({
 
           {dlDraft.length === 0 && <p className="muted small">{t("connections.no_download_clients")}</p>}
 
-          {dlDraft.map((client, idx) => (
-            <div key={idx} className="ro-info-card form-section">
+          {stableDlDraft.map(({ item: client, index: idx, key }) => (
+            <div key={key} className="ro-info-card form-section">
               <div className="field-grid">
                 <label className="field">
                   <span>{t("arr.settings.instance_name")}</span>
@@ -808,8 +813,8 @@ export function ConnectionsSettingsView({
           {pathMappings.length === 0 ? (
             <div className="small muted">{t("settings.no_path_mappings")}</div>
           ) : (
-            pathMappings.map((m, idx) => (
-              <div key={idx} className="action-group" style={{ gap: 8, flexWrap: "nowrap" }}>
+            stablePathMappings.map(({ item: m, index: idx, key }) => (
+              <div key={key} className="action-group" style={{ gap: 8, flexWrap: "nowrap" }}>
                 <input
                   style={{ flex: 1 }}
                   placeholder={t("settings.remote_path_placeholder")}

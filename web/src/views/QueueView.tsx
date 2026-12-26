@@ -2,7 +2,7 @@ import { LoadingState } from "../components/LoadingState";
 import { SectionHeader } from "../components/SectionHeader";
 import { IncomingOperations } from "../components/IncomingOperations";
 import { useTablePreference } from "../utils/tablePreferences";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, RefreshCw, ShieldCheck, Trash2, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { formatItemTitle, serverApi, serverPath, useDebouncedValue } from "../api";
@@ -70,6 +70,8 @@ function ActivityRecords({
   );
   const endpoint = logs ? "/events" : "/blocklist";
   useEffect(() => {
+    void version;
+    void revision;
     let live = true;
     void serverApi<{ items?: MediaItem[]; events?: EventRow[]; total: number }>(
       serverId,
@@ -493,13 +495,18 @@ export function QueueView({
   const { fmtNum } = useLocaleFormat();
   const [counts, setCounts] = useState<Record<ActivityTab, number> | null>(null);
   const [revision, setRevision] = useState(0);
+  const toastRef = useRef(toast);
+  toastRef.current = toast;
   useEffect(() => {
+    void catalogVersion;
+    void revision;
+    void activeTab;
     let live = true;
     void serverApi<Record<ActivityTab, number>>(serverId, "/activity/counts")
       .then((result) => {
         if (live) setCounts(result);
       })
-      .catch((reason) => toast((reason as Error).message));
+      .catch((reason) => toastRef.current((reason as Error).message));
     return () => {
       live = false;
     };

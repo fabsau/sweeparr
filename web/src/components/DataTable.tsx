@@ -169,7 +169,10 @@ export function useTableLayout(key: string, columns: readonly TableColumn[]) {
   const available = columns.map((col) => col.id);
   const order = [...new Set([...(prefs.order ?? []), ...available])].filter((id) => available.includes(id));
   const byID = new Map(columns.map((col) => [col.id, col]));
-  const ordered = order.map((id) => byID.get(id)!);
+  const ordered = order.flatMap((id) => {
+    const col = byID.get(id);
+    return col ? [col] : [];
+  });
   const defaults = ordered
     .filter((col) => !col.hidden && (!tablet || col.tablet || col.mobile) && (!mobile || col.mobile))
     .map((col) => col.id);
@@ -210,7 +213,7 @@ type TableLayout = ReturnType<typeof useTableLayout>;
 function TableColumnMenu({ layout }: { layout: TableLayout }) {
   const { t } = useTranslation();
   const [style, setStyle] = useState<CSSProperties | null>(null);
-  const panel = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const id = `${layout.key}-columns`;
   usePopupExit(Boolean(style), panel);
@@ -271,11 +274,10 @@ function TableColumnMenu({ layout }: { layout: TableLayout }) {
       </button>
       {style &&
         createPortal(
-          <div
+          <section
             ref={panel}
             className="dropdown-menu table-columns-menu"
             id={id}
-            role="group"
             style={style}
             aria-label={t("table.columns")}
           >
@@ -316,7 +318,7 @@ function TableColumnMenu({ layout }: { layout: TableLayout }) {
             <button type="button" className="dropdown-item" onClick={layout.reset}>
               {t("table.columns_reset")}
             </button>
-          </div>,
+          </section>,
           document.body,
         )}
     </div>
@@ -350,7 +352,10 @@ function ColumnTextFilter({
       if (!panel.current?.contains(target) && !anchor.current?.contains(target)) setStyle(null);
     }
     function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") close();
+      if (event.key === "Escape") {
+        setStyle(null);
+        anchor.current?.focus();
+      }
     }
     const onResize = () => setStyle(null);
     document.addEventListener("pointerdown", onClick);
@@ -508,10 +513,13 @@ export function DataTableHead({
               >
                 <div className="data-table-heading">
                   {layout.canDrag && (
-                    <span
+                    <button
+                      type="button"
                       className="table-drag-handle"
+                      aria-label={t("table.drag_column", { column: col.label })}
                       title={t("table.drag_column", { column: col.label })}
                       draggable
+                      style={{ background: "none", border: 0, padding: 0 }}
                       onDragStart={(e) => {
                         e.dataTransfer.setData("text/plain", col.id);
                         e.dataTransfer.effectAllowed = "move";
@@ -520,7 +528,7 @@ export function DataTableHead({
                       onDragEnd={resetDrag}
                     >
                       <GripVertical size={13} className="muted" aria-hidden="true" />
-                    </span>
+                    </button>
                   )}
                   {col.header ??
                     (col.sort ? (

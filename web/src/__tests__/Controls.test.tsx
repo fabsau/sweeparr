@@ -84,7 +84,9 @@ describe("Controls UI components", () => {
     render(<SelectableTable rows={rows} />);
     const click = (id: string, shiftKey = false) => {
       const box = screen.getByRole("checkbox", { name: id });
-      fireEvent.click(box.parentElement!.querySelector(".custom-check-box")!, { shiftKey });
+      const visual = box.parentElement?.querySelector(".custom-check-box");
+      if (!visual) throw new Error(`missing custom checkbox for ${id}`);
+      fireEvent.click(visual, { shiftKey });
     };
     click("e");
     click("a", true);

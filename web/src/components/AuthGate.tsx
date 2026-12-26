@@ -271,7 +271,7 @@ export function AuthGate({ status, onSuccess }: Props) {
     if (setupStep === 2) {
       return (
         <main className="auth-shell">
-          <div className="auth-card" aria-label={t("auth.setup_security_title")}>
+          <section className="auth-card" aria-label={t("auth.setup_security_title")}>
             <div className="auth-head">
               <Fingerprint size={28} color="#e5a00d" aria-hidden="true" />
               <div>
@@ -303,7 +303,7 @@ export function AuthGate({ status, onSuccess }: Props) {
             <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void finishSetupStep2()}>
               {setupPasskeyAdded || setupTOTPAdded ? t("confirm.confirm_btn") : t("auth.setup_skip_btn")}
             </button>
-          </div>
+          </section>
         </main>
       );
     }
@@ -332,7 +332,6 @@ export function AuthGate({ status, onSuccess }: Props) {
               required
               minLength={2}
               maxLength={64}
-              autoFocus
             />
           </label>
           <label className="field">
@@ -395,7 +394,6 @@ export function AuthGate({ status, onSuccess }: Props) {
                   inputMode="numeric"
                   maxLength={6}
                   required
-                  autoFocus
                 />
               </label>
               <button type="submit" className="btn btn-primary" disabled={busy}>
@@ -497,7 +495,6 @@ export function AuthGate({ status, onSuccess }: Props) {
               onChange={(e) => setUsername(stripControlChars(e.target.value, 64))}
               maxLength={64}
               required={status.authentication_policy?.password_login_enabled !== false}
-              autoFocus
               placeholder={
                 status.authentication_policy?.password_login_enabled === false ? t("auth.optional") : undefined
               }

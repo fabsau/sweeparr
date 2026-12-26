@@ -17,12 +17,15 @@ type ReleaseNotesEntry = {
 };
 
 function inlineNotes(text: string): ReactNode[] {
-  return text.split(/(\[[^\]\n]+\]\([^)\n]+\)|\*\*[^*]+\*\*|`[^`]+`|https:\/\/[^\s)]+)/g).map((part, i) => {
+  let offset = 0;
+  return text.split(/(\[[^\]\n]+\]\([^)\n]+\)|\*\*[^*]+\*\*|`[^`]+`|https:\/\/[^\s)]+)/g).map((part) => {
+    const key = `${offset}:${part}`;
+    offset += part.length;
     const link = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(part);
     if (link) {
       const url = safeExternalURL(link[2]);
       return url ? (
-        <a key={i} href={url} target="_blank" rel="noopener noreferrer">
+        <a key={key} href={url} target="_blank" rel="noopener noreferrer">
           {link[1]}
         </a>
       ) : (
@@ -34,13 +37,13 @@ function inlineNotes(text: string): ReactNode[] {
       const pull = /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/(\d+)$/.exec(part);
       if (url)
         return (
-          <a key={i} href={url} target="_blank" rel="noopener noreferrer">
+          <a key={key} href={url} target="_blank" rel="noopener noreferrer">
             {pull ? `#${pull[1]}` : part}
           </a>
         );
     }
-    if (part.startsWith("**") && part.endsWith("**")) return <strong key={i}>{part.slice(2, -2)}</strong>;
-    if (part.startsWith("`") && part.endsWith("`")) return <code key={i}>{part.slice(1, -1)}</code>;
+    if (part.startsWith("**") && part.endsWith("**")) return <strong key={key}>{part.slice(2, -2)}</strong>;
+    if (part.startsWith("`") && part.endsWith("`")) return <code key={key}>{part.slice(1, -1)}</code>;
     return part;
   });
 }
@@ -108,7 +111,7 @@ export function VersionStatus({
     } catch {
       /* Storage is optional. */
     }
-  }, [channelKey]);
+  }, [channels]);
   const [historyRevision, refreshHistory] = useState(0);
   const close = useCallback(() => setOpen(false), []);
   const enabled = Boolean(info.update_check_enabled);
@@ -130,14 +133,18 @@ export function VersionStatus({
               ? t("updates.nightly")
               : t("sidebar.version_current", { version: info.current_version });
   useEffect(() => {
+    void historyRevision;
     if (!open || !verified || !canManage) return;
     let active = true;
     setHistoryError(false);
-    const missing = channels.filter((channel) => !historyCache.current.has(channel));
+    const activeChannels = channelKey ? channelKey.split(",") : [];
+    const missing = activeChannels.filter((channel) => !historyCache.current.has(channel));
     const collect = () =>
       [
         ...new Map(
-          channels.flatMap((channel) => historyCache.current.get(channel) || []).map((entry) => [entry.version, entry]),
+          activeChannels
+            .flatMap((channel) => historyCache.current.get(channel) || [])
+            .map((entry) => [entry.version, entry]),
         ).values(),
       ].sort(
         (a, b) =>

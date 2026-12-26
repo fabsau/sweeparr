@@ -217,8 +217,9 @@ describe("ArrView", () => {
 
     const dialog = screen.getByRole("dialog", { name: "Remove via Sonarr/Radarr" });
     expect(dialog).toBeInTheDocument();
-    const confirmBtn = screen.getAllByRole("button", { name: "Remove & Redownload" }).at(-1)!;
-    fireEvent.click(confirmBtn);
+    const confirmBtn = screen.getAllByRole("button", { name: "Remove & Redownload" }).at(-1);
+    expect(confirmBtn).toBeDefined();
+    if (confirmBtn) fireEvent.click(confirmBtn);
 
     await waitFor(() =>
       expect(serverApi).toHaveBeenCalledWith("s1", "/arr/cleaner/remove", "POST", {

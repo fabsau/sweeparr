@@ -178,13 +178,12 @@ export function InfoPopover({
             aria-label={title || "Explanation"}
             className="info-popover-box"
             style={pos}
-            onClick={(e) => e.stopPropagation()}
           >
             {title && <div className="info-popover-title">{title}</div>}
             {rows && rows.length > 0 ? (
               <dl className="info-popover-rows">
-                {rows.map((row, index) => (
-                  <div key={`${row.label}-${index}`} className="info-popover-row">
+                {rows.map((row) => (
+                  <div key={`${row.label}:${String(row.value)}`} className="info-popover-row">
                     <dt>{row.label}</dt>
                     <dd>{row.value}</dd>
                   </div>
@@ -221,17 +220,28 @@ export function Checkbox({
   disabled?: boolean;
   tone?: "accent" | "neutral";
 }) {
+  const labelRef = useRef<HTMLLabelElement>(null);
+  const shiftRef = useRef({ disabled, checked, onShiftChange });
+  shiftRef.current = { disabled, checked, onShiftChange };
+  useEffect(() => {
+    const node = labelRef.current;
+    if (!node) return;
+    const onClick = (event: MouseEvent) => {
+      const state = shiftRef.current;
+      // Forward the modifier from the visible label so focus and keyboard input still work.
+      if (!state.disabled && state.onShiftChange && event.target instanceof Element && !event.target.matches("input")) {
+        event.preventDefault();
+        node.querySelector("input")?.focus();
+        state.onShiftChange(!state.checked, event.shiftKey);
+      }
+    };
+    node.addEventListener("click", onClick);
+    return () => node.removeEventListener("click", onClick);
+  }, []);
   return (
     <label
+      ref={labelRef}
       className={`custom-check-label ${tone === "neutral" ? "custom-check-neutral" : ""} ${disabled ? "disabled" : ""}`}
-      onClick={(event) => {
-        // Forward the modifier from the visible label so focus and keyboard input still work.
-        if (!disabled && onShiftChange && event.target instanceof Element && !event.target.matches("input")) {
-          event.preventDefault();
-          event.currentTarget.querySelector("input")?.focus();
-          onShiftChange(!checked, event.shiftKey);
-        }
-      }}
     >
       <input
         type="checkbox"
@@ -310,7 +320,7 @@ export function NumberStepper({
   const displayVal = editing ? draft : fmtNum(value, precision);
 
   return (
-    <div className="number-stepper" role="group" aria-label={ariaLabel} style={disabled ? { opacity: 0.6 } : undefined}>
+    <section className="number-stepper" aria-label={ariaLabel} style={disabled ? { opacity: 0.6 } : undefined}>
       <button
         type="button"
         className="stepper-btn"
@@ -353,7 +363,7 @@ export function NumberStepper({
       >
         <Plus size={13} aria-hidden="true" />
       </button>
-    </div>
+    </section>
   );
 }
 
@@ -386,7 +396,7 @@ export function MultiSelectFilter({
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<CSSProperties | null>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLElement>(null);
   usePopupExit(open && Boolean(pos), menuRef);
 
   useEffect(() => {
@@ -462,44 +472,29 @@ export function MultiSelectFilter({
           </span>
         )}
         {compact && selected.length > 0 && <span className="mono">{selected.length}</span>}
-        {selected.length > 0 && allowClear ? (
-          <span
-            role="button"
-            tabIndex={0}
-            className="multiselect-clear-pill"
-            aria-label={`${t("filter.clear")} ${label}`}
-            onClick={(e) => {
-              e.stopPropagation();
-              onChange([]);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                e.stopPropagation();
-                onChange([]);
-              }
-            }}
-          >
-            <X size={11} aria-hidden="true" />
-          </span>
-        ) : compact ? (
+        {selected.length > 0 && allowClear ? null : compact ? (
           <ListFilter size={13} aria-hidden="true" />
         ) : (
           <ChevronDown size={13} className="muted" aria-hidden="true" />
         )}
       </button>
+      {selected.length > 0 && allowClear && (
+        <button
+          type="button"
+          className="multiselect-clear-pill"
+          aria-label={`${t("filter.clear")} ${label}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            onChange([]);
+          }}
+        >
+          <X size={11} aria-hidden="true" />
+        </button>
+      )}
       {open &&
         pos &&
         createPortal(
-          <div
-            ref={menuRef}
-            className="dropdown-menu multiselect-menu"
-            style={pos}
-            role="listbox"
-            aria-multiselectable={!single}
-            aria-label={label}
-            onClick={(e) => e.stopPropagation()}
-          >
+          <section ref={menuRef} className="dropdown-menu multiselect-menu" style={pos} aria-label={label}>
             <div className="multiselect-head">
               <span className="dropdown-title">{label}</span>
               <div className="action-group">
@@ -522,13 +517,7 @@ export function MultiSelectFilter({
             </div>
             <div className="multiselect-list">
               {options.map((opt) => (
-                <div
-                  key={opt.value}
-                  className="multiselect-option"
-                  role="option"
-                  aria-label={opt.label}
-                  aria-selected={selected.includes(opt.value)}
-                >
+                <div key={opt.value} className="multiselect-option">
                   <Checkbox
                     checked={selected.includes(opt.value)}
                     onChange={() => toggle(opt.value)}
@@ -537,7 +526,7 @@ export function MultiSelectFilter({
                 </div>
               ))}
             </div>
-          </div>,
+          </section>,
           document.body,
         )}
     </div>
@@ -624,7 +613,7 @@ export function PaginationBar({
         </div>
       </div>
 
-      <div className="page-stepper-group" role="group" aria-label={t("pagination.current")}>
+      <section className="page-stepper-group" aria-label={t("pagination.current")}>
         <button
           type="button"
           className="page-nav-btn"
@@ -683,7 +672,7 @@ export function PaginationBar({
         >
           »
         </button>
-      </div>
+      </section>
 
       <span className="mono small muted" aria-live="polite">
         {fmtNum(total)} {unitLabel}
@@ -793,7 +782,6 @@ export function SelectMenu({
             style={pos}
             role="listbox"
             aria-label={ariaLabel}
-            onClick={(e) => e.stopPropagation()}
           >
             {options.map((opt) => (
               <button

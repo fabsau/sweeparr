@@ -1,25 +1,19 @@
 import { useEffect, useId, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { useNestedStableList, useStableList } from "../utils/listKeys";
 import { Checkbox, InfoPopover, NumberStepper, SelectMenu } from "./Controls";
 import type { components } from "../generated/openapi";
-
 type Mapping = components["schemas"]["TransferMapping"];
 type Task = components["schemas"]["TransferTask"];
-
-function TextField({
-  label,
-  value,
-  disabled,
-  onChange,
-  help,
-}: {
+function TextField(props: {
   label: string;
   value: string;
   disabled: boolean;
   onChange: (value: string) => void;
   help?: string;
 }) {
+  const { label, value, disabled, onChange, help } = props;
   const id = useId();
   return (
     <div className="field">
@@ -96,12 +90,13 @@ export function MappingEditor({
   onChange: (mappings: Mapping[]) => void;
 }) {
   const { t } = useTranslation();
+  const stableMappings = useStableList(mappings);
   const patch = (index: number, value: Partial<Mapping>) =>
     onChange(mappings.map((mapping, pos) => (pos === index ? { ...mapping, ...value } : mapping)));
   return (
     <div className="form-section">
-      {mappings.map((mapping, index) => (
-        <fieldset className="transfer-editor" key={index} disabled={disabled}>
+      {stableMappings.map(({ item: mapping, index, key }) => (
+        <fieldset className="transfer-editor" key={key} disabled={disabled}>
           <legend>
             {t("transfers.mapping")} {index + 1}
           </legend>
@@ -126,7 +121,7 @@ export function MappingEditor({
                 ["remove_empty_dir_depth", 0, 64, 1],
               ] as const
             ).map(([field, min, max, step]) => (
-              <label className="field" key={field}>
+              <div className="field" key={field}>
                 <span className="field-label-row">
                   {t(`transfers.${field}`)}
                   <InfoPopover text={t(`transfers.${field}_help`)} />
@@ -140,7 +135,7 @@ export function MappingEditor({
                   ariaLabel={t(`transfers.${field}`)}
                   onChange={(value) => patch(index, { [field]: value })}
                 />
-              </label>
+              </div>
             ))}
             <TextField
               label={t("transfers.source")}
@@ -182,7 +177,7 @@ export function MappingEditor({
               onChange={(exclude) => patch(index, { exclude })}
             />
           </div>
-          <label className="field">
+          <div className="field">
             <span>{t("transfers.after_upload_task")}</span>
             <SelectMenu
               ariaLabel={t("transfers.after_upload_task")}
@@ -194,7 +189,7 @@ export function MappingEditor({
                 ...tasks.map((task) => ({ value: task.name, label: task.name })),
               ]}
             />
-          </label>
+          </div>
           <Checkbox
             checked={mapping.unthrottled}
             disabled={disabled}
@@ -268,204 +263,210 @@ export function TaskEditor({
   onChange: (tasks: Task[]) => void;
 }) {
   const { t } = useTranslation();
+  const stableTasks = useStableList(tasks);
+  const nestedTargets = useNestedStableList();
   const patch = (index: number, value: Partial<Task>) =>
     onChange(tasks.map((task, pos) => (pos === index ? { ...task, ...value } : task)));
   return (
     <div className="form-section">
-      {tasks.map((task, index) => (
-        <fieldset className="transfer-editor" key={index} disabled={disabled}>
-          <legend>{task.name || `${t("transfers.task")} ${index + 1}`}</legend>
-          <div className="field-grid">
-            <TextField
-              label={t("transfers.task_name")}
-              value={task.name}
+      {stableTasks.map(({ item: task, index, key }) => {
+        const targets = task.targets || [];
+        const stableTargets = nestedTargets(key, targets);
+        return (
+          <fieldset className="transfer-editor" key={key} disabled={disabled}>
+            <legend>{task.name || `${t("transfers.task")} ${index + 1}`}</legend>
+            <div className="field-grid">
+              <TextField
+                label={t("transfers.task_name")}
+                value={task.name}
+                disabled={disabled}
+                onChange={(name) => patch(index, { name })}
+              />
+              <div className="field">
+                <span>{t("upload.operation")}</span>
+                <SelectMenu
+                  ariaLabel={t("upload.operation")}
+                  value={task.kind}
+                  disabled={disabled}
+                  options={["replication", "move", "whiteout"].map((value) => ({
+                    value,
+                    label: t(`upload.kind.${value}`),
+                  }))}
+                  onChange={(kind) =>
+                    patch(index, {
+                      kind,
+                      mirror: false,
+                      allow_unanalyzed_media: false,
+                      allow_tree_deletes: false,
+                      marker_dir: "",
+                      source: { remote: "", prefix: "" },
+                    })
+                  }
+                />
+              </div>
+              <div className="field">
+                <span className="field-label-row">
+                  {t("transfers.every_minutes")}
+                  <InfoPopover text={t("transfers.interval_help")} />
+                </span>
+                <NumberStepper
+                  value={task.every_minutes}
+                  min={0}
+                  max={43200}
+                  step={15}
+                  disabled={disabled}
+                  ariaLabel={t("transfers.every_minutes")}
+                  onChange={(every_minutes) => patch(index, { every_minutes })}
+                />
+              </div>
+              <div className="field">
+                <span className="field-label-row">
+                  {t("transfers.delete_limit")}
+                  <InfoPopover text={t("transfers.delete_limit_help")} />
+                </span>
+                <NumberStepper
+                  value={task.max_deletes}
+                  min={0}
+                  max={1000}
+                  disabled={disabled}
+                  ariaLabel={t("transfers.delete_limit")}
+                  onChange={(max_deletes) => patch(index, { max_deletes })}
+                />
+              </div>
+              {task.kind === "whiteout" ? (
+                <TextField
+                  label={t("transfers.marker_dir")}
+                  value={task.marker_dir}
+                  disabled={disabled}
+                  onChange={(marker_dir) => patch(index, { marker_dir })}
+                />
+              ) : (
+                <>
+                  <TextField
+                    label={t("transfers.source_remote")}
+                    value={task.source.remote}
+                    disabled={disabled}
+                    onChange={(remote) => patch(index, { source: { ...task.source, remote } })}
+                  />
+                  <TextField
+                    label={t("transfers.source_prefix")}
+                    value={task.source.prefix}
+                    disabled={disabled}
+                    onChange={(prefix) => patch(index, { source: { ...task.source, prefix } })}
+                  />
+                </>
+              )}
+            </div>
+            {stableTargets.map(({ item: target, index: pos, key: targetKey }) => (
+              <div className="transfer-target" key={targetKey}>
+                <TextField
+                  label={t("transfers.remote")}
+                  value={target.remote}
+                  disabled={disabled}
+                  onChange={(remote) =>
+                    patch(index, { targets: targets.map((entry, i) => (i === pos ? { ...entry, remote } : entry)) })
+                  }
+                />
+                <TextField
+                  label={t("transfers.destination")}
+                  value={target.prefix}
+                  disabled={disabled}
+                  onChange={(prefix) =>
+                    patch(index, { targets: targets.map((entry, i) => (i === pos ? { ...entry, prefix } : entry)) })
+                  }
+                />
+                <button
+                  type="button"
+                  className="btn btn-sm btn-danger"
+                  aria-label={t("transfers.remove_target")}
+                  onClick={() => patch(index, { targets: targets.filter((_, i) => i !== pos) })}
+                >
+                  <Trash2 size={14} />
+                </button>
+              </div>
+            ))}
+            {task.kind !== "whiteout" &&
+              stableTargets.map(({ item: target, index: pos, key: targetKey }) => (
+                <LineListField
+                  key={`${targetKey}-accounts`}
+                  label={`${t("transfers.accounts")} · ${target.remote || t("transfers.remote")}`}
+                  value={target.service_accounts || []}
+                  disabled={disabled}
+                  help={t("transfers.accounts_help")}
+                  onChange={(service_accounts) =>
+                    patch(index, {
+                      targets: targets.map((entry, i) => (i === pos ? { ...entry, service_accounts } : entry)),
+                    })
+                  }
+                />
+              ))}
+            <RcloneOptionsEditor
+              options={task.rclone_options || {}}
               disabled={disabled}
-              onChange={(name) => patch(index, { name })}
+              onChange={(rclone_options) => patch(index, { rclone_options })}
             />
-            <label className="field">
-              <span>{t("upload.operation")}</span>
-              <SelectMenu
-                ariaLabel={t("upload.operation")}
-                value={task.kind}
+            <LineListField
+              label={t("transfers.exclusions")}
+              value={task.exclude || []}
+              disabled={disabled}
+              help={t("transfers.list_help")}
+              onChange={(exclude) => patch(index, { exclude })}
+            />
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={(task.targets?.length || 0) >= (task.kind === "move" ? 1 : 8)}
+              onClick={() => patch(index, { targets: [...(task.targets || []), { remote: "", prefix: "" }] })}
+            >
+              <Plus size={14} />
+              {t("transfers.add_target")}
+            </button>
+            <div className="action-group transfer-flags">
+              <Checkbox
+                checked={task.dry_run}
                 disabled={disabled}
-                options={["replication", "move", "whiteout"].map((value) => ({
-                  value,
-                  label: t(`upload.kind.${value}`),
-                }))}
-                onChange={(kind) =>
-                  patch(index, {
-                    kind,
-                    mirror: false,
-                    allow_unanalyzed_media: false,
-                    allow_tree_deletes: false,
-                    marker_dir: "",
-                    source: { remote: "", prefix: "" },
-                  })
-                }
+                onChange={(dry_run) => patch(index, { dry_run })}
+                label={t("settings.dry_run")}
               />
-            </label>
-            <label className="field">
-              <span className="field-label-row">
-                {t("transfers.every_minutes")}
-                <InfoPopover text={t("transfers.interval_help")} />
-              </span>
-              <NumberStepper
-                value={task.every_minutes}
-                min={0}
-                max={43200}
-                step={15}
-                disabled={disabled}
-                ariaLabel={t("transfers.every_minutes")}
-                onChange={(every_minutes) => patch(index, { every_minutes })}
-              />
-            </label>
-            <label className="field">
-              <span className="field-label-row">
-                {t("transfers.delete_limit")}
-                <InfoPopover text={t("transfers.delete_limit_help")} />
-              </span>
-              <NumberStepper
-                value={task.max_deletes}
-                min={0}
-                max={1000}
-                disabled={disabled}
-                ariaLabel={t("transfers.delete_limit")}
-                onChange={(max_deletes) => patch(index, { max_deletes })}
-              />
-            </label>
-            {task.kind === "whiteout" ? (
-              <TextField
-                label={t("transfers.marker_dir")}
-                value={task.marker_dir}
-                disabled={disabled}
-                onChange={(marker_dir) => patch(index, { marker_dir })}
-              />
-            ) : (
-              <>
-                <TextField
-                  label={t("transfers.source_remote")}
-                  value={task.source.remote}
+              {task.kind === "move" && (
+                <Checkbox
+                  checked={Boolean(task.allow_unanalyzed_media)}
                   disabled={disabled}
-                  onChange={(remote) => patch(index, { source: { ...task.source, remote } })}
+                  onChange={(allow_unanalyzed_media) => patch(index, { allow_unanalyzed_media })}
+                  label={t("transfers.allow_unanalyzed_media")}
                 />
-                <TextField
-                  label={t("transfers.source_prefix")}
-                  value={task.source.prefix}
+              )}
+              {task.kind === "replication" ? (
+                <Checkbox
+                  checked={task.mirror}
                   disabled={disabled}
-                  onChange={(prefix) => patch(index, { source: { ...task.source, prefix } })}
+                  onChange={(mirror) => patch(index, { mirror })}
+                  label={t("transfers.mirror")}
                 />
-              </>
-            )}
-          </div>
-          {(task.targets || []).map((target, pos) => (
-            <div className="transfer-target" key={pos}>
-              <TextField
-                label={t("transfers.remote")}
-                value={target.remote}
-                disabled={disabled}
-                onChange={(remote) =>
-                  patch(index, { targets: task.targets!.map((entry, i) => (i === pos ? { ...entry, remote } : entry)) })
-                }
-              />
-              <TextField
-                label={t("transfers.destination")}
-                value={target.prefix}
-                disabled={disabled}
-                onChange={(prefix) =>
-                  patch(index, { targets: task.targets!.map((entry, i) => (i === pos ? { ...entry, prefix } : entry)) })
-                }
-              />
+              ) : (
+                task.kind === "whiteout" && (
+                  <Checkbox
+                    checked={task.allow_tree_deletes}
+                    disabled={disabled}
+                    onChange={(allow_tree_deletes) => patch(index, { allow_tree_deletes })}
+                    label={t("transfers.tree_deletes")}
+                  />
+                )
+              )}
+            </div>
+            <div className="modal-actions">
               <button
                 type="button"
                 className="btn btn-sm btn-danger"
-                aria-label={t("transfers.remove_target")}
-                onClick={() => patch(index, { targets: task.targets!.filter((_, i) => i !== pos) })}
+                onClick={() => onChange(tasks.filter((_, pos) => pos !== index))}
               >
                 <Trash2 size={14} />
+                {t("queue.remove")}
               </button>
             </div>
-          ))}
-          {task.kind !== "whiteout" &&
-            (task.targets || []).map((target, pos) => (
-              <LineListField
-                key={pos}
-                label={`${t("transfers.accounts")} · ${target.remote || t("transfers.remote")}`}
-                value={target.service_accounts || []}
-                disabled={disabled}
-                help={t("transfers.accounts_help")}
-                onChange={(service_accounts) =>
-                  patch(index, {
-                    targets: task.targets!.map((entry, i) => (i === pos ? { ...entry, service_accounts } : entry)),
-                  })
-                }
-              />
-            ))}
-          <RcloneOptionsEditor
-            options={task.rclone_options || {}}
-            disabled={disabled}
-            onChange={(rclone_options) => patch(index, { rclone_options })}
-          />
-          <LineListField
-            label={t("transfers.exclusions")}
-            value={task.exclude || []}
-            disabled={disabled}
-            help={t("transfers.list_help")}
-            onChange={(exclude) => patch(index, { exclude })}
-          />
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={(task.targets?.length || 0) >= (task.kind === "move" ? 1 : 8)}
-            onClick={() => patch(index, { targets: [...(task.targets || []), { remote: "", prefix: "" }] })}
-          >
-            <Plus size={14} />
-            {t("transfers.add_target")}
-          </button>
-          <div className="action-group transfer-flags">
-            <Checkbox
-              checked={task.dry_run}
-              disabled={disabled}
-              onChange={(dry_run) => patch(index, { dry_run })}
-              label={t("settings.dry_run")}
-            />
-            {task.kind === "move" && (
-              <Checkbox
-                checked={Boolean(task.allow_unanalyzed_media)}
-                disabled={disabled}
-                onChange={(allow_unanalyzed_media) => patch(index, { allow_unanalyzed_media })}
-                label={t("transfers.allow_unanalyzed_media")}
-              />
-            )}
-            {task.kind === "replication" ? (
-              <Checkbox
-                checked={task.mirror}
-                disabled={disabled}
-                onChange={(mirror) => patch(index, { mirror })}
-                label={t("transfers.mirror")}
-              />
-            ) : (
-              task.kind === "whiteout" && (
-                <Checkbox
-                  checked={task.allow_tree_deletes}
-                  disabled={disabled}
-                  onChange={(allow_tree_deletes) => patch(index, { allow_tree_deletes })}
-                  label={t("transfers.tree_deletes")}
-                />
-              )
-            )}
-          </div>
-          <div className="modal-actions">
-            <button
-              type="button"
-              className="btn btn-sm btn-danger"
-              onClick={() => onChange(tasks.filter((_, pos) => pos !== index))}
-            >
-              <Trash2 size={14} />
-              {t("queue.remove")}
-            </button>
-          </div>
-        </fieldset>
-      ))}
+          </fieldset>
+        );
+      })}
       <div className="modal-actions">
         <button
           type="button"
@@ -577,15 +578,16 @@ function RcloneOptionsEditor({
 }) {
   const { t } = useTranslation();
   const entries = Object.entries(options);
+  const stableEntries = useStableList(entries);
   return (
     <div className="form-section">
       <div className="field-label-row">
         <h4>{t("transfers.rclone_options")}</h4>
         <InfoPopover text={t("transfers.rclone_options_help")} />
       </div>
-      {entries.map(([key, value], index) => (
+      {stableEntries.map(({ item: [key, value], key: rowKey }) => (
         <RcloneOptionRow
-          key={index}
+          key={rowKey}
           name={key}
           value={value}
           disabled={disabled}
@@ -625,6 +627,7 @@ function ErrorRulesEditor({
   onChange: (rules: Rule[]) => void;
 }) {
   const { t } = useTranslation();
+  const stableRules = useStableList(rules);
   const patch = (index: number, value: Partial<Rule>) =>
     onChange(rules.map((rule, pos) => (pos === index ? { ...rule, ...value } : rule)));
   return (
@@ -633,8 +636,8 @@ function ErrorRulesEditor({
         <h4>{t("transfers.error_rules")}</h4>
         <InfoPopover text={t("transfers.error_rules_help")} />
       </div>
-      {rules.map((rule, index) => (
-        <div className="ro-info-card" key={index}>
+      {stableRules.map(({ item: rule, index, key }) => (
+        <div className="ro-info-card" key={key}>
           <TextField
             label={t("transfers.error_pattern")}
             value={rule.pattern}
@@ -649,7 +652,7 @@ function ErrorRulesEditor({
                 ["cooldown_minutes", 43200],
               ] as const
             ).map(([field, max]) => (
-              <label className="field" key={field}>
+              <div className="field" key={field}>
                 <span>{t(`transfers.rule_${field}`)}</span>
                 <NumberStepper
                   value={rule[field]}
@@ -659,7 +662,7 @@ function ErrorRulesEditor({
                   ariaLabel={t(`transfers.rule_${field}`)}
                   onChange={(value) => patch(index, { [field]: value })}
                 />
-              </label>
+              </div>
             ))}
           </div>
           <button

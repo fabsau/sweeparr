@@ -6,6 +6,7 @@ import { MappingEditor, TaskEditor } from "../components/TransferEditors";
 import { useEffect, useState } from "react";
 import { ArrowUpRight, CheckCircle2, PlugZap, Plus, Save, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { useStableList } from "../utils/listKeys";
 import { serverApi } from "../api";
 import { Checkbox, InfoPopover, NumberStepper } from "../components/Controls";
 import type { components } from "../generated/openapi";
@@ -80,6 +81,7 @@ export function TransferSettingsView({
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
+  const stableRates = useStableList(draft?.stream_limits ?? []);
   const settings = result?.settings;
   const dirty = Boolean(settings && draft && JSON.stringify(tuning(settings)) !== JSON.stringify(draft));
   useEffect(() => {
@@ -254,7 +256,7 @@ export function TransferSettingsView({
           onChange={(mappings) => update({ mappings })}
         />
         <div className="field-grid">
-          <label className="field">
+          <div className="field">
             <span>{t("transfers.stability")}</span>
             <NumberStepper
               value={draft.stability_seconds || 30}
@@ -265,8 +267,8 @@ export function TransferSettingsView({
               disabled={!editable}
               onChange={(stability_seconds) => update({ stability_seconds })}
             />
-          </label>
-          <label className="field">
+          </div>
+          <div className="field">
             <span>{t("transfers.minimum_age")}</span>
             <NumberStepper
               value={draft.minimum_age_seconds}
@@ -277,8 +279,8 @@ export function TransferSettingsView({
               disabled={!editable}
               onChange={(minimum_age_seconds) => update({ minimum_age_seconds })}
             />
-          </label>
-          <label className="field">
+          </div>
+          <div className="field">
             <span>{t("settings.max_attempts")}</span>
             <NumberStepper
               value={draft.max_attempts}
@@ -288,7 +290,7 @@ export function TransferSettingsView({
               disabled={!editable}
               onChange={(max_attempts) => update({ max_attempts })}
             />
-          </label>
+          </div>
         </div>
         <div className="field-grid">
           {(
@@ -299,7 +301,7 @@ export function TransferSettingsView({
               ["request_cooldown_seconds", 3600],
             ] as const
           ).map(([field, max]) => (
-            <label className="field" key={field}>
+            <div className="field" key={field}>
               <span className="field-label-row">
                 {t(`transfers.${field}`)}
                 <InfoPopover text={t(`transfers.${field}_help`)} />
@@ -312,7 +314,7 @@ export function TransferSettingsView({
                 ariaLabel={t(`transfers.${field}`)}
                 onChange={(value) => update({ [field]: value })}
               />
-            </label>
+            </div>
           ))}
         </div>
         <Checkbox
@@ -335,7 +337,7 @@ export function TransferSettingsView({
         />
         <div className="field-grid">
           {(["from_hour", "until_hour"] as const).map((field) => (
-            <label key={field} className="field">
+            <div key={field} className="field">
               <span>{t(`transfers.${field}`)}</span>
               <NumberStepper
                 value={draft.active_hours?.[field] ?? 0}
@@ -347,7 +349,7 @@ export function TransferSettingsView({
                   if (draft.active_hours) update({ active_hours: { ...draft.active_hours, [field]: value } });
                 }}
               />
-            </label>
+            </div>
           ))}
         </div>
       </section>
@@ -373,11 +375,11 @@ export function TransferSettingsView({
             </span>
           </div>
         ))}
-        {rates.map((rate, index) => (
-          <div key={index} className="ro-info-card">
+        {stableRates.map(({ item: rate, index, key }) => (
+          <div key={key} className="ro-info-card">
             <div className="field-grid">
               {rateFields.map(({ key, label, max }) => (
-                <label className="field" key={key}>
+                <div className="field" key={key}>
                   <span>{t(label)}</span>
                   <NumberStepper
                     value={rate[key]}
@@ -391,7 +393,7 @@ export function TransferSettingsView({
                       })
                     }
                   />
-                </label>
+                </div>
               ))}
             </div>
             <div className="modal-actions">

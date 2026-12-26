@@ -82,6 +82,8 @@ export function ActivityOperations({
   });
   const query = String(params);
   useEffect(() => {
+    void version;
+    void revision;
     let live = true;
     const p = new URLSearchParams(query);
     p.set("page", String(page));
@@ -302,7 +304,10 @@ export function ActivityOperations({
     },
   );
   async function reorder(from: string, to: string) {
-    const next = moveEntry(manual, manual.find((row) => row.id === from)!, manual.find((row) => row.id === to)!);
+    const fromRow = manual.find((row) => row.id === from);
+    const toRow = manual.find((row) => row.id === to);
+    if (!fromRow || !toRow) return;
+    const next = moveEntry(manual, fromRow, toRow);
     if (next.some((row) => !row)) return;
     await action("/queue/reorder", {
       keys: [

@@ -399,7 +399,7 @@ export function ArrCatalogTable({
                         </td>
                       ),
                       actions: (
-                        <td key="actions" className="table-action-cell" onClick={(e) => e.stopPropagation()}>
+                        <td key="actions" className="table-action-cell">
                           {actionBtn}
                         </td>
                       ),

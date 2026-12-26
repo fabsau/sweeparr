@@ -91,27 +91,51 @@ export function ModalShell({
   return createPortal(
     <>
       <div ref={backdropRef} className="modal-backdrop" onClick={close} aria-hidden="true" />
-      <div
-        ref={modalRef}
-        className={`modal ${wide ? "modal-wide" : ""}`}
-        role={alert ? "alertdialog" : "dialog"}
-        aria-modal="true"
-        aria-label={ariaLabel}
-      >
-        <header className="modal-head">
-          <h3>{ariaLabel}</h3>
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            aria-label={t("modal.close")}
-            onClick={close}
-            disabled={locked}
-          >
-            <X size={15} aria-hidden="true" />
-          </button>
-        </header>
-        {children}
-      </div>
+      {alert ? (
+        <div
+          ref={modalRef}
+          className={`modal ${wide ? "modal-wide" : ""}`}
+          role="alertdialog"
+          aria-modal="true"
+          aria-label={ariaLabel}
+        >
+          <header className="modal-head">
+            <h3>{ariaLabel}</h3>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              aria-label={t("modal.close")}
+              onClick={close}
+              disabled={locked}
+            >
+              <X size={15} aria-hidden="true" />
+            </button>
+          </header>
+          {children}
+        </div>
+      ) : (
+        <div
+          ref={modalRef}
+          className={`modal ${wide ? "modal-wide" : ""}`}
+          role="dialog"
+          aria-modal="true"
+          aria-label={ariaLabel}
+        >
+          <header className="modal-head">
+            <h3>{ariaLabel}</h3>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              aria-label={t("modal.close")}
+              onClick={close}
+              disabled={locked}
+            >
+              <X size={15} aria-hidden="true" />
+            </button>
+          </header>
+          {children}
+        </div>
+      )}
     </>,
     document.body,
   );
@@ -193,15 +217,23 @@ function fmtMs(ms: number): string {
 
 function StreamThumb({ serverId, thumbPath, title }: { serverId: string; thumbPath: string; title: string }) {
   const [failed, setFailed] = useState(false);
+  const imgRef = useRef<HTMLImageElement>(null);
+  useEffect(() => {
+    const img = imgRef.current;
+    if (!img) return;
+    const onError = () => setFailed(true);
+    img.addEventListener("error", onError);
+    return () => img.removeEventListener("error", onError);
+  }, []);
   if (!thumbPath || failed) {
     return <Tv size={24} aria-hidden="true" />;
   }
   return (
     <img
+      ref={imgRef}
       src={serverPath(serverId, `/plex/thumb?path=${encodeURIComponent(thumbPath)}`)}
       alt={title}
       loading="lazy"
-      onError={() => setFailed(true)}
     />
   );
 }
@@ -254,7 +286,7 @@ export function StreamsModal({
         {!sessions.length ? (
           <div className="muted small">{t("modal.streams_none")}</div>
         ) : (
-          sessions.map((s, idx) => {
+          sessions.map((s) => {
             const pct = Math.min(100, Math.max(0, s.progress_pct || 0));
             const title =
               s.kind === "episode" && s.grandparent_title
@@ -268,7 +300,7 @@ export function StreamsModal({
                 ? `${fmtFixed(s.bitrate_kbps / 1000, 1)} Mbps`
                 : "—";
             return (
-              <div className="stream-card" key={idx}>
+              <div className="stream-card" key={`${s.user}-${s.player}-${s.title}-${s.thumb_path ?? ""}`}>
                 <div className="stream-thumb">
                   <StreamThumb serverId={serverId} thumbPath={s.thumb_path} title={title} />
                 </div>

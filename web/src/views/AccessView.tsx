@@ -2,7 +2,7 @@ import { LoadingState } from "../components/LoadingState";
 import { AuthenticationPolicyPanel } from "../components/AuthenticationPolicyPanel";
 import { useSecurityVerification } from "../components/SecurityVerification";
 import { ModalShell } from "../components/Modals";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   CheckCircle2,
@@ -256,8 +256,12 @@ export function AccessView({
     setLoadError("");
   }
 
+  const loadRef = useRef(load);
+  loadRef.current = load;
+
   useEffect(() => {
-    void load().catch((reason: Error) => setLoadError(reason.message));
+    void user.id;
+    void loadRef.current().catch((reason: Error) => setLoadError(reason.message));
   }, [user.id]);
 
   const parsedProxyOrigins = proxyOriginsText
@@ -782,7 +786,7 @@ export function AccessView({
           <div className="field-grid">
             <div className="field">
               <div className="field-label-row">
-                <label className="small muted">{t("settings.session_duration")}</label>
+                <span className="small muted">{t("settings.session_duration")}</span>
                 <InfoPopover title={t("settings.session_duration")} text={t("settings.session_duration.tip")} />
               </div>
               <NumberStepper
@@ -1467,7 +1471,6 @@ export function AccessView({
             maxLength={256}
             value={pwModal.password}
             onChange={(e) => setPwModal({ ...pwModal, password: e.target.value.slice(0, 256) })}
-            autoFocus
           />
           <Checkbox
             checked={pwModal.mustChange}

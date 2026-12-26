@@ -1,5 +1,5 @@
 import { IncomingOperations } from "./IncomingOperations";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Activity,
   CheckCircle2,
@@ -194,6 +194,8 @@ export function EngineOperations({
       setBusy(false);
     }
   }
+  const toastRef = useRef(toast);
+  toastRef.current = toast;
   useEffect(() => {
     if (!canManage || !transfersEnabled) return;
     let live = true;
@@ -202,7 +204,7 @@ export function EngineOperations({
         if (live) setTasks(result.names);
       })
       .catch((reason) => {
-        if (live) toast((reason as Error).message);
+        if (live) toastRef.current((reason as Error).message);
       });
     return () => {
       live = false;

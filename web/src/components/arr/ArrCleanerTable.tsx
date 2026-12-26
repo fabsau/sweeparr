@@ -5,6 +5,7 @@ import { serverApi } from "../../api";
 import { Checkbox, InfoPopover } from "../Controls";
 import { DataTableHead, useTableLayout } from "../DataTable";
 import { LoadingState } from "../LoadingState";
+import { ModalShell } from "../Modals";
 import { SectionHeader } from "../SectionHeader";
 import type { ArrQueueStrike } from "../../types";
 import { useLocaleFormat } from "../../utils/format";
@@ -338,16 +339,14 @@ export function ArrCleanerTable({
         </table>
       </div>
 
-      {removeTarget && (
-        <div
-          className="modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label={t("arr.cleaner.remove_confirm_title")}
-          onClick={() => !busy && setRemoveTarget(null)}
-        >
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <h3 style={{ marginTop: 0 }}>{t("arr.cleaner.remove_confirm_title")}</h3>
+      <ModalShell
+        open={Boolean(removeTarget)}
+        ariaLabel={t("arr.cleaner.remove_confirm_title")}
+        onClose={() => !busy && setRemoveTarget(null)}
+        locked={busy}
+      >
+        {removeTarget && (
+          <>
             <p className="small muted">{removeTarget.title}</p>
             <p className="small">
               {t("arr.cleaner.remove_confirm_msg", {
@@ -387,9 +386,9 @@ export function ArrCleanerTable({
                 {t("arr.cleaner.remove")}
               </button>
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </ModalShell>
     </section>
   );
 }

@@ -49,6 +49,7 @@ describe("release-note channels", () => {
     fireEvent.click(screen.getByRole("button", { name: "updates.title" }));
     expect(screen.getByRole("checkbox", { name: "updates.stable_badge" })).toBeChecked();
     expect(screen.getByRole("checkbox", { name: "updates.nightly_badge" })).toBeChecked();
+    expect(await screen.findByText("Sample notes")).toBeInTheDocument();
   });
   it("shows no unselected release when every channel is cleared", async () => {
     localStorage.setItem("sweeparr.release-note-channels", "[]");

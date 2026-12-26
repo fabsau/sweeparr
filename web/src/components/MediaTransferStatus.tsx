@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { RotateCcw } from "lucide-react";
 import { serverApi } from "../api";
@@ -48,22 +48,18 @@ export function MediaTransferStatus({ state, serverId, itemKey, canScan, onChang
     [serverId, itemKey],
   );
 
-  useEffect(() => {
-    if (open) void load();
-  }, [
-    open,
-    load,
-    state.status,
-    state.completed,
-    state.waiting,
-    state.queued,
-    state.running,
-    state.retrying,
-    state.failed,
-    state.retry_at,
-  ]);
+  const stateKey = `${state.status}:${state.completed}:${state.waiting}:${state.queued}:${state.running}:${state.retrying}:${state.failed}:${state.retry_at ?? ""}`;
 
   useEffect(() => {
+    void stateKey;
+    if (open) void load();
+  }, [open, load, stateKey]);
+
+  const tRef = useRef(t);
+  tRef.current = t;
+
+  useEffect(() => {
+    void state.status;
     if (!open || !itemKey) return;
     const params = new URLSearchParams({ view: "history", item_key: itemKey, page_size: "20" });
     let disposed = false;
@@ -73,7 +69,7 @@ export function MediaTransferStatus({ state, serverId, itemKey, canScan, onChang
         if (!disposed) setHistory((items || []).filter((row) => row.item_key === itemKey && row.time > 0));
       })
       .catch(() => {
-        if (!disposed) setError(t("transfers.history_error"));
+        if (!disposed) setError(tRef.current("transfers.history_error"));
       });
     return () => {
       disposed = true;

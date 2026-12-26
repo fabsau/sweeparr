@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useStableList } from "../utils/listKeys";
 import { PlugZap, Plus, Save, Trash2 } from "lucide-react";
 import { serverApi } from "../api";
 import { Checkbox, InfoPopover } from "./Controls";
@@ -45,6 +46,7 @@ export function PreviewProviderCard({
   const [error, setError] = useState("");
   const [testResult, setTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
   const [supportedCaps, setSupportedCaps] = useState<string[] | null>(null);
+  const stableMappings = useStableList(draft.path_mappings);
 
   useEffect(() => {
     if (!isAdmin || !serverId) return;
@@ -276,8 +278,8 @@ export function PreviewProviderCard({
                 <span>{t("preview_provider.add_mapping")}</span>
               </button>
             </div>
-            {draft.path_mappings.map((m, idx) => (
-              <div key={idx} className="action-group" style={{ gap: 8, flexWrap: "nowrap" }}>
+            {stableMappings.map(({ item: m, index: idx, key }) => (
+              <div key={key} className="action-group" style={{ gap: 8, flexWrap: "nowrap" }}>
                 <input
                   style={{ flex: 1 }}
                   placeholder={t("settings.local_path_placeholder")}

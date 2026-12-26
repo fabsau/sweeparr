@@ -45,7 +45,8 @@ function worker() {
         task = value;
       },
     });
-    return task!;
+    if (!task) throw new Error("install did not register a waitUntil task");
+    return task;
   };
   const request = (path: string, mode = "navigate", method = "GET") => {
     let result: Promise<Response> | undefined;
@@ -90,17 +91,19 @@ describe("service worker privacy and offline contract", () => {
     w.fetch.mockResolvedValue(redirect);
     expect(await w.request("/account")).toBe(redirect);
     w.fetch.mockResolvedValue(new Response("private account data"));
-    expect(await (await w.request("/account"))!.text()).toBe("private account data");
+    const accountRes = await w.request("/account");
+    expect(accountRes).toBeDefined();
+    expect(await accountRes?.text()).toBe("private account data");
     expect(w.storage.size).toBe(2);
   });
   it("shows the offline screen for unreachable servers and gateway errors", async () => {
     const w = worker();
     await w.install();
     w.fetch.mockRejectedValue(new Error("offline"));
-    expect(await (await w.request("/settings"))!.text()).toContain("data-sweeparr-offline");
-    expect(await (await w.request("/offline.js", "cors"))!.text()).toContain("offline reconnect");
+    expect(await (await w.request("/settings"))?.text()).toContain("data-sweeparr-offline");
+    expect(await (await w.request("/offline.js", "cors"))?.text()).toContain("offline reconnect");
     w.fetch.mockResolvedValue(new Response("bad gateway", { status: 502 }));
-    expect(await (await w.request("/settings"))!.text()).toContain("data-sweeparr-offline");
+    expect(await (await w.request("/settings"))?.text()).toContain("data-sweeparr-offline");
   });
   it("cleans only this application's superseded offline caches", async () => {
     const w = worker();

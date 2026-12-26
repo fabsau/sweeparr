@@ -216,12 +216,9 @@ export function MediaExplorer({
     setLoadError("");
   }
 
-  useEffect(() => {
-    void loadExplorer().catch((reason: Error) => setLoadError(reason.message));
-    return () => {
-      requestVersion.current++;
-    };
-  }, [
+  const loadExplorerRef = useRef(loadExplorer);
+  loadExplorerRef.current = loadExplorer;
+  const explorerKey = [
     serverId,
     viewMode,
     debouncedSearch,
@@ -233,9 +230,17 @@ export function MediaExplorer({
     page,
     pageSize,
     catalogVersion,
-    columnText.values,
+    JSON.stringify(columnText.values),
     addedSince,
-  ]);
+  ].join("\0");
+
+  useEffect(() => {
+    void explorerKey;
+    void loadExplorerRef.current().catch((reason: Error) => setLoadError(reason.message));
+    return () => {
+      requestVersion.current++;
+    };
+  }, [explorerKey]);
 
   function exportUrl(format: "csv" | "json") {
     const p = new URLSearchParams({
@@ -572,8 +577,8 @@ export function MediaExplorer({
                   </td>
                 </tr>
               ) : (
-                groups.map((g, idx) => (
-                  <tr key={`${g.library}:${g.group_title}:${g.sub_title}:${idx}`}>
+                groups.map((g) => (
+                  <tr key={`${g.library}:${g.group_title}:${g.sub_title ?? ""}`}>
                     {groupLayout.cells({
                       title: (
                         <td key="title" className="strong cell-ellipsis">
@@ -849,7 +854,7 @@ export function MediaExplorer({
                           </td>
                         ),
                         actions: (
-                          <td key="actions" className="table-action-cell" onClick={(e) => e.stopPropagation()}>
+                          <td key="actions" className="table-action-cell">
                             {actions}
                           </td>
                         ),

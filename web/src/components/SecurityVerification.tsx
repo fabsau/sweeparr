@@ -92,7 +92,6 @@ export function useSecurityVerification(user: User) {
               onChange={(e) => setPassword(e.target.value)}
               maxLength={256}
               required
-              autoFocus
             />
           </label>
         )}

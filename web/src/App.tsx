@@ -288,6 +288,7 @@ function AppInner() {
   }
 
   useEffect(() => {
+    void settingsCategory;
     if (!["settings", "connections-settings", "arr-settings", "transfer-settings", "access"].includes(view)) return;
     const nav = settingsTabsRef.current;
     if (!nav || nav.scrollWidth <= nav.clientWidth) return;
@@ -310,7 +311,8 @@ function AppInner() {
       setDemoSeconds(remaining);
       if (remaining === 0 && !refreshing) {
         refreshing = true;
-        void refreshAuth()
+        void appActionsRef.current
+          .refreshAuth()
           .catch(() => {})
           .finally(() => {
             refreshing = false;
@@ -323,6 +325,7 @@ function AppInner() {
   }, [authStatus?.demo_credentials?.reset_at]);
 
   useEffect(() => {
+    void lang;
     document.title = `${t(VIEW_TITLE_KEYS[view])} — ${t("brand.title")}`;
   }, [view, lang, t]);
 
@@ -331,13 +334,11 @@ function AppInner() {
     setStoredThemeMode(next);
     applyTheme(next, accentColor);
   }
-
   function updateAccentColor(next: AccentColor) {
     setAccentColor(next);
     setStoredAccentColor(next);
     applyTheme(themeMode, next);
   }
-
   useEffect(() => {
     applyTheme(themeMode, accentColor);
     if (themeMode !== "system" || typeof window === "undefined" || !window.matchMedia) return;
@@ -390,7 +391,7 @@ function AppInner() {
       setVersionInfo(null);
     };
     const onPolicyChange = () => {
-      void refreshAuth();
+      void appActionsRef.current.refreshAuth();
     };
     window.addEventListener("sweeparr:auth-policy-changed", onPolicyChange);
     window.addEventListener("popstate", onPop);
@@ -407,6 +408,7 @@ function AppInner() {
   }, []);
 
   useEffect(() => {
+    void authStatus?.user?.role;
     const loadVersion = () => {
       if (authStatus?.authenticated) {
         void api<VersionInfo>("/api/version")
@@ -422,6 +424,7 @@ function AppInner() {
   }, [authStatus?.authenticated, authStatus?.user?.role]);
 
   useEffect(() => {
+    void [view, arrTab, activityTab, settingsCategory];
     window.scrollTo({ top: 0, left: 0, behavior: "instant" as ScrollBehavior });
     document.documentElement.scrollTop = 0;
     document.body.scrollTop = 0;
@@ -563,16 +566,18 @@ function AppInner() {
     setStatus(st);
   }
 
+  const appActionsRef = useRef({ refreshAuth, refreshServers, refreshStatus });
+  appActionsRef.current = { refreshAuth, refreshServers, refreshStatus };
   useEffect(() => {
-    void refreshAuth()
-      .then((st) => {
-        if (st.authenticated && !st.user?.must_change_password && !st.user?.enrollment_required) {
-          return refreshServers();
-        }
-      })
+    void appActionsRef.current
+      .refreshAuth()
+      .then((st) =>
+        st.authenticated && !st.user?.must_change_password && !st.user?.enrollment_required
+          ? appActionsRef.current.refreshServers()
+          : undefined,
+      )
       .catch((err) => setLoadError((err as Error).message || "Failed to connect to Sweeparr"));
   }, []);
-
   useEffect(() => {
     if (
       !authStatus?.authenticated ||
@@ -590,7 +595,7 @@ function AppInner() {
       }
     });
     es.onerror = () => {
-      void refreshStatus(serverId).catch(() => {});
+      void appActionsRef.current.refreshStatus(serverId).catch(() => {});
     };
     return () => es.close();
   }, [
@@ -1298,11 +1303,11 @@ function AppInner() {
         />
 
         {toasts.length > 0 && (
-          <div className="toast-stack" role="region" aria-label={t("notifications.title")}>
+          <section className="toast-stack" aria-label={t("notifications.title")}>
             {toasts.map((item) => (
               <Toast key={item.id} {...item} dismiss={dismissToast} />
             ))}
-          </div>
+          </section>
         )}
       </div>
     </LocaleFormatProvider>

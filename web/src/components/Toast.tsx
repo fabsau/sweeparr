@@ -36,18 +36,29 @@ export function Toast({
     };
   }, [paused, dismiss, id]);
 
+  useEffect(() => {
+    const node = element.current;
+    if (!node) return;
+    const onEnter = () => setHovering(true);
+    const onLeave = () => setHovering(false);
+    const onFocusIn = () => setFocused(true);
+    const onFocusOut = (event: FocusEvent) => {
+      if (!node.contains(event.relatedTarget as Node | null)) setFocused(false);
+    };
+    node.addEventListener("mouseenter", onEnter);
+    node.addEventListener("mouseleave", onLeave);
+    node.addEventListener("focusin", onFocusIn);
+    node.addEventListener("focusout", onFocusOut);
+    return () => {
+      node.removeEventListener("mouseenter", onEnter);
+      node.removeEventListener("mouseleave", onLeave);
+      node.removeEventListener("focusin", onFocusIn);
+      node.removeEventListener("focusout", onFocusOut);
+    };
+  }, []);
+
   return (
-    <div
-      ref={element}
-      className={`toast-item toast-${tone}`}
-      role={tone === "error" ? "alert" : "status"}
-      onMouseEnter={() => setHovering(true)}
-      onMouseLeave={() => setHovering(false)}
-      onFocus={() => setFocused(true)}
-      onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
-      }}
-    >
+    <div ref={element} className={`toast-item toast-${tone}`} role={tone === "error" ? "alert" : "status"}>
       <span className="toast-icon" aria-hidden="true">
         <Icon size={17} strokeWidth={1.75} />
       </span>

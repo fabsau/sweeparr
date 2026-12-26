@@ -102,7 +102,7 @@ describe("engine control boundaries", () => {
         status={{
           ...status,
           daemon: { ...status.daemon, paused: true },
-          uploads: { ...status.uploads!, paused: false },
+          uploads: status.uploads ? { ...status.uploads, paused: false } : undefined,
         }}
         serverId="test"
         canScan

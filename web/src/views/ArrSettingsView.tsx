@@ -158,7 +158,7 @@ export function ArrSettingsView({
             label={t("arr.settings.enabled")}
             onChange={(enabled) => update({ enabled })}
           />
-          <label className="field">
+          <div className="field">
             <span className="field-label-row">
               {t("arr.settings.sync_interval")}
               <InfoPopover text={t("arr.settings.sync_interval_help")} />
@@ -172,7 +172,7 @@ export function ArrSettingsView({
               disabled={!editable}
               onChange={(sync_interval_minutes) => update({ sync_interval_minutes })}
             />
-          </label>
+          </div>
         </div>
 
         <div className="action-group" style={{ flexWrap: "wrap", gap: 8 }}>
@@ -208,7 +208,7 @@ export function ArrSettingsView({
             label={t("arr.hunter.missing_enabled")}
             onChange={(missing_enabled) => updateHunter({ missing_enabled })}
           />
-          <label className="field">
+          <div className="field">
             <span>{t("arr.hunter.missing_interval")}</span>
             <NumberStepper
               value={draft.hunter.missing_interval_minutes}
@@ -219,8 +219,8 @@ export function ArrSettingsView({
               disabled={!editable || !draft.hunter.missing_enabled}
               onChange={(missing_interval_minutes) => updateHunter({ missing_interval_minutes })}
             />
-          </label>
-          <label className="field">
+          </div>
+          <div className="field">
             <span>{t("arr.hunter.missing_burst")}</span>
             <NumberStepper
               value={draft.hunter.missing_burst_count}
@@ -230,7 +230,7 @@ export function ArrSettingsView({
               disabled={!editable || !draft.hunter.missing_enabled}
               onChange={(missing_burst_count) => updateHunter({ missing_burst_count })}
             />
-          </label>
+          </div>
         </div>
 
         <div className="field-grid">
@@ -240,7 +240,7 @@ export function ArrSettingsView({
             label={t("arr.hunter.cutoff_enabled")}
             onChange={(cutoff_enabled) => updateHunter({ cutoff_enabled })}
           />
-          <label className="field">
+          <div className="field">
             <span>{t("arr.hunter.cutoff_interval")}</span>
             <NumberStepper
               value={draft.hunter.cutoff_interval_minutes}
@@ -251,8 +251,8 @@ export function ArrSettingsView({
               disabled={!editable || !draft.hunter.cutoff_enabled}
               onChange={(cutoff_interval_minutes) => updateHunter({ cutoff_interval_minutes })}
             />
-          </label>
-          <label className="field">
+          </div>
+          <div className="field">
             <span>{t("arr.hunter.cutoff_burst")}</span>
             <NumberStepper
               value={draft.hunter.cutoff_burst_count}
@@ -262,11 +262,11 @@ export function ArrSettingsView({
               disabled={!editable || !draft.hunter.cutoff_enabled}
               onChange={(cutoff_burst_count) => updateHunter({ cutoff_burst_count })}
             />
-          </label>
+          </div>
         </div>
 
         <div className="field-grid">
-          <label className="field">
+          <div className="field">
             <span className="field-label-row">
               {t("arr.hunter.cooldown_hours")}
               <InfoPopover text={t("arr.hunter.cooldown_help")} />
@@ -280,8 +280,8 @@ export function ArrSettingsView({
               disabled={!editable}
               onChange={(cooldown_hours) => updateHunter({ cooldown_hours })}
             />
-          </label>
-          <label className="field">
+          </div>
+          <div className="field">
             <span className="field-label-row">
               {t("arr.hunter.recent_grab_window")}
               <InfoPopover text={t("arr.hunter.recent_grab_window_help")} />
@@ -295,8 +295,8 @@ export function ArrSettingsView({
               disabled={!editable}
               onChange={(recent_grab_window_hours) => updateHunter({ recent_grab_window_hours })}
             />
-          </label>
-          <label className="field">
+          </div>
+          <div className="field">
             <span className="field-label-row">
               {t("arr.hunter.post_release_grace")}
               <InfoPopover text={t("arr.hunter.post_release_grace_help")} />
@@ -310,7 +310,7 @@ export function ArrSettingsView({
               disabled={!editable || !draft.hunter.skip_unreleased}
               onChange={(post_release_grace_hours) => updateHunter({ post_release_grace_hours })}
             />
-          </label>
+          </div>
         </div>
 
         <div className="field-grid">
@@ -329,7 +329,7 @@ export function ArrSettingsView({
               <option value="episode">{t("arr.hunter.mode_episode")}</option>
             </select>
           </label>
-          <label className="field">
+          <div className="field">
             <span className="field-label-row">
               {t("arr.hunter.max_queue")}
               <InfoPopover text={t("arr.hunter.max_queue_help")} />
@@ -343,8 +343,8 @@ export function ArrSettingsView({
               disabled={!editable}
               onChange={(max_queue_items) => updateHunter({ max_queue_items })}
             />
-          </label>
-          <label className="field">
+          </div>
+          <div className="field">
             <span>{t("arr.hunter.search_delay")}</span>
             <NumberStepper
               value={draft.hunter.search_delay_seconds}
@@ -354,7 +354,7 @@ export function ArrSettingsView({
               disabled={!editable}
               onChange={(search_delay_seconds) => updateHunter({ search_delay_seconds })}
             />
-          </label>
+          </div>
         </div>
 
         <div className="field-grid">
@@ -392,7 +392,7 @@ export function ArrSettingsView({
             label={t("arr.cleaner.enabled")}
             onChange={(enabled) => updateCleaner({ enabled })}
           />
-          <label className="field">
+          <div className="field">
             <span>{t("arr.cleaner.interval")}</span>
             <NumberStepper
               value={draft.cleaner.interval_minutes}
@@ -402,7 +402,7 @@ export function ArrSettingsView({
               disabled={!editable}
               onChange={(interval_minutes) => updateCleaner({ interval_minutes })}
             />
-          </label>
+          </div>
           <Checkbox
             checked={draft.cleaner.dry_run}
             disabled={!editable}
@@ -418,7 +418,7 @@ export function ArrSettingsView({
             label={t("arr.cleaner.stalled_enabled")}
             onChange={(stalled_enabled) => updateCleaner({ stalled_enabled })}
           />
-          <label className="field">
+          <div className="field">
             <span>{t("arr.cleaner.stalled_strikes")}</span>
             <NumberStepper
               value={draft.cleaner.stalled_max_strikes}
@@ -428,7 +428,7 @@ export function ArrSettingsView({
               disabled={!editable || !draft.cleaner.stalled_enabled}
               onChange={(stalled_max_strikes) => updateCleaner({ stalled_max_strikes })}
             />
-          </label>
+          </div>
         </div>
 
         <div className="field-grid">
@@ -438,7 +438,7 @@ export function ArrSettingsView({
             label={t("arr.cleaner.slow_enabled")}
             onChange={(slow_enabled) => updateCleaner({ slow_enabled })}
           />
-          <label className="field">
+          <div className="field">
             <span>{t("arr.cleaner.slow_strikes")}</span>
             <NumberStepper
               value={draft.cleaner.slow_max_strikes}
@@ -448,8 +448,8 @@ export function ArrSettingsView({
               disabled={!editable || !draft.cleaner.slow_enabled}
               onChange={(slow_max_strikes) => updateCleaner({ slow_max_strikes })}
             />
-          </label>
-          <label className="field">
+          </div>
+          <div className="field">
             <span>{t("arr.cleaner.slow_min_speed")}</span>
             <NumberStepper
               value={draft.cleaner.slow_min_speed_kibps}
@@ -460,8 +460,8 @@ export function ArrSettingsView({
               disabled={!editable || !draft.cleaner.slow_enabled}
               onChange={(slow_min_speed_kibps) => updateCleaner({ slow_min_speed_kibps })}
             />
-          </label>
-          <label className="field">
+          </div>
+          <div className="field">
             <span>{t("arr.cleaner.slow_max_eta")}</span>
             <NumberStepper
               value={draft.cleaner.slow_max_eta_minutes}
@@ -472,7 +472,7 @@ export function ArrSettingsView({
               disabled={!editable || !draft.cleaner.slow_enabled}
               onChange={(slow_max_eta_minutes) => updateCleaner({ slow_max_eta_minutes })}
             />
-          </label>
+          </div>
         </div>
 
         <div className="field-grid">
@@ -482,7 +482,7 @@ export function ArrSettingsView({
             label={t("arr.cleaner.import_enabled")}
             onChange={(import_failed_enabled) => updateCleaner({ import_failed_enabled })}
           />
-          <label className="field">
+          <div className="field">
             <span>{t("arr.cleaner.removal_limit")}</span>
             <NumberStepper
               value={draft.cleaner.max_removals || 20}
@@ -492,8 +492,8 @@ export function ArrSettingsView({
               disabled={!editable}
               onChange={(max_removals) => updateCleaner({ max_removals })}
             />
-          </label>
-          <label className="field">
+          </div>
+          <div className="field">
             <span className="field-label-row">
               {t("arr.cleaner.import_strikes")}
               <InfoPopover text={t("arr.cleaner.import_strikes_help")} />
@@ -506,7 +506,7 @@ export function ArrSettingsView({
               disabled={!editable || !draft.cleaner.import_failed_enabled}
               onChange={(import_failed_max_strikes) => updateCleaner({ import_failed_max_strikes })}
             />
-          </label>
+          </div>
           <label className="field">
             <span className="field-label-row">
               {t("arr.cleaner.pattern_mode")}
