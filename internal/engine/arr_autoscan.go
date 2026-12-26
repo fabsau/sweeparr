@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -148,7 +149,7 @@ func (w *ServerWorker) SubmitArrInstanceEvent(ctx context.Context, source, insta
 	}
 
 	canAccess := func(section media.Section) bool {
-		return len(libraryAccess) == 0 || libraryAccess[0](section.Title)
+		return slices.Contains(cfg.EnabledLibraries, section.Title) && (len(libraryAccess) == 0 || libraryAccess[0](section.Title))
 	}
 
 	// Group paths by (sectionKey, targetDir)
@@ -487,6 +488,10 @@ func (w *ServerWorker) executeArrTrigger(tr *PendingArrTrigger) {
 	defer cancel()
 
 	cfg := w.getCfgSnapshot()
+	if !slices.Contains(cfg.EnabledLibraries, tr.Library) {
+		w.removeArrTrigger(tr)
+		return
+	}
 	locked, busy := lockArrFiles(w.demoFileConfig(cfg), tr.files)
 	if len(locked) != 0 {
 		defer w.NotifyUploads()
@@ -633,7 +638,7 @@ func (w *ServerWorker) executeArrTrigger(tr *PendingArrTrigger) {
 			}
 			if matched {
 				item.Status, item.Missing = evaluateItemStatus(*item, cfg, w.db.GetDisabledCapsMap(w.rec.ID)[targetSec.Title], w.db.GetCapModesMap(w.rec.ID)[targetSec.Title])
-				if err := w.db.UpsertItems(w.rec.ID, []db.MediaItem{*item}); err != nil {
+				if err := w.storeEnabledItems([]db.MediaItem{*item}); err != nil {
 					w.retryArrTrigger(tr, "Could not update cached Plex item")
 					return
 				}
@@ -687,7 +692,7 @@ func (w *ServerWorker) executeArrTrigger(tr *PendingArrTrigger) {
 		for i := range batch {
 			batch[i].Status, batch[i].Missing = evaluateItemStatus(batch[i], cfg, disabled, modes)
 		}
-		if err := w.db.UpsertItems(w.rec.ID, batch); err != nil {
+		if err := w.storeEnabledItems(batch); err != nil {
 			w.retryArrTrigger(tr, "Could not store the refreshed Plex catalog")
 			return
 		}

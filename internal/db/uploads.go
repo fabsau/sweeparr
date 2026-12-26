@@ -145,6 +145,9 @@ func (d *DB) AddUpload(serverID string, j UploadJob) (bool, error) {
 	if !exists {
 		return false, errors.New("transfer queue is full; imported file must be retried")
 	}
+	if restored, err := d.restoreLibraryUpload(serverID, j); err != nil || restored {
+		return restored, err
+	}
 	if j.Kind == "upload" && j.Status == "waiting_scan" {
 		// A previously ambiguous part can become an exact match later. Never
 		// revive a cancelled transfer or a failed copy with a remote handle.

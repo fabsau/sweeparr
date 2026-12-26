@@ -12,6 +12,7 @@ import (
 // part keys so post-run reconciliation can distinguish newly verified members
 // from pre-existing verified siblings or replaced parts across restarts.
 type SeasonMemberBaseline struct {
+	Version      string          `json:"version,omitempty"`
 	ItemKey      string          `json:"item_key"`
 	RatingKey    string          `json:"rating_key"`
 	MissingIntro bool            `json:"missing_intro"`

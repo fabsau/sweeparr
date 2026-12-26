@@ -89,6 +89,7 @@ func TestFLIX119ChapterImageGate(t *testing.T) {
 			defer srv.Close()
 			adapter := plex.NewClient(srv.URL, "test", false)
 			cfg := config.DefaultScannerConfig()
+			cfg.EnabledLibraries = []string{"Series"}
 			cfg.LibraryCapabilities = map[string][]string{"Series": {"chapters"}}
 			cfg.Uploads = &config.UploadConfig{Enabled: true, StagingDir: filepath.Join(root, ".stage"), Mappings: []config.UploadMapping{{Source: root, AnalysisMode: "required", Remote: "test"}}}
 			worker, d := newTestWorker(t, adapter, cfg)
@@ -299,6 +300,7 @@ func TestFLIX120ChapterEvidence(t *testing.T) {
 			defer srv.Close()
 			adapter := plex.NewClient(srv.URL, "test", false)
 			cfg := config.DefaultScannerConfig()
+			cfg.EnabledLibraries = []string{"Series"}
 			cfg.LibraryCapabilities = map[string][]string{"Series": {"chapters"}}
 			cfg.Uploads = &config.UploadConfig{Enabled: true, StagingDir: filepath.Join(root, ".stage"), Mappings: []config.UploadMapping{{Source: root, AnalysisMode: "required", Remote: "test"}}}
 			worker, d := newTestWorker(t, adapter, cfg)

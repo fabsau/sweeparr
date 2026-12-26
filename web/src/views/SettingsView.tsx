@@ -1,6 +1,6 @@
 import { LoadingState } from "../components/LoadingState";
 import { useSecurityVerification } from "../components/SecurityVerification";
-import { comparableSettings } from "../utils/settings";
+import { useScannerDraft } from "./useScannerDraft";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Save, Trash2 } from "lucide-react";
@@ -54,10 +54,6 @@ export function SettingsView({
   const [savedPrefs, setSavedPrefs] = useState<DisplayPreferences>(displayPrefs);
   const [prefsDraft, setPrefsDraft] = useState<DisplayPreferences>(displayPrefs);
 
-  // Per-server Scanner Config state (when serverId & status are available)
-  const [savedCfg, setSavedCfg] = useState<ScannerConfig | null>(status?.config || null);
-  const [cfg, setCfg] = useState<ScannerConfig | null>(status?.config || null);
-
   // Admin System & Deployment settings (saved via PUT /api/admin/security-settings)
   const [securityLoaded, setSecurityLoaded] = useState(!isAdmin);
   const [securityError, setSecurityError] = useState("");
@@ -84,11 +80,6 @@ export function SettingsView({
   }, [displayPrefs]);
 
   useEffect(() => {
-    setSavedCfg(status?.config || null);
-    setCfg(status?.config || null);
-  }, [serverId, status?.config]);
-
-  useEffect(() => {
     if (!isAdmin) return;
     void api<SecuritySettings>("/api/admin/security-settings")
       .then((res) => {
@@ -109,17 +100,15 @@ export function SettingsView({
     return () => window.removeEventListener("sweeparr:update-preference", handleUpdate);
   }, []);
 
-  const libNames = status?.libraries.map((library) => library.title) || [];
+  const availableLibraries = status?.available_libraries ?? [];
+  const libNames = availableLibraries.map((library) => library.title);
+  const { cfg, cfgDirty, updateCfg, markSaved } = useScannerDraft(serverId, status?.config ?? null, libNames);
   const prefsDirty =
     isAdmin &&
     (prefsDraft.number_locale !== savedPrefs.number_locale ||
       prefsDraft.datetime_locale !== savedPrefs.datetime_locale ||
       prefsDraft.time_format !== savedPrefs.time_format ||
       prefsDraft.default_page_size !== savedPrefs.default_page_size);
-
-  const cfgDirty = Boolean(
-    cfg && savedCfg && comparableSettings(cfg, libNames) !== comparableSettings(savedCfg, libNames),
-  );
 
   const secDirty =
     isAdmin &&
@@ -132,10 +121,6 @@ export function SettingsView({
     onDirtyChange(dirty);
     return () => onDirtyChange(false);
   }, [dirty, onDirtyChange]);
-
-  const updateCfg = (updater: (prev: ScannerConfig) => ScannerConfig) => {
-    setCfg((prev) => (prev ? updater(prev) : prev));
-  };
 
   async function save() {
     setSaving(true);
@@ -158,8 +143,7 @@ export function SettingsView({
           path_mappings: (cfg.path_mappings || []).filter((m) => m.remote.trim() && m.local.trim()),
         };
         await serverApi(serverId, "/config", "PUT", payload);
-        setSavedCfg(payload);
-        setCfg(payload);
+        markSaved(payload);
       }
       if (secDirty && isAdmin) {
         const saved = await api<SecuritySettings>("/api/admin/security-settings", "PUT", {
@@ -499,7 +483,7 @@ export function SettingsView({
       {category === "scanner" && cfg && status && (
         <>
           {/* 1. Libraries & Capabilities */}
-          <LibrariesAndCapsCard cfg={cfg} libraries={status.libraries} canScan={canScan} onChangeCfg={updateCfg} />
+          <LibrariesAndCapsCard cfg={cfg} libraries={availableLibraries} canScan={canScan} onChangeCfg={updateCfg} />
 
           {/* 2. Scan Behavior, Budget & Sync */}
           <div className="card form-section">

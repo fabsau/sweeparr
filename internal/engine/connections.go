@@ -94,7 +94,7 @@ func (m *Manager) UpdateConnection(id, name, rawURL, token string, verify bool) 
 	}
 	old.Stop()
 	// Every loop has exited before replacing its connection and persisted record.
-	rec.Config = old.getCfgSnapshot()
+	rec.Config = old.scannerSettings(old.getCfgSnapshot())
 	if err := m.db.UpsertServer(rec); err != nil {
 		previous := old.rec
 		previous.Config = rec.Config

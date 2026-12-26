@@ -151,7 +151,9 @@ func TestFLIX126CleanerForceImportMidDryRunAndDisabledInstance(t *testing.T) {
 					case "mid-server-dryrun":
 						next := cfg
 						next.DryRun = true
-						w.UpdateConfig(next, true)
+						if _, err := w.UpdateConfig(next, true); err != nil {
+							t.Errorf("update dry run: %v", err)
+						}
 					case "mid-cleaner-dryrun":
 						arrCopy := *cfg.Arr
 						arrCopy.Cleaner.DryRun = true

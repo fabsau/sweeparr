@@ -91,6 +91,22 @@ Enable the capabilities you actually want Plex to generate, and set their trigge
 
 ---
 
+## Scanner libraries and queue priority
+
+Under **Settings → Scanner**, clear a library checkbox and save to remove its catalog, scan queue, blocklist entries and pending imports from Sweeparr. Select it again to rebuild from Plex. This leaves media files, Plex libraries, transfer receipts and history intact. Transfers already running can finish. Scheduled rclone maintenance tasks have separate settings.
+
+A successful sync retires deleted Plex libraries and clears stale entries from empty sections. Disabled sections remain available in Scanner settings. Full sync and webhooks respect the selection. **Breaking change** for configuration clients — include `enabled_libraries` on every scanner settings update. An empty list disables all libraries. The existing database can be used.
+
+Due imports awaiting scan verification take priority over the cloud catalog. Sweeparr checks ready files first, alternates preview publication checks with scans and favors imports with fewer remaining capabilities. A download listed in Arr is insufficient to identify a local Plex file. A transfer retry stays with the uploader.
+
+### Scans that find no markers
+
+A required intro, credit or DVR ad check can finish without a marker. Sweeparr must observe progress on a matching Plex detector, see it end, wait for metadata to settle and inspect the same file again. Plex does not report an explicit negative result. **Checked without a marker** describes the observed run, without claiming the file contains no intro, credits or ads. A request alone, elapsed time, ambiguous activity, errors and invalid marker offsets cannot satisfy the check, even under Best effort.
+
+Sweeparr remembers checks for the same Plex part and local file identity. Intro checks also depend on unchanged season membership. Before upload it checks Plex and the local version again. Other required analysis still needs its own evidence. The external preview generator still requires positive marker evidence from Plex.
+
+Existing exhausted local imports get a metadata recheck after 24 hours. An unchanged local file at the native retry limit can receive one additional request per missing capability after a day without a request. Intro recovery sends one forced request per season. Later checks only inspect metadata until the version changes or you explicitly retry.
+
 ## Webhook Configuration
 
 1. In Sweeparr, go to **Access → API Keys** and create a key with the **`webhook`** scope (optionally restricted to a specific server and/or libraries).

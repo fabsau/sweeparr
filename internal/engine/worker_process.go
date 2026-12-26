@@ -196,13 +196,19 @@ func (w *ServerWorker) processItem(item *db.MediaItem, cfg config.ScannerConfig)
 		detail = "added:" + strings.Join(addedCaps, ",")
 	}
 	if len(omitted) > 0 {
-		detail = strings.TrimPrefix(detail+"|best effort unavailable: "+strings.Join(omitted, ","), "|")
+		for _, cap := range omitted {
+			label := "best effort unavailable: "
+			if capabilitySupportsNoMatch(cap) {
+				label = "checked without marker: "
+			}
+			detail = strings.TrimPrefix(detail+"|"+label+cap, "|")
+		}
 	}
 	if chapterless {
 		detail = strings.TrimPrefix(detail+"|chapters not applicable: verified media container without chapter data", "|")
 	}
 	w.db.AddEvent(w.rec.ID, "info", "scan", fmt.Sprintf("Completed %s (%s)", item.Title, item.Library))
-	if err := w.db.UpsertItems(w.rec.ID, []db.MediaItem{*updated}); err != nil {
+	if err := w.db.RefreshItem(w.rec.ID, *updated); err != nil {
 		w.recordScanFailure(item, cfg, "error:could not save verified Plex metadata", nil, item.Missing, startedAt)
 		return
 	}

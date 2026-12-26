@@ -7,8 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"sort"
-	"strings"
+	"slices"
 	"syscall"
 	"time"
 
@@ -19,6 +18,7 @@ import (
 
 func (w *ServerWorker) GetStatus() map[string]any {
 	w.mu.RLock()
+	cfg, prefer := w.cfg, w.nextPickClass
 	catVer := w.catalogVersion
 	cachedVer := w.cachedCatalogVer
 	discovered := append([]db.LibrarySummary(nil), w.discoveredLibs...)
@@ -27,13 +27,8 @@ func (w *ServerWorker) GetStatus() map[string]any {
 	if cachedVer != catVer {
 		agg, libs, _ := w.db.GetAggregates(w.rec.ID)
 		libs = mergeDiscoveredLibraries(libs, discovered)
-		prio, auto, prioCount, _ := w.db.GetQueuePreview(w.rec.ID, 1)
-		var nextUp *db.MediaItem
-		if len(prio) > 0 {
-			nextUp = &prio[0]
-		} else if len(auto) > 0 {
-			nextUp = &auto[0]
-		}
+		prioCount := w.db.PriorityCount(w.rec.ID)
+		nextUp, _, _ := w.db.PickNextItemForClass(w.rec.ID, cfg, prefer)
 		w.mu.Lock()
 		w.cachedAgg = agg
 		w.cachedLibs = libs
@@ -147,9 +142,10 @@ func (w *ServerWorker) GetStatus() map[string]any {
 			"active_parts":         activeParts,
 			"next_release_seconds": nextRel,
 		},
-		"totals":    agg,
-		"libraries": libs,
-		"config":    visibleConfig,
+		"totals":              agg,
+		"libraries":           activeLibraries(libs, w.cfg.EnabledLibraries),
+		"available_libraries": libs,
+		"config":              visibleConfig,
 	}
 }
 
@@ -167,9 +163,8 @@ func (w *ServerWorker) Pause(minutes int) {
 	} else {
 		w.daemonDetail = "Scanner paused by user"
 	}
-	cfg := w.cfg
+	_ = w.db.UpdateServerConfig(w.rec.ID, w.scannerSettings(w.cfg))
 	w.mu.Unlock()
-	_ = w.db.UpdateServerConfig(w.rec.ID, cfg)
 	w.db.AddEvent(w.rec.ID, "info", "control", "Scanner paused")
 	w.wake()
 	w.bumpVersion(false)
@@ -179,9 +174,8 @@ func (w *ServerWorker) Resume() {
 	w.mu.Lock()
 	w.cfg.Paused = false
 	w.cfg.PausedUntil = 0
-	cfg := w.cfg
+	_ = w.db.UpdateServerConfig(w.rec.ID, w.scannerSettings(w.cfg))
 	w.mu.Unlock()
-	_ = w.db.UpdateServerConfig(w.rec.ID, cfg)
 	w.db.AddEvent(w.rec.ID, "info", "control", "Scanner resumed")
 	w.wake()
 	w.bumpVersion(false)
@@ -229,24 +223,43 @@ func (w *ServerWorker) IgnoreCurrent() int64 {
 	return n
 }
 
-func (w *ServerWorker) UpdateConfig(cfg config.ScannerConfig, allowMediaMappings bool) config.ScannerConfig {
+func (w *ServerWorker) UpdateConfig(cfg config.ScannerConfig, allowMediaMappings bool) (config.ScannerConfig, error) {
 	clean := config.SanitizeScannerConfig(cfg)
 	w.mu.Lock()
 	clean.Uploads = w.cfg.Uploads
 	clean.Arr = w.cfg.Arr
 	clean.PreviewProvider = w.cfg.PreviewProvider
+	clean.LibraryDiscoveryPending = w.cfg.LibraryDiscoveryPending
 	clean.Paused = w.cfg.Paused
 	clean.PausedUntil = w.cfg.PausedUntil
 	if !allowMediaMappings {
 		clean.PathMappings = w.cfg.PathMappings
 	}
+	changed := !slices.Equal(clean.EnabledLibraries, w.cfg.EnabledLibraries)
+	var err error
+	if changed {
+		_, err = w.db.ReconcileLibraries(w.rec.ID, w.scannerSettings(clean), nil, nil)
+	} else {
+		err = w.db.UpdateServerConfig(w.rec.ID, w.scannerSettings(clean))
+	}
+	if err != nil {
+		old := w.cfg
+		w.mu.Unlock()
+		w.db.AddEvent(w.rec.ID, "error", "config", "Could not save scanner settings")
+		return old, err
+	}
 	w.cfg = clean
+	if changed {
+		w.refreshReq = true
+	}
 	w.mu.Unlock()
-	_ = w.db.UpdateServerConfig(w.rec.ID, clean)
+	if changed {
+		w.pruneDisabledTriggers()
+	}
 	w.db.AddEvent(w.rec.ID, "info", "config", "Settings updated")
 	w.wake()
 	w.bumpVersion(true)
-	return clean
+	return clean, nil
 }
 
 func (w *ServerWorker) TestConnection(ctx context.Context) (media.ServerIdentity, []media.Section, error) {
@@ -254,8 +267,8 @@ func (w *ServerWorker) TestConnection(ctx context.Context) (media.ServerIdentity
 	if err != nil {
 		return media.ServerIdentity{}, nil, err
 	}
-	secs, _ := w.adapter.Sections(ctx)
-	return id, secs, nil
+	secs, err := w.adapter.Sections(ctx)
+	return id, secs, err
 }
 
 func (w *ServerWorker) CheckPlexSettings(ctx context.Context) ([]media.SettingsCheckRow, error) {
@@ -267,6 +280,13 @@ func (w *ServerWorker) FetchThumb(ctx context.Context, path string) ([]byte, str
 }
 
 func (w *ServerWorker) CancelActivity(ctx context.Context, uuid string) error {
+	w.mu.Lock()
+	for _, d := range w.resDiag {
+		if d.markerUUID == uuid {
+			d.ambiguous = true
+		}
+	}
+	w.mu.Unlock()
 	return w.adapter.CancelActivity(ctx, uuid)
 }
 
@@ -292,6 +312,9 @@ func (w *ServerWorker) ScanLibrary(library string) int {
 	w.mu.RLock()
 	enabled := w.cfg.EnabledLibraries
 	w.mu.RUnlock()
+	if len(enabled) == 0 || (library != "" && !slices.Contains(enabled, library)) {
+		return 0
+	}
 	n, _ := w.db.EnqueueLibrary(w.rec.ID, library, enabled)
 	w.Resume()
 	w.bumpVersion(true)
@@ -303,11 +326,7 @@ func (w *ServerWorker) ListLibraries() []db.LibrarySummary {
 	w.mu.RLock()
 	discovered := append([]db.LibrarySummary(nil), w.discoveredLibs...)
 	w.mu.RUnlock()
-	libs = mergeDiscoveredLibraries(libs, discovered)
-	if libs == nil {
-		return []db.LibrarySummary{}
-	}
-	return libs
+	return activeLibraries(mergeDiscoveredLibraries(libs, discovered), w.getCfgSnapshot().EnabledLibraries)
 }
 
 // CheckPathAccess verifies whether the container can stat and read a remote media file path
@@ -460,7 +479,7 @@ func (w *ServerWorker) IngestItem(ctx context.Context, ratingKey, library string
 	st, miss := evaluateItemStatus(*it, cfg, disabledMap[it.Library], capModesMap[it.Library])
 	it.Status = st
 	it.Missing = miss
-	if err := w.db.UpsertItems(w.rec.ID, []db.MediaItem{*it}); err != nil {
+	if err := w.storeEnabledItems([]db.MediaItem{*it}); err != nil {
 		return it, false, err
 	}
 	queued := false
@@ -492,23 +511,4 @@ func (w *ServerWorker) CurrentItemKey() string {
 		return w.currentItem.Key
 	}
 	return ""
-}
-
-func discoveredLibrary(sec media.Section, modes map[string]string, disabled []string) db.LibrarySummary {
-	kind := map[string]string{"movie": "movie", "show": "episode", "artist": "track"}[sec.Type]
-	return db.LibrarySummary{Title: sec.Title, Kind: kind, Pct: 100, CapModes: modes, DisabledCaps: disabled, CapStats: map[string]db.CapStat{}}
-}
-
-func mergeDiscoveredLibraries(libs, discovered []db.LibrarySummary) []db.LibrarySummary {
-	seen := map[string]bool{}
-	for _, lib := range libs {
-		seen[lib.Title] = true
-	}
-	for _, lib := range discovered {
-		if !seen[lib.Title] {
-			libs = append(libs, lib)
-		}
-	}
-	sort.Slice(libs, func(i, j int) bool { return strings.ToLower(libs[i].Title) < strings.ToLower(libs[j].Title) })
-	return libs
 }

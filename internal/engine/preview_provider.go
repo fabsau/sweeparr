@@ -638,7 +638,7 @@ func (w *ServerWorker) verifyCompletedMPG(ctx context.Context, cfg config.Scanne
 			disabled := w.db.GetDisabledCapsMap(w.rec.ID)[res.Library]
 			modes := w.db.GetCapModesMap(w.rec.ID)[res.Library]
 			updated.Status, updated.Missing = evaluateItemStatus(*updated, cfg, disabled, modes)
-			_ = w.db.UpsertItems(w.rec.ID, []db.MediaItem{*updated})
+			_ = w.db.RefreshItem(w.rec.ID, *updated)
 			p, _ := w.db.AnalysisProgress(w.rec.ID, updated.Key, res.FileVersion)
 			if p.Caps == nil {
 				p.Caps = map[string]db.CapabilityAttempt{}
@@ -688,7 +688,7 @@ func (w *ServerWorker) verifyCompletedMPG(ctx context.Context, cfg config.Scanne
 			disabled := w.db.GetDisabledCapsMap(w.rec.ID)[res.Library]
 			modes := w.db.GetCapModesMap(w.rec.ID)[res.Library]
 			updated.Status, updated.Missing = evaluateItemStatus(*updated, cfg, disabled, modes)
-			_ = w.db.UpsertItems(w.rec.ID, []db.MediaItem{*updated})
+			_ = w.db.RefreshItem(w.rec.ID, *updated)
 			p, _ := w.db.AnalysisProgress(w.rec.ID, updated.Key, res.FileVersion)
 			if p.Caps == nil {
 				p.Caps = map[string]db.CapabilityAttempt{}
@@ -732,7 +732,7 @@ func (w *ServerWorker) verifyCompletedMPG(ctx context.Context, cfg config.Scanne
 	disabled := w.db.GetDisabledCapsMap(w.rec.ID)[res.Library]
 	modes := w.db.GetCapModesMap(w.rec.ID)[res.Library]
 	updated.Status, updated.Missing = evaluateItemStatus(*updated, cfg, disabled, modes)
-	_ = w.db.UpsertItems(w.rec.ID, []db.MediaItem{*updated})
+	_ = w.db.RefreshItem(w.rec.ID, *updated)
 	p, _ := w.db.AnalysisProgress(w.rec.ID, updated.Key, res.FileVersion)
 	delete(p.Caps, capName)
 	_ = w.db.SaveAnalysisProgress(w.rec.ID, updated.Key, p)
@@ -1059,7 +1059,7 @@ func (w *ServerWorker) finishPublishedAnalyzeReservation(ctx context.Context, cf
 	disabled := w.db.GetDisabledCapsMap(w.rec.ID)[res.Library]
 	modes := w.db.GetCapModesMap(w.rec.ID)[res.Library]
 	updated.Status, updated.Missing = evaluateItemStatus(*updated, cfg, disabled, modes)
-	_ = w.db.UpsertItems(w.rec.ID, []db.MediaItem{*updated})
+	_ = w.db.RefreshItem(w.rec.ID, *updated)
 
 	verified, partMissing := plexPartVerified(updated, "previews", res.PartKey)
 	if partMissing {

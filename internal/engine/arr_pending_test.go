@@ -9,7 +9,9 @@ import (
 
 func TestAcceptedArrImportsSurviveRestartAndActiveBatchReplacement(t *testing.T) {
 	adapter := &mockMediaAdapter{sections: []media.Section{{Key: "1", Title: "Movies", Type: "movie", Locations: []string{"/media"}}}}
-	worker, database := newTestWorker(t, adapter, config.DefaultScannerConfig())
+	cfg := config.DefaultScannerConfig()
+	cfg.EnabledLibraries = []string{"Movies"}
+	worker, database := newTestWorker(t, adapter, cfg)
 	first, err := worker.SubmitArrEvent(t.Context(), "Radarr", "radarr", "Movies", []string{"/media/Film/one.mkv"}, []string{"Film"})
 	if err != nil || !first.Accepted {
 		t.Fatal(first, err)
@@ -42,7 +44,9 @@ func TestAcceptedArrImportsSurviveRestartAndActiveBatchReplacement(t *testing.T)
 
 func TestArrWebhookIsNotAcknowledgedWhenPersistenceFails(t *testing.T) {
 	adapter := &mockMediaAdapter{sections: []media.Section{{Key: "1", Title: "Movies", Type: "movie", Locations: []string{"/media"}}}}
-	worker, database := newTestWorker(t, adapter, config.DefaultScannerConfig())
+	cfg := config.DefaultScannerConfig()
+	cfg.EnabledLibraries = []string{"Movies"}
+	worker, database := newTestWorker(t, adapter, cfg)
 	database.Close()
 	result, err := worker.SubmitArrEvent(t.Context(), "Radarr", "radarr", "Movies", []string{"/media/Film/one.mkv"}, nil)
 	if err == nil || result.Accepted {

@@ -44,3 +44,35 @@ test("settings tabs switch cleanly on desktop, tablet, and mobile", async ({ pag
     expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.innerWidth + 1);
   }
 });
+
+test("removing a library leaves it selectable and rebuilding restores its catalog", async ({ page }) => {
+  await loginAsDemoAdmin(page);
+  await page.goto("/settings/scanner");
+  const music = page.getByRole("checkbox", { name: "Music", exact: true });
+  const save = page.getByRole("button", { name: "Save Settings", exact: true });
+  const status = async () => {
+    const response = await page.request.get("/api/servers/demo/status");
+    expect(response.ok()).toBeTruthy();
+    return (await response.json()).libraries as { title: string; total: number }[];
+  };
+  await expect(music).toBeChecked();
+  const toggle = async () => {
+    await music.press("Space");
+    await expect(save).toBeEnabled();
+    const saved = page.waitForResponse(
+      (response) => response.url().endsWith("/api/servers/demo/config") && response.request().method() === "PUT",
+    );
+    await save.click();
+    expect((await saved).ok()).toBeTruthy();
+    await expect(save).toBeDisabled();
+  };
+  await toggle();
+  await page.reload();
+  await expect(music).toBeAttached();
+  await expect(music).not.toBeChecked();
+  expect((await status()).map((library) => library.title)).not.toContain("Music");
+  await toggle();
+  await expect
+    .poll(async () => (await status()).find((library) => library.title === "Music")?.total)
+    .toBeGreaterThan(0);
+});

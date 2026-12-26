@@ -245,6 +245,11 @@ func (w *ServerWorker) evaluateSeasonIntro(current *db.MediaItem, cfg config.Sca
 	}
 
 	if batch.Exhausted && batch.ExhaustedFingerprint == fp {
+		if batch.Attempts == cfg.MaxAttempts && localRecoveryDue(jobs, batch.LastRequestedAt, nowUnix) {
+			// Keep the exhausted flag until fresh marker evidence arrives.
+			// Persisting LastRequestedAt before dispatch protects all siblings.
+			return seasonIntroDecision{ready: true, fingerprint: fp, batch: batch}, nil
+		}
 		reason := "exhausted: intro attempts reached limit for unchanged season"
 		if batch.LastError != "" {
 			reason = batch.LastError

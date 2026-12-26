@@ -364,9 +364,15 @@ func (m plexMetadata) toMediaItem(library string) db.MediaItem {
 		}
 		return true
 	}
+	var invalidMarkers []string
 	introOK, creditsOK, adsOK := false, false, false
 	for _, mk := range m.Marker {
 		if !validMarker(mk.StartTimeOffset, mk.EndTimeOffset) {
+			typ := mk.Type
+			if typ == "ad" || typ == "commercial" {
+				typ = "ads"
+			}
+			invalidMarkers = append(invalidMarkers, typ)
 			continue
 		}
 		switch mk.Type {
@@ -432,6 +438,7 @@ func (m plexMetadata) toMediaItem(library string) db.MediaItem {
 	}
 	isDVR := m.ChannelIdentifier != "" || strings.TrimSpace(m.ChannelTitle) != "" || m.ChannelID != "" || isFlexTruthy(m.Live)
 	return db.MediaItem{
+		InvalidMarkers:       invalidMarkers,
 		SeasonKey:            string(m.ParentRatingKey),
 		HasChapterBoundaries: len(m.Chapter) > 0,
 		Key:                  library + ":" + string(m.RatingKey),

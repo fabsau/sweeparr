@@ -57,11 +57,6 @@ func (w *ServerWorker) reconcileCatalog(cfg config.ScannerConfig, automatic bool
 		w.NotifyUploads()
 		w.bumpVersion(true)
 	}()
-	if automatic {
-		if err := w.db.RecheckParkedImports(w.rec.ID, time.Now().Unix()); err != nil {
-			w.db.AddEvent(w.rec.ID, "warning", "upload", "Could not schedule parked files for verification")
-		}
-	}
 	var pending []string
 	var cursor string
 	var added int

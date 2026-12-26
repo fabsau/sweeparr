@@ -97,6 +97,8 @@ func newTestServer(t *testing.T) (*httptest.Server, *http.Client, *db.DB) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	scanner := config.DefaultScannerConfig()
+	scanner.EnabledLibraries = []string{"Movies", "TV Shows", "Music"}
 	if err := database.UpsertServer(db.ServerRecord{
 		ID:        "default",
 		Name:      "Default",
@@ -105,7 +107,7 @@ func newTestServer(t *testing.T) (*httptest.Server, *http.Client, *db.DB) {
 		TokenEnc:  encTok,
 		SSLVerify: false,
 		Enabled:   true,
-		Config:    config.DefaultScannerConfig(),
+		Config:    scanner,
 		CreatedAt: time.Now().Unix(),
 	}); err != nil {
 		t.Fatal(err)

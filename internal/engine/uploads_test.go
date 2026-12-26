@@ -97,9 +97,13 @@ func TestVerifiedImportUploadsExactFile(t *testing.T) {
 	if mapping, _ := uploadMapping(cfg.Uploads, filepath.Join(stage, "staged.mkv")); mapping != nil {
 		t.Fatal("staging directory is eligible for upload")
 	}
+	cfg.EnabledLibraries = []string{"Movies"}
 	worker, database := newTestWorker(t, &mockMediaAdapter{}, cfg)
 	defer database.Close()
 	item := db.MediaItem{Key: "1", Title: "Title", Library: "Movies", FileParts: []db.MediaFilePart{{Path: filename, Key: "/library/parts/1/file.mkv", Size: int64(len(body))}}, Status: "pending"}
+	if err := database.UpsertItems(worker.rec.ID, []db.MediaItem{item}); err != nil {
+		t.Fatal(err)
+	}
 	locks, busy := lockArrFiles(cfg, map[string]struct{}{filename: {}, filepath.Join(remote, part): {}})
 	if matched, added, registerErr := worker.registerUploads(item, locks, cfg.Uploads); busy || len(locks) != 1 || !matched || added != 1 || registerErr != nil {
 		t.Fatalf("local import wasn't locked and registered")
@@ -117,7 +121,7 @@ func TestVerifiedImportUploadsExactFile(t *testing.T) {
 		t.Fatalf("analysis failed to lock the exact pending upload: %v", err)
 	}
 	item.Status = "complete"
-	if err := database.UpsertItems(worker.rec.ID, []db.MediaItem{item}); err != nil {
+	if err := database.MarkItemResult(worker.rec.ID, item.Key, "complete", 1, 0, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	worker.uploadsAfterAnalysis(&item, cfg, pending, openFiles)

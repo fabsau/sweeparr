@@ -296,3 +296,29 @@ func TestChapterBoundariesVsThumbnails(t *testing.T) {
 		t.Fatal("expected transient 500 on chapter image to surface as inspection error (unknown)")
 	}
 }
+
+func TestAuthoritativeSectionsAndEmptyPages(t *testing.T) {
+	for _, tc := range []struct {
+		body  string
+		valid bool
+	}{
+		{`{}`, false},
+		{`{"MediaContainer":{"size":2,"Directory":[{"key":"1","title":"Films","type":"movie"}]}}`, false},
+		{`{"MediaContainer":{"size":0}}`, true},
+		{`{"MediaContainer":{"size":1,"totalSize":2,"Directory":[{"key":"1","title":"Films","type":"movie"}]}}`, false},
+	} {
+		t.Run(tc.body, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(tc.body)) }))
+			defer srv.Close()
+			c := plex.NewClient(srv.URL, "token", false)
+			secs, err := c.Sections(t.Context())
+			if (err == nil) != tc.valid || (tc.valid && secs == nil) {
+				t.Fatal(secs, err)
+			}
+			_, _, err = c.ListSectionItems(t.Context(), media.Section{Key: "1", Type: "movie"}, 0, 25)
+			if (err == nil) != tc.valid {
+				t.Fatal(err)
+			}
+		})
+	}
+}

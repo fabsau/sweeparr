@@ -60,6 +60,8 @@ func (d *DB) ReconcileVersion(server string, j UploadJob) error {
 }
 
 type CapabilityAttempt struct {
+	MarkerCheckedAt    int64  `json:"marker_checked_at,omitempty"`
+	MarkerSeason       string `json:"marker_season,omitempty"`
 	Attempts           int    `json:"attempts"`
 	Requested          int64  `json:"requested"`
 	Error              string `json:"error,omitempty"`
@@ -117,8 +119,6 @@ func (d *DB) ImportRatingKeys(server, library string, paths map[string]bool) ([]
  WHERE i.server_id=? AND i.library=? AND i.skipped=0 AND json_extract(p.value,'$.path') IN (SELECT key FROM json_each(?)) LIMIT 500`, server, library, string(raw))
 }
 
-// Revisit parked imports when Plex might have produced new results. Preserve
-// the normal scan limit, with at most one recovery cycle per six hours.
 // parseIdentityMtimeSec extracts the Unix-seconds mtime from a sweeparr upload
 // identity ("dev:ino:size:mtime_ns"). Returns (0, false) for malformed values.
 func parseIdentityMtimeSec(identity string) (int64, bool) {
@@ -228,8 +228,8 @@ func (d *DB) ReconcileWaitingChapterItems(server string) (int, error) {
 func (d *DB) RecheckParkedImports(server string, now int64) error {
 	_, err := d.sql.Exec(`UPDATE items SET status='pending',next_retry_at=0
  WHERE server_id=? AND status='exhausted' AND skipped=0
- AND EXISTS(SELECT 1 FROM upload_jobs u WHERE u.server_id=items.server_id AND u.item_key=items.item_key AND u.status='waiting_scan')
- AND NOT EXISTS(SELECT 1 FROM scan_history h WHERE h.server_id=items.server_id AND h.item_key=items.item_key AND h.status='exhausted' AND h.finished_at>?)`, server, now-24*3600)
+ AND item_key IN (SELECT item_key FROM upload_jobs WHERE server_id=? AND kind='upload' AND status='waiting_scan')
+ AND NOT EXISTS(SELECT 1 FROM scan_history h WHERE h.server_id=items.server_id AND h.item_key=items.item_key AND h.status='exhausted' AND h.finished_at>?)`, server, server, now-24*3600)
 	return err
 }
 func (d *DB) RememberChapterless(server string, item MediaItem) error {
@@ -309,4 +309,32 @@ func (d *DB) SaveCapabilityReports(server string, j UploadJob, reports []Capabil
 	}
 	_, err = d.sql.Exec("UPDATE upload_jobs SET evidence_json=? WHERE server_id=? AND id=? AND identity=? AND item_key=?", string(data), server, j.ID, j.Identity, j.ItemKey)
 	return err
+}
+
+// CatalogProgress reads one page at a time. Never project a prior local result
+// onto an incoming file awaiting its own exact scan.
+func (d *DB) CatalogProgress(server string, keys []string) (map[string]AnalysisProgress, error) {
+	raw, err := json.Marshal(keys)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := d.sql.Query(`SELECT item_key,state FROM analysis_progress WHERE server_id=? AND item_key IN (SELECT value FROM json_each(?))
+ AND NOT EXISTS (SELECT 1 FROM upload_jobs u WHERE u.server_id=analysis_progress.server_id AND u.item_key=analysis_progress.item_key AND u.kind='upload' AND u.status='waiting_scan')`, server, string(raw))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := map[string]AnalysisProgress{}
+	for rows.Next() {
+		var key, state string
+		if err := rows.Scan(&key, &state); err != nil {
+			return nil, err
+		}
+		var progress AnalysisProgress
+		if err := json.Unmarshal([]byte(state), &progress); err != nil {
+			return nil, err
+		}
+		result[key] = progress
+	}
+	return result, rows.Err()
 }

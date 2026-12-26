@@ -218,7 +218,19 @@ func registerServerControlItemsRoutes(r chi.Router, database *db.DB, authSvc *au
 		if !decodeJSON(w, r, &cfg) {
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"config": wk.UpdateConfig(cfg, auth.HasScope(r.Context(), "admin"))})
+		if cfg.EnabledLibraries == nil {
+			writeErr(w, http.StatusBadRequest, "Specify enabled_libraries, using an empty list to disable all libraries")
+			return
+		}
+		saved, err := wk.UpdateConfig(cfg, auth.HasScope(r.Context(), "admin"))
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "Could not save scanner settings")
+			return
+		}
+		saved.Uploads = nil
+		saved.Arr = nil
+		saved.PreviewProvider = nil
+		writeJSON(w, http.StatusOK, map[string]any{"config": saved})
 	})
 
 	r.Post("/api/servers/{serverID}/connection/test", func(w http.ResponseWriter, r *http.Request) {
@@ -249,6 +261,7 @@ func registerServerControlItemsRoutes(r chi.Router, database *db.DB, authSvc *au
 			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
+		wk.TriggerRefresh(false)
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":          true,
 			"server_name": id.FriendlyName,

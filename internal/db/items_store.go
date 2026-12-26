@@ -15,6 +15,7 @@ type MediaFilePart struct {
 }
 
 type MediaItem struct {
+	InvalidMarkers       []string            `json:"-"`
 	VersionMissing       map[string][]string `json:"-"` // Per-version evidence from fresh Plex inspection only.
 	SeasonKey            string              `json:"-"` // from fresh inspection only
 	HasChapterBoundaries bool                `json:"-"` // true when Plex reports Chapter entries on fresh inspection
@@ -121,19 +122,32 @@ func missingCapFlags(missing []string) (string, [9]int) {
 }
 
 func (d *DB) UpsertItems(serverID string, items []MediaItem) error {
+	return d.writeItems(serverID, items, false)
+}
+
+// A late analysis result must not resurrect a removed catalog entry.
+func (d *DB) RefreshItem(serverID string, item MediaItem) error {
+	return d.writeItems(serverID, []MediaItem{item}, true)
+}
+
+func (d *DB) writeItems(serverID string, items []MediaItem, existingOnly bool) error {
 	tx, err := d.sql.Begin()
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	guard := ""
+	if existingOnly {
+		guard = " WHERE EXISTS (SELECT 1 FROM items WHERE server_id=?1 AND item_key=?2 AND library=?4)"
+	}
 	stmt, err := tx.Prepare(`
 		INSERT INTO items(
 			server_id, item_key, rating_key, library, kind, title, year, grandparent_title, parent_title, season_key, collection, is_dvr,
 			parent_index, item_index, bytes, parts_json, file_parts_json, missing_json,
 			miss_loudness, miss_voice, miss_chapters, miss_intro, miss_credits, miss_ads, miss_previews, miss_deep_analysis, miss_sonic,
 			status, added_at, updated_at
-		) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? ` + guard + `
 		ON CONFLICT(server_id, item_key) DO UPDATE SET
 			rating_key=excluded.rating_key, library=excluded.library, kind=excluded.kind, title=excluded.title,
 			year=CASE WHEN excluded.year>0 THEN excluded.year ELSE items.year END,
@@ -254,25 +268,26 @@ func (d *DB) QueryBlocklist(serverID string, limit int) ([]MediaItem, error) {
 	return d.queryMediaItems(`SELECT `+itemSelectCols+` FROM items WHERE server_id=? AND skipped=1 ORDER BY updated_at DESC, LOWER(title) ASC LIMIT ?`, serverID, limit)
 }
 
+func (d *DB) PriorityCount(serverID string) int {
+	var count int
+	_ = d.sql.QueryRow(`SELECT COUNT(*) FROM items WHERE server_id=? AND priority_pos>0 AND skipped=0`, serverID).Scan(&count)
+	return count
+}
+
 func (d *DB) GetQueuePreview(serverID string, limit int) ([]MediaItem, []MediaItem, int, error) {
 	if limit < 1 || limit > 100 {
 		limit = 25
 	}
-	var prioCount int
-	_ = d.sql.QueryRow(`SELECT COUNT(*) FROM items WHERE server_id=? AND priority_pos > 0 AND skipped=0`, serverID).Scan(&prioCount)
-
+	prioCount := d.PriorityCount(serverID)
 	prio, err := d.queryMediaItems(`SELECT `+itemSelectCols+`
 		FROM items WHERE server_id=? AND priority_pos > 0 AND skipped=0 ORDER BY priority_pos ASC LIMIT ?`, serverID, limit)
 	if err != nil {
 		return nil, nil, 0, err
 	}
-	localPriority := `(EXISTS (SELECT 1 FROM upload_jobs u WHERE u.server_id=items.server_id AND u.item_key=items.item_key AND u.kind='upload' AND u.status IN ('waiting_scan','retry'))
-		OR EXISTS (SELECT 1 FROM arr_items a WHERE a.server_id=items.server_id AND a.plex_item_key=items.item_key AND a.in_queue=1))`
 	auto, err := d.queryMediaItems(`SELECT `+itemSelectCols+`
-		FROM items WHERE server_id=? AND priority_pos = 0 AND skipped=0 AND status IN ('pending','retry')
-		ORDER BY CASE WHEN `+localPriority+` THEN 0 ELSE 1 END ASC,
-			CASE WHEN `+localPriority+` THEN json_array_length(missing_json) ELSE 999 END ASC,
-			added_at DESC LIMIT ?`, serverID, limit)
+        FROM items WHERE server_id=? AND priority_pos = 0 AND skipped=0 AND status IN ('pending','retry') AND next_retry_at<=?
+        ORDER BY CASE WHEN `+sqlWaitingUpload+` THEN COALESCE(json_array_length(missing_json),0) ELSE 999 END,
+            added_at DESC LIMIT ?`, serverID, time.Now().Unix(), serverID, limit)
 	if err != nil {
 		return nil, nil, 0, err
 	}

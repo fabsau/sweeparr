@@ -8,7 +8,7 @@ import (
 )
 
 // reservationPollInterval uses a bounded short interval (500ms) for the first
-// 6 seconds of a newly accepted Plex reservation so short-lived Plex tasks
+// 6 seconds after submission, including running marker detection, so short-lived tasks
 // (e.g. 2.5-3s intro scans) are observed without parallel pollers or idle traffic.
 // Paused and unresolved reservations back off to 30 seconds.
 func reservationPollInterval(res *db.AnalysisReservation, now time.Time) time.Duration {
@@ -18,7 +18,7 @@ func reservationPollInterval(res *db.AnalysisReservation, now time.Time) time.Du
 	if res.Lifecycle == "unresolved" || res.Lifecycle == "paused" {
 		return 30 * time.Second
 	}
-	if res.Provider == "plex" && res.Lifecycle == "submitted" && res.SubmittedAt > 0 {
+	if res.Provider == "plex" && (res.Lifecycle == "submitted" || res.Lifecycle == "running" && capabilitySupportsNoMatch(res.Capability)) && res.SubmittedAt > 0 {
 		age := now.Unix() - res.SubmittedAt
 		if age >= 0 && age < 6 {
 			return 500 * time.Millisecond

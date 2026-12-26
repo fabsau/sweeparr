@@ -97,7 +97,7 @@ func versionView(item *db.MediaItem, part db.MediaFilePart) (*db.MediaItem, bool
 func (w *ServerWorker) scanVersions(ctx context.Context, item, current *db.MediaItem, cfg config.ScannerConfig, jobs []db.UploadJob, files []*os.File, disabled []string, modes map[string]string, started time.Time) {
 	// Keep the entire Plex catalog entry. A complete version can transfer while
 	// another version waits for analysis or for a slow Arr instance.
-	if err := w.db.UpsertItems(w.rec.ID, []db.MediaItem{*current}); err != nil {
+	if err := w.db.RefreshItem(w.rec.ID, *current); err != nil {
 		w.recordScanFailure(item, cfg, "Could not save Plex versions", nil, item.Missing, started)
 		return
 	}

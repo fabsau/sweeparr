@@ -750,7 +750,7 @@ export const de: Record<string, string> = {
   "settings.discover.tip":
     "Fragt den Medienserver nach aktuellen Mediatheken ab und fügt neue Mediatheken mit aktivierten Standardfähigkeiten hinzu.",
   "settings.discover_summary":
-    "{{count}} Mediatheken auf dem Server gefunden (Einstellungen zum Übernehmen speichern):",
+    "Plex meldet {{count}} Mediatheken. Wählen Sie in den Scanner-Einstellungen, welche gescannt werden.",
   "settings.discover_title": "Erkannte Mediatheken",
   "settings.drag_reorder": "Zum Sortieren ziehen",
   "settings.drive_budget_gib": "Laufwerksbudget (GiB)",
@@ -780,9 +780,9 @@ export const de: Record<string, string> = {
   "settings.analysis_optional": "Optional",
   "settings.analysis_off": "Aus",
   "settings.analysis_help":
-    "Optionale Analysen werden einmal angefordert. Nach erneuter Plex-Prüfung dürfen fehlende Ergebnisse übersprungen werden. Erforderliche Ergebnisse müssen vor dem Transfer bestätigt sein.",
+    "Die Erkennung von Intros, Abspann oder DVR-Werbung kann ohne Marker enden. Sweeparr muss Fortschritt beobachten und dieselbe Datei erneut prüfen. Andere erforderliche Ergebnisse müssen vorliegen. Optionale Ergebnisse dürfen nach Anforderung und erneuter Prüfung fehlen.",
   "settings.libs_caps.tip":
-    "Ziehen Sie Mediatheken, um die Reihenfolge für die automatische Warteschlange festzulegen. Deaktivieren Sie eine Mediathek, um sie vom Hintergrundscan auszuschließen.",
+    "Ziehen Sie Mediatheken, um die Scanreihenfolge festzulegen. Deaktivieren und speichern Sie eine Mediathek, um sie aus Katalog und Warteschlange zu entfernen. Plex und Dateien bleiben unverändert. Erneutes Aktivieren baut den Katalog wieder auf.",
   "settings.local_path_placeholder": "Container-Pfad (z. B. /media)",
   "settings.localization_display": "Sprache & Darstellung",
   "settings.log_retention_days": "Protokoll-Aufbewahrung (Tage)",
@@ -1158,7 +1158,7 @@ export const de: Record<string, string> = {
   "evidence.missing": "Fehlt",
   "evidence.unknown": "Unbekannt",
   "evidence.failed": "Fehlgeschlagen",
-  "evidence.no_match": "Kein Treffer",
+  "evidence.no_match": "Geprüft, kein Marker gefunden",
   "evidence.never_started": "Nie gestartet",
   "evidence.awaiting_publication": "Wartet auf Veröffentlichung",
   "evidence.checked": "Geprüft",

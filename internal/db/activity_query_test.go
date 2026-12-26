@@ -117,7 +117,9 @@ func TestActivityQueueStaysFastDuringLargeCatalogSyncAndResetPreservesPublished(
 	// Due durable published item (Series:101, even with empty/overwritten display text)
 	// should be prioritized fairly ahead of older unstarted scans.
 	_ = d.MarkItemResult("srv1", "Series:101", "pending", 0, time.Now().Unix()-1, "Plex already processing media", []string{"previews"})
-	next, err := d.PickNextItem("srv1", config.DefaultScannerConfig())
+	cfg := config.DefaultScannerConfig()
+	cfg.EnabledLibraries = []string{"Series"}
+	next, err := d.PickNextItem("srv1", cfg)
 	if err != nil || next == nil || next.Key != "Series:101" {
 		t.Fatalf("expected durable published item Series:101 to be prioritized fairly, got %+v err=%v", next, err)
 	}

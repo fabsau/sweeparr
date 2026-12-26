@@ -51,6 +51,7 @@ func realRclone(t *testing.T) (config.ScannerConfig, string) {
 	}
 	t.Cleanup(func() { command.Process.Kill(); command.Wait() })
 	cfg := config.DefaultScannerConfig()
+	cfg.EnabledLibraries = []string{"Movies", "Series"}
 	cfg.Uploads = &config.UploadConfig{Enabled: true, RcloneURL: "http://" + address, RcloneUser: "contract", Password: "local-contract", StagingDir: filepath.Join(source, ".staging"), MaxAttempts: 3, QuotaCooldownMinutes: 1440, Mappings: []config.UploadMapping{{Source: source, Remote: "working", Accounts: []string{"blocked"}, AnalysisMode: "none", ErrorRules: []config.UploadErrorRule{{Pattern: "config file", Count: 1, WindowSeconds: 60, CooldownMinutes: 30}}}}}
 	client, err := upload.NewClient(cfg.Uploads)
 	if err != nil {

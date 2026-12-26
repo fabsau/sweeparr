@@ -43,8 +43,7 @@ export function MediaServersCard({
   connectionEditor,
   deleteButton,
   onSelectServer,
-  onChangeCfg,
-  onLibrariesDiscovered,
+  availableLibraries,
 }: {
   serverId: string;
   servers: ServerSummary[];
@@ -53,8 +52,7 @@ export function MediaServersCard({
   connectionEditor?: (server: ServerSummary) => ReactNode;
   deleteButton?: (server: ServerSummary) => ReactNode;
   onSelectServer: (id: string) => void;
-  onChangeCfg: (updater: (prev: ScannerConfig) => ScannerConfig) => void;
-  onLibrariesDiscovered: (libs: LibrarySummary[]) => void;
+  availableLibraries: LibrarySummary[];
 }) {
   const { t } = useTranslation();
   const { fmtNum } = useLocaleFormat();
@@ -179,47 +177,11 @@ export function MediaServersCard({
                           const rawLibs = r.libraries || [];
                           const mapKind = (tp: string) =>
                             tp === "show" ? "episode" : tp === "artist" ? "track" : "movie";
-                          const discovered: { title: string; kind: string; isNew: boolean }[] = [];
-                          onChangeCfg((prev) => {
-                            const nextPriority = [...prev.library_priority];
-                            const nextEnabled = [...prev.enabled_libraries];
-                            const nextCaps = { ...(prev.library_capabilities || {}) };
-                            for (const lib of rawLibs) {
-                              const k = mapKind(lib.type);
-                              const isNew = !nextPriority.includes(lib.title);
-                              if (isNew) {
-                                nextPriority.push(lib.title);
-                                nextEnabled.push(lib.title);
-                              }
-                              if (nextCaps[lib.title] === undefined) {
-                                nextCaps[lib.title] = defaultCapsForKind(k);
-                              }
-                              discovered.push({ title: lib.title, kind: k, isNew });
-                            }
-                            return {
-                              ...prev,
-                              library_priority: nextPriority,
-                              enabled_libraries: nextEnabled,
-                              library_capabilities: nextCaps,
-                            };
-                          });
-                          onLibrariesDiscovered(
-                            rawLibs.map((lib) => ({
-                              title: lib.title,
-                              kind: mapKind(lib.type),
-                              total: 0,
-                              complete: 0,
-                              pending: 0,
-                              retry: 0,
-                              exhausted: 0,
-                              skipped: 0,
-                              queued: 0,
-                              pct: 0,
-                              disabled_caps: [],
-                              cap_stats: {},
-                              capabilities: {},
-                            })),
-                          );
+                          const discovered = rawLibs.map((lib) => ({
+                            title: lib.title,
+                            kind: mapKind(lib.type),
+                            isNew: !availableLibraries.some((known) => known.title === lib.title),
+                          }));
                           setPanel({
                             kind: "discover",
                             ok: true,

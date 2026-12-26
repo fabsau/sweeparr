@@ -43,6 +43,8 @@ func (w *ServerWorker) recordEvidence(j db.UploadJob, item db.MediaItem, cfg con
 			r.State = "inapplicable"
 		case cfg.RespectPlexLibrarySettings && !cfg.PreviewProvider.EnabledForCapability(item.Library, cap) && (slices.Contains(disabled, cap) || modes[cap] == "disabled" || modes[cap] == "recorded_only" && !item.IsDVR):
 			r.State = "unsupported"
+		case slices.Contains(omitted, cap) && capabilitySupportsNoMatch(cap):
+			r.State = "no_match"
 		case slices.Contains(omitted, cap):
 			r.State = "optional"
 		case slices.Contains(missing, cap):
@@ -73,10 +75,10 @@ func (w *ServerWorker) recordEvidence(j db.UploadJob, item db.MediaItem, cfg con
 		if r.State == "verified" {
 			r.Verified = inspected
 		}
-		if r.State == "awaiting" || r.State == "awaiting_publication" || r.State == "never_started" || r.State == "processing" || r.State == "missing" || r.State == "failed" || r.State == "unknown" || r.State == "no_match" {
+		if r.State == "awaiting" || r.State == "awaiting_publication" || r.State == "never_started" || r.State == "processing" || r.State == "missing" || r.State == "failed" || r.State == "unknown" {
 			r.Next = current.NextRetryAt
 			if current.Status == "exhausted" {
-				r.Next = time.Now().Unix() + 6*3600
+				r.Next = time.Now().Unix() + 24*3600
 			}
 		}
 		reports = append(reports, r)

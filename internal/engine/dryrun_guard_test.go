@@ -618,7 +618,9 @@ func TestFLIX124RetiredTask(t *testing.T) {
 						target := worker.Load()
 						snap := target.getCfgSnapshot()
 						snap.DryRun = true
-						target.UpdateConfig(snap, true)
+						if _, err := target.UpdateConfig(snap, true); err != nil {
+							t.Errorf("update dry run: %v", err)
+						}
 					}
 					switch r.URL.Path {
 					case "/job/list":
@@ -715,7 +717,9 @@ func TestFLIX124Cleaner(t *testing.T) {
 					w := worker.Load()
 					snap := w.getCfgSnapshot()
 					snap.DryRun = true
-					w.UpdateConfig(snap, true)
+					if _, err := w.UpdateConfig(snap, true); err != nil {
+						t.Errorf("update dry run: %v", err)
+					}
 				}
 				_ = json.NewEncoder(rw).Encode(arr.QueuePage{Page: 1, PageSize: 250, TotalRecords: 1, Records: []arr.QueueRecord{rec}})
 			}))

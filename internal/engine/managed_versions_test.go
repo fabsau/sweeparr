@@ -19,6 +19,7 @@ func TestManagedVersionsAcrossInstances(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			root := t.TempDir()
 			cfg := config.DefaultScannerConfig()
+			cfg.EnabledLibraries = []string{"Video"}
 			cfg.LibraryCapabilities = map[string][]string{"Video": {"previews"}}
 			cfg.Arr = &config.ArrConfig{Enabled: true}
 			cfg.Uploads = &config.UploadConfig{Enabled: true, StagingDir: filepath.Join(root, "staging"), Mappings: []config.UploadMapping{{Source: root, Remote: "drive", AnalysisMode: "required"}}}

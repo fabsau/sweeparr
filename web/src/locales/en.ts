@@ -724,7 +724,7 @@ export const en: Record<string, string> = {
     "Refresh new and changed catalog items automatically. Set to 0 to disable the schedule; manual refresh and webhooks remain available.",
   "settings.discover.tip":
     "Queries the media server for its current libraries and adds any newly found libraries with default applicable capabilities enabled.",
-  "settings.discover_summary": "Found {{count}} libraries on the server (save settings to persist changes):",
+  "settings.discover_summary": "Plex lists {{count}} libraries. Choose which to scan in Scanner settings.",
   "settings.discover_title": "Discovered Libraries",
   "settings.drag_reorder": "Drag to reorder",
   "settings.drive_budget_gib": "Drive Budget (GiB)",
@@ -753,9 +753,9 @@ export const en: Record<string, string> = {
   "settings.analysis_optional": "Best effort",
   "settings.analysis_off": "Off",
   "settings.analysis_help":
-    "Best effort requests analysis once. After a fresh Plex check, missing results may be skipped. Required results always block transfer until verified.",
+    "Plex can finish intro, credits or DVR ad detection without a marker. Sweeparr must observe progress and recheck the same file. Other required results must be present. Best effort can skip other missing results after a request and a fresh check.",
   "settings.libs_caps.tip":
-    "Drag libraries to set the order in which Sweeparr picks automatic queue items. Uncheck a library to exclude it from automatic background scanning.",
+    "Drag libraries to set the scan order. Uncheck and save to remove a library from the catalog and queue. Plex and media files stay unchanged. Check it again to rebuild the catalog.",
   "settings.local_path_placeholder": "Container Path (e.g. /media)",
   "settings.localization_display": "Localization & Display",
   "settings.log_retention_days": "Log Retention (Days)",
@@ -1129,7 +1129,7 @@ export const en: Record<string, string> = {
   "evidence.missing": "Missing",
   "evidence.unknown": "Unknown",
   "evidence.failed": "Failed",
-  "evidence.no_match": "No match",
+  "evidence.no_match": "Checked without a marker",
   "evidence.never_started": "Never started",
   "evidence.awaiting_publication": "Awaiting publication",
   "evidence.checked": "Checked",

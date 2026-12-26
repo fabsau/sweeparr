@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"log/slog"
+
 	"os"
 	"slices"
 	"strconv"
@@ -18,6 +19,10 @@ import (
 )
 
 type reservationDiag struct {
+	progressed         bool
+	accepted           bool
+	markerUUID         string
+	ambiguous          bool
 	ObservedActivities []string
 	TelemetryErrors    int
 	LastTelemetryErr   string
@@ -30,7 +35,8 @@ func (w *ServerWorker) now() time.Time {
 	return time.Now()
 }
 
-func (w *ServerWorker) recordReservationDiag(opID string, acts []media.ActivityInfo, actErr error) {
+func (w *ServerWorker) recordReservationDiag(res *db.AnalysisReservation, item *db.MediaItem, acts []media.ActivityInfo, actErr error, accepted bool) {
+	opID := res.OperationID
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.resDiag == nil {
@@ -41,10 +47,14 @@ func (w *ServerWorker) recordReservationDiag(opID string, acts []media.ActivityI
 		d = &reservationDiag{}
 		w.resDiag[opID] = d
 	}
+	d.accepted = d.accepted || accepted
 	if actErr != nil {
 		d.TelemetryErrors++
 		d.LastTelemetryErr = config.SanitizeText(actErr.Error(), 200)
 		return
+	}
+	if capabilitySupportsNoMatch(res.Capability) {
+		d.observeMarker(acts, res, item)
 	}
 	for _, a := range acts {
 		if len(d.ObservedActivities) >= 5 {
@@ -311,7 +321,7 @@ func (w *ServerWorker) sampleSubmittedReservation(ctx context.Context, res *db.A
 		return
 	}
 	acts, actErr := w.checkFreshActivity(ctx)
-	w.recordReservationDiag(res.OperationID, acts, actErr)
+	w.recordReservationDiag(res, item, acts, actErr, true)
 	if actErr != nil {
 		return
 	}
@@ -418,7 +428,8 @@ func (w *ServerWorker) reconcileReservation(ctx context.Context, cfg config.Scan
 
 	now := w.now().Unix()
 	acts, actErr := w.checkFreshActivity(ctx)
-	w.recordReservationDiag(res.OperationID, acts, actErr)
+	item, _ := w.db.GetItem(w.rec.ID, res.ItemKey)
+	w.recordReservationDiag(res, item, acts, actErr, false)
 	if actErr != nil {
 		w.recordReservationPollErr(res.OperationID)
 		if res.CompleteDeadlineAt > 0 && now >= res.CompleteDeadlineAt {
@@ -433,7 +444,6 @@ func (w *ServerWorker) reconcileReservation(ctx context.Context, cfg config.Scan
 	}
 	w.clearReservationPollErr(res.OperationID)
 
-	item, _ := w.db.GetItem(w.rec.ID, res.ItemKey)
 	matched := false
 	matchedDetail := ""
 	for _, a := range acts {
@@ -678,7 +688,7 @@ func (w *ServerWorker) finishPlexReservation(ctx context.Context, cfg config.Sca
 		return
 	}
 
-	_ = w.db.UpsertItems(w.rec.ID, []db.MediaItem{*updated})
+	_ = w.db.RefreshItem(w.rec.ID, *updated)
 	if verified {
 		delete(p.Caps, res.Capability)
 		_ = w.db.SaveAnalysisProgress(w.rec.ID, updated.Key, p)
@@ -691,9 +701,11 @@ func (w *ServerWorker) finishPlexReservation(ctx context.Context, cfg config.Sca
 		return
 	}
 
-	// Capability is still missing after Plex finished or deadline expired.
-	// Activity disappearance without a positive terminal result remains unresolved
-	// rather than asserting confirmed no_match without evidence.
+	if diag.markerEnded(res, forceErr, now) && updated.Key == res.ItemKey && len(updated.FileParts) == 1 && updated.FileParts[0].Key == res.PartKey &&
+		w.saveMarkerCheck(updated, res, res.FileVersion, "", now) {
+		return
+	}
+	// No unambiguous detector run was observed. Keep the upload blocked.
 	var detail string
 	switch {
 	case partMissing:
@@ -784,33 +796,7 @@ func (w *ServerWorker) finishSeasonIntroReservation(ctx context.Context, cfg con
 	if err != nil {
 		return
 	}
-	outcome := "observed_no_markers"
-	missingDetail := "unresolved: intro not present after season activity ended"
-	if res.StartedAt == 0 {
-		switch {
-		case diag.TelemetryErrors > 0:
-			outcome = "telemetry_unavailable"
-			missingDetail = "telemetry_unavailable: Plex /activities errored during intro wait"
-		case len(diag.ObservedActivities) > 0:
-			outcome = "unrelated_activity"
-			missingDetail = "never_started: no matching intro activity before deadline (observed unrelated: " + strings.Join(diag.ObservedActivities, "; ") + ")"
-		case forceErr != "":
-			if res.SubmittedAt > 0 {
-				outcome = "accepted_unobserved"
-			} else {
-				outcome = "no_activity"
-			}
-			missingDetail = forceErr
-		case res.SubmittedAt > 0:
-			outcome = "accepted_unobserved"
-			missingDetail = "never_started: Plex accepted intro request but no matching activity was observed before deadline"
-		default:
-			outcome = "no_activity"
-			missingDetail = "never_started: intro had no observed season activity"
-		}
-	} else if forceErr != "" {
-		missingDetail = forceErr
-	}
+	outcome, missingDetail := seasonOutcome(res, diag, forceErr)
 	// Build pre-dispatch baseline lookup when persisted on the reservation.
 	baselineByKey := make(map[string]db.SeasonMemberBaseline, len(res.Baseline))
 	for _, b := range res.Baseline {
@@ -819,6 +805,13 @@ func (w *ServerWorker) finishSeasonIntroReservation(ctx context.Context, cfg con
 	introDisabled := cfg.RespectPlexLibrarySettings && !cfg.PreviewProvider.EnabledForCapability(res.Library, "intro") &&
 		(slices.Contains(disabled, "intro") || modes["intro"] == "disabled")
 
+	checked := map[string]bool{}
+	fingerprint := ""
+	if !introDisabled && diag.markerEnded(res, forceErr, now) {
+		if b, e := w.db.GetSeasonBatch(w.rec.ID, res.Library, res.SeasonKey); e == nil && b != nil && b.ActiveOperationID == res.OperationID && b.PendingFingerprint == "" && b.Fingerprint == seasonFingerprintFromIdentities(members, nil) {
+			fingerprint = b.Fingerprint
+		}
+	}
 	anyMissingIntro := false
 	alreadyVerified := 0
 	newlyVerified := 0
@@ -826,65 +819,10 @@ func (w *ServerWorker) finishSeasonIntroReservation(ctx context.Context, cfg con
 	unknownMembers := 0
 	for _, m := range members {
 		base, hasBase := baselineByKey[m.Key]
-		// Validate member file/part separately so a changed member never inherits
-		// stale season analysis evidence.
-		if m.Key == res.ItemKey {
-			if ok, reason := reservationFileUnchanged(res); !ok {
-				anyMissingIntro = true
-				unknownMembers++
-				_ = w.db.MarkItemResult(w.rec.ID, m.Key, "retry", max(1, m.Attempts), now+60, "failed: "+reason+" (requires fresh inspection)", m.Missing)
-				continue
-			}
-		}
-		inspectCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		updated, iErr := w.inspectItem(inspectCtx, m.RatingKey, m.Library, media.InspectOptions{VerifyChapters: false})
-		cancel()
-		if iErr != nil || updated == nil || updated.RatingKey != m.RatingKey {
+		updated := w.inspectSeasonMember(ctx, res, m, base, hasBase, now)
+		if updated == nil {
 			anyMissingIntro = true
 			unknownMembers++
-			continue
-		}
-		if m.Key == res.ItemKey {
-			if ok, reason := reservationFileUnchanged(res); !ok {
-				anyMissingIntro = true
-				unknownMembers++
-				_ = w.db.MarkItemResult(w.rec.ID, m.Key, "retry", max(1, m.Attempts), now+60, "failed: "+reason+" (requires fresh inspection)", m.Missing)
-				continue
-			}
-		}
-		// Require a persisted pre-dispatch baseline AND complete, non-empty part
-		// identity (key, path, size) before crediting any marker so unknown,
-		// missing, or changed siblings always require fresh inspection.
-		if !hasBase {
-			anyMissingIntro = true
-			unknownMembers++
-			_ = w.db.MarkItemResult(w.rec.ID, m.Key, "retry", max(1, m.Attempts), now+60, "failed: missing season baseline identity (requires fresh inspection)", m.Missing)
-			continue
-		}
-		expectedParts := base.Parts
-		if len(expectedParts) == 0 {
-			expectedParts = m.FileParts
-		}
-		partReplaced := len(expectedParts) == 0 || len(updated.FileParts) == 0 || !sameFileParts(expectedParts, updated.FileParts)
-		if !partReplaced && len(base.PartKeys) > 0 {
-			for _, expectedKey := range base.PartKeys {
-				found := false
-				for _, curPart := range updated.FileParts {
-					if curPart.Key == expectedKey {
-						found = true
-						break
-					}
-				}
-				if !found {
-					partReplaced = true
-					break
-				}
-			}
-		}
-		if partReplaced {
-			anyMissingIntro = true
-			unknownMembers++
-			_ = w.db.MarkItemResult(w.rec.ID, m.Key, "retry", max(1, m.Attempts), now+60, "failed: Plex part changed during intro analysis (requires fresh inspection)", m.Missing)
 			continue
 		}
 		// Intro-only reconciliation updates intro state alone on unchanged members,
@@ -892,8 +830,13 @@ func (w *ServerWorker) finishSeasonIntroReservation(ctx context.Context, cfg con
 		// transferring evidence across siblings or changed versions.
 		updated.Status, updated.Missing = evaluateItemStatus(*updated, cfg, disabled, modes)
 		mergeSingleCapabilityState(&m, updated, "intro")
-		_ = w.db.UpsertItems(w.rec.ID, []db.MediaItem{*updated})
+		_ = w.db.RefreshItem(w.rec.ID, *updated)
 		if slices.Contains(updated.Missing, "intro") {
+			if fingerprint != "" && base.MissingIntro && base.RatingKey == updated.RatingKey && updated.Key == m.Key && updated.SeasonKey == res.SeasonKey &&
+				w.saveMarkerCheck(updated, res, base.Version, fingerprint, now) {
+				checked[m.Key] = true
+				continue
+			}
 			anyMissingIntro = true
 			remainingMissing++
 			_ = w.db.MarkItemResult(w.rec.ID, updated.Key, "pending", m.Attempts, now+60, missingDetail, updated.Missing)
@@ -951,6 +894,7 @@ func (w *ServerWorker) finishSeasonIntroReservation(ctx context.Context, cfg con
 		"started_at", res.StartedAt,
 		"observed_activities", diag.ObservedActivities,
 		"telemetry_errors", diag.TelemetryErrors,
+		"checked_without_marker", len(checked),
 		"already_verified", alreadyVerified,
 		"newly_verified", newlyVerified,
 		"remaining_missing", remainingMissing,
@@ -984,7 +928,7 @@ func (w *ServerWorker) finishSeasonIntroReservation(ctx context.Context, cfg con
 		batch.LastError = missingDetail
 		for _, m := range members {
 			cur, _ := w.db.GetItem(w.rec.ID, m.Key)
-			if cur != nil && slices.Contains(cur.Missing, "intro") {
+			if cur != nil && !checked[m.Key] && slices.Contains(cur.Missing, "intro") {
 				mp, _ := w.db.AnalysisProgress(w.rec.ID, cur.Key, analysisVersion(cur, nil))
 				if w.hasRemainingRunnableCaps(cur, "", "intro", mp, cfg, disabled, modes) {
 					_ = w.db.MarkItemResult(w.rec.ID, cur.Key, "pending", cur.Attempts, now, batch.LastError, cur.Missing)

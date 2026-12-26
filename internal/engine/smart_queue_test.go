@@ -391,3 +391,115 @@ func TestLocalNonUploadChapterlessFileSkipped(t *testing.T) {
 		t.Fatalf("expected 0 Plex triggers for verified chapterless local MP4, got %v", ad.calls)
 	}
 }
+
+func TestWaitingImportsBeatCloudPublicationsAndTransferRetries(t *testing.T) {
+	cfg := config.DefaultScannerConfig()
+	cfg.EnabledLibraries = []string{"Series"}
+	cfg.Uploads = &config.UploadConfig{Enabled: true}
+	w, d := newTestWorker(t, newCoordAdapter(), cfg)
+	defer w.cancel()
+	local := makeEpisode("Series", "1", "Local", 1, 1, "10", "intro", "credits")
+	cloud := makeEpisode("Series", "2", "Cloud", 1, 1, "20", "previews")
+	retry := makeEpisode("Series", "3", "Retry", 1, 1, "30")
+	retry.Status = "complete"
+	if err := d.UpsertItems(w.rec.ID, []db.MediaItem{local, cloud, retry}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.SaveAnalysisProgress(w.rec.ID, cloud.Key, db.AnalysisProgress{Version: "v", Caps: map[string]db.CapabilityAttempt{"previews": {PublishedAt: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.EnqueueKeys(w.rec.ID, []string{cloud.Key}, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.ReplaceArrInstanceItems(w.rec.ID, "arr", []db.ArrItem{{ExternalID: 1, Kind: "episode", PlexItemKey: cloud.Key, InQueue: true}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, j := range []db.UploadJob{{ItemKey: local.Key, Path: "/local", Identity: "a", Status: "waiting_scan"}, {ItemKey: retry.Key, Path: "/retry", Identity: "b", Status: "retry"}} {
+		if ok, err := d.AddUpload(w.rec.ID, j); err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+	}
+	for _, class := range []string{"scan", "publication"} {
+		got, _, err := d.PickNextItemForClass(w.rec.ID, cfg, class)
+		if err != nil || got == nil || got.Key != local.Key {
+			t.Fatal(class, got, err)
+		}
+	}
+	if got, err := d.PickNextFittingItem(w.rec.ID, cfg, 2048); err != nil || got == nil || got.Key != local.Key {
+		t.Fatal(got, err)
+	}
+	if err := d.SetItemHoldUntil(w.rec.ID, local.Key, time.Now().Unix()+3600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := d.PickNextItem(w.rec.ID, cfg); err != nil || got == nil || got.Key != cloud.Key {
+		t.Fatal(got, err)
+	}
+	cfg.EnabledLibraries = []string{}
+	if got, err := d.PickNextItem(w.rec.ID, cfg); err != nil || got != nil {
+		t.Fatal("empty selection ran work", got, err)
+	}
+}
+
+func TestExhaustedLocalRecoveryIsBoundedAndStillRequiresEvidence(t *testing.T) {
+	for _, capName := range []string{"intro", "credits"} {
+		t.Run(capName, func(t *testing.T) {
+			root := t.TempDir()
+			item := makeEpisode("Series", "1", "Show", 1, 1, "s", capName)
+			path := filepath.Join(root, "episode.mkv")
+			item.FileParts[0].Path = path
+			if err := os.WriteFile(path, make([]byte, 1024), 0600); err != nil {
+				t.Fatal(err)
+			}
+			fi, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg := config.DefaultScannerConfig()
+			cfg.EnabledLibraries = []string{"Series"}
+			cfg.LibraryCapabilities = map[string][]string{"Series": {capName}}
+			cfg.Uploads = &config.UploadConfig{Enabled: true, StagingDir: filepath.Join(root, ".stage"), Mappings: []config.UploadMapping{{Source: root, AnalysisMode: "required", Remote: "test"}}}
+			ad := newCoordAdapter(item)
+			w, d := newTestWorker(t, ad, cfg)
+			defer w.cancel()
+			if err := d.UpsertItems(w.rec.ID, []db.MediaItem{item}); err != nil {
+				t.Fatal(err)
+			}
+			job := db.UploadJob{ItemKey: item.Key, Library: item.Library, Path: path, Identity: uploadIdentity(fi), Bytes: 1024, Status: "waiting_scan"}
+			if ok, err := d.AddUpload(w.rec.ID, job); err != nil || !ok {
+				t.Fatal(ok, err)
+			}
+			old := time.Now().Add(-25 * time.Hour).Unix()
+			progress := db.AnalysisProgress{Version: analysisVersion(&item, []db.UploadJob{job}), Caps: map[string]db.CapabilityAttempt{capName: {Attempts: cfg.MaxAttempts, Requested: old}}}
+			if err := d.SaveAnalysisProgress(w.rec.ID, item.Key, progress); err != nil {
+				t.Fatal(err)
+			}
+			want := "1:credits"
+			if capName == "intro" {
+				want = "1:intros_force"
+				fp := seasonFingerprintFromIdentities([]db.MediaItem{item}, nil)
+				if err := d.UpsertSeasonBatch(db.SeasonAnalysisBatch{ServerID: w.rec.ID, Library: item.Library, SeasonKey: "s", Fingerprint: fp, ExhaustedFingerprint: fp, Exhausted: true, Attempts: cfg.MaxAttempts, LastRequestedAt: old}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			w.startDeadline = 0
+			w.processItem(&item, cfg)
+			w.reconcileReservation(t.Context(), cfg)
+			// A restart and another day must not replay the recovery request.
+			again := newServerWorker(d, w.rec, ad)
+			defer again.cancel()
+			again.nowFn = func() time.Time { return time.Now().Add(48 * time.Hour) }
+			again.processItem(&item, cfg)
+			if calls := ad.triggerNames(); len(calls) != 1 || calls[0] != want {
+				t.Fatal(calls)
+			}
+			if jobs, err := d.UploadsForScan(w.rec.ID, item.Key); err != nil || len(jobs) != 1 || jobs[0].AnalysisVerified {
+				t.Fatal("unverified upload released", jobs, err)
+			}
+			ad.items[item.RatingKey].Missing = nil
+			again.processItem(&item, cfg)
+			if ready, err := d.AcquireUpload(w.rec.ID); err != nil || !ready.AnalysisVerified || ready.VerifiedPartKey != item.FileParts[0].Key {
+				t.Fatal(ready, err)
+			}
+		})
+	}
+}

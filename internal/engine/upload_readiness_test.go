@@ -29,8 +29,12 @@ func TestUploadReadinessModesAndFileVerification(t *testing.T) {
 			}
 			cfg := config.DefaultScannerConfig()
 			cfg.Uploads = &config.UploadConfig{Enabled: true, StagingDir: filepath.Join(source, ".staging"), Mappings: []config.UploadMapping{{Source: source, Remote: "media", AnalysisMode: mode}}}
+			cfg.EnabledLibraries = []string{"Movies"}
 			worker, database := newTestWorker(t, &mockMediaAdapter{}, cfg)
 			item := db.MediaItem{Key: "1", RatingKey: "1", Title: "Movie", Library: "Movies", Kind: "movie", FileParts: []db.MediaFilePart{{Path: filename, Key: "/library/parts/1/file.mkv", Size: int64(len("original media"))}}, Status: "pending", Missing: []string{"loudness"}}
+			if err := database.UpsertItems(worker.rec.ID, []db.MediaItem{item}); err != nil {
+				t.Fatal(err)
+			}
 			locks, _ := lockArrFiles(cfg, map[string]struct{}{filename: {}})
 			if len(locks) != 1 {
 				t.Fatal("source lock unavailable")

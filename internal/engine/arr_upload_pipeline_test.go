@@ -22,6 +22,7 @@ func TestDelayedPlexPickupRetainsImportAndWaitsForAnalysis(t *testing.T) {
 	}
 	adapter := &mockMediaAdapter{sections: []media.Section{{Key: "1", Title: "Movies", Type: "movie", Locations: []string{source}}}}
 	cfg := config.DefaultScannerConfig()
+	cfg.EnabledLibraries = []string{"Movies"}
 	cfg.WebhookPickupWaitSeconds = 2
 	cfg.Paused = true
 	cfg.Uploads = &config.UploadConfig{Enabled: true, StagingDir: filepath.Join(source, ".staging"), Mappings: []config.UploadMapping{{Source: source, Remote: "media"}}}
@@ -101,6 +102,7 @@ func TestTimedOutPlexAnalysisKeepsExactImportWaiting(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := config.DefaultScannerConfig()
+	cfg.EnabledLibraries = []string{"Movies"}
 	cfg.Uploads = &config.UploadConfig{
 		Enabled: true, StagingDir: filepath.Join(source, ".staging"),
 		Mappings: []config.UploadMapping{{Source: source, Remote: "media", AnalysisMode: "required"}},
@@ -138,6 +140,7 @@ func TestTimedOutPlexAnalysisKeepsExactImportWaiting(t *testing.T) {
 func TestCoalescedImportsRetryOnlyUnfinishedFiles(t *testing.T) {
 	source := t.TempDir()
 	cfg := config.DefaultScannerConfig()
+	cfg.EnabledLibraries = []string{"Series"}
 	cfg.WebhookPickupWaitSeconds = 2
 	cfg.Uploads = &config.UploadConfig{Enabled: true, StagingDir: filepath.Join(source, ".stage"), Mappings: []config.UploadMapping{{Source: source, Remote: "media", AnalysisMode: "required"}}}
 	adapter := &mockMediaAdapter{sections: []media.Section{{Key: "1", Title: "Series", Type: "show", Locations: []string{source}}}}

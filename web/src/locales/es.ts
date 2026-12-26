@@ -735,8 +735,7 @@ export const es: Record<string, string> = {
     "Actualiza elementos nuevos y modificados. 0 desactiva la programación; la actualización manual y los webhooks siguen disponibles.",
   "settings.discover.tip":
     "Consulta las bibliotecas actuales del servidor multimedia y añade las nuevas con las capacidades aplicables activadas por defecto.",
-  "settings.discover_summary":
-    "Se encontraron {{count}} bibliotecas en el servidor (guarde los ajustes para aplicar los cambios):",
+  "settings.discover_summary": "Plex muestra {{count}} bibliotecas. Elija cuáles analizar en los ajustes del escáner.",
   "settings.discover_title": "Bibliotecas detectadas",
   "settings.drag_reorder": "Arrastrar para reordenar",
   "settings.drive_budget_gib": "Presupuesto de disco (GiB)",
@@ -765,9 +764,9 @@ export const es: Record<string, string> = {
   "settings.analysis_optional": "Opcional",
   "settings.analysis_off": "Desactivado",
   "settings.analysis_help":
-    "El análisis opcional se solicita una vez. Tras volver a consultar Plex se pueden omitir los resultados ausentes. Los obligatorios deben verificarse antes de transferir.",
+    "Plex puede terminar la detección de intros, créditos o anuncios de DVR sin marcadores. Sweeparr debe observar el progreso y volver a verificar el mismo archivo. Los demás resultados obligatorios deben existir. Los opcionales se pueden omitir tras solicitarlos y volver a comprobarlos.",
   "settings.libs_caps.tip":
-    "Arrastre las bibliotecas para definir el orden automático de análisis. Desmarque una biblioteca para excluirla del análisis en segundo plano.",
+    "Arrastre las bibliotecas para definir el orden de análisis. Desmarque y guarde para quitar una biblioteca del catálogo y la cola. Plex y los archivos no cambian. Vuelva a marcarla para reconstruir el catálogo.",
   "settings.local_path_placeholder": "Ruta en contenedor (p. ej. /media)",
   "settings.localization_display": "Idioma y apariencia",
   "settings.log_retention_days": "Retención de registros (Días)",
@@ -1140,7 +1139,7 @@ export const es: Record<string, string> = {
   "evidence.missing": "Falta",
   "evidence.unknown": "Desconocida",
   "evidence.failed": "Error",
-  "evidence.no_match": "Sin coincidencia",
+  "evidence.no_match": "Verificado sin marcador",
   "evidence.never_started": "Nunca iniciado",
   "evidence.awaiting_publication": "Esperando publicación",
   "evidence.checked": "Comprobación",

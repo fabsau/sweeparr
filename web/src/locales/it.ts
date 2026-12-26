@@ -740,7 +740,8 @@ export const it: Record<string, string> = {
     "Aggiorna gli elementi nuovi e modificati. 0 disattiva la pianificazione; aggiornamento manuale e webhook restano disponibili.",
   "settings.discover.tip":
     "Interroga il server multimediale per le librerie attuali e aggiunge eventuali nuove librerie con le funzionalità predefinite attive.",
-  "settings.discover_summary": "Trovate {{count}} librerie sul server (salvare le impostazioni per applicare):",
+  "settings.discover_summary":
+    "Plex elenca {{count}} librerie. Scegli quelle da analizzare nelle impostazioni dello scanner.",
   "settings.discover_title": "Librerie rilevate",
   "settings.drag_reorder": "Trascina per riordinare",
   "settings.drive_budget_gib": "Budget disco (GiB)",
@@ -770,9 +771,9 @@ export const it: Record<string, string> = {
   "settings.analysis_optional": "Facoltativo",
   "settings.analysis_off": "Disattivato",
   "settings.analysis_help":
-    "Le analisi facoltative vengono richieste una volta. Dopo una nuova verifica di Plex si possono ignorare i risultati mancanti. Quelli obbligatori vanno verificati prima del trasferimento.",
+    "Plex può terminare il rilevamento di sigle, titoli di coda o pubblicità DVR senza marcatori. Sweeparr deve osservare i progressi e ricontrollare lo stesso file. Gli altri risultati obbligatori devono essere presenti. Quelli facoltativi possono essere omessi dopo la richiesta e una nuova verifica.",
   "settings.libs_caps.tip":
-    "Trascinare le librerie per impostare l'ordine della coda automatica. Deselezionare una libreria per escluderla dall'analisi in background.",
+    "Trascina le librerie per impostare l’ordine di scansione. Deseleziona e salva per rimuovere una libreria dal catalogo e dalla coda. Plex e i file restano invariati. Selezionala di nuovo per ricostruire il catalogo.",
   "settings.local_path_placeholder": "Percorso container (es. /media)",
   "settings.localization_display": "Lingua e aspetto",
   "settings.log_retention_days": "Conservazione log (Giorni)",
@@ -1146,7 +1147,7 @@ export const it: Record<string, string> = {
   "evidence.missing": "Mancante",
   "evidence.unknown": "Sconosciuta",
   "evidence.failed": "Non riuscita",
-  "evidence.no_match": "Nessuna corrispondenza",
+  "evidence.no_match": "Verificato senza marcatori",
   "evidence.never_started": "Mai avviato",
   "evidence.awaiting_publication": "In attesa di pubblicazione",
   "evidence.checked": "Verifica",

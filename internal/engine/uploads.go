@@ -222,7 +222,7 @@ func (w *ServerWorker) registerUploads(item db.MediaItem, locks map[string]arrFi
 			Path: locked.local, Identity: uploadIdentity(now), Bytes: now.Size(),
 			NextAt: ageOrigin.Add(time.Duration(cfg.MinAgeSeconds) * time.Second).Unix(),
 		}
-		added, err := w.db.AddUpload(w.rec.ID, j)
+		added, err := w.registerCatalogUpload(j)
 		if err != nil {
 			w.db.AddEvent(w.rec.ID, "error", "upload", "Could not register upload for "+item.Title)
 			return matched, addedCount, err

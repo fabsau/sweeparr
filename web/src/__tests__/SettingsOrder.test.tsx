@@ -25,7 +25,7 @@ const defaultPrefs: DisplayPreferences = {
   default_page_size: 50,
 };
 
-it("disables Save after a library order round trip from an implicit default order", () => {
+function renderSettings() {
   const status = {
     config: {
       library_priority: [],
@@ -33,16 +33,17 @@ it("disables Save after a library order round trip from an implicit default orde
       library_capabilities: {},
       path_mappings: [],
     },
-    libraries: [
+    libraries: [],
+    available_libraries: [
       { title: "Movies", kind: "movie", total: 1 },
       { title: "Series", kind: "episode", total: 2 },
     ],
   } as unknown as ServerStatus;
-  render(
+  const view = (snapshot: ServerStatus) => (
     <SettingsView
       serverId="demo"
       category="scanner"
-      status={status}
+      status={snapshot}
       displayPrefs={defaultPrefs}
       isAdmin={false}
       canScan
@@ -55,8 +56,24 @@ it("disables Save after a library order round trip from an implicit default orde
       onDirtyChange={vi.fn()}
       onServersChanged={vi.fn()}
       toast={vi.fn()}
-    />,
+    />
   );
+  const { rerender } = render(view(status));
+  return () => rerender(view(structuredClone(status)));
+}
+
+it("preserves unsaved library changes across scanner status events", () => {
+  const receiveStatus = renderSettings();
+  const movies = screen.getByRole("checkbox", { name: "Movies" });
+  fireEvent.click(movies);
+  expect(movies).not.toBeChecked();
+  receiveStatus();
+  expect(screen.getByRole("checkbox", { name: "Movies" })).not.toBeChecked();
+  expect(screen.getByRole("button", { name: "settings.save" })).toBeEnabled();
+});
+
+it("disables Save after a library order round trip from an implicit default order", () => {
+  renderSettings();
   const save = screen.getByRole("button", { name: "settings.save" });
   expect(save).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "table.column_down Movies" }));

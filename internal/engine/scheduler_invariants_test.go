@@ -705,7 +705,7 @@ func TestFLIX124Recovery(t *testing.T) {
 			case "restart-dry", "dry":
 				snap := w.getCfgSnapshot()
 				snap.DryRun = true
-				if !w.UpdateConfig(snap, true).DryRun {
+				if saved, err := w.UpdateConfig(snap, true); err != nil || !saved.DryRun {
 					t.Fatal("dry run unavailable")
 				}
 			case "disabled":

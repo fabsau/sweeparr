@@ -233,37 +233,6 @@ func (c *Client) Identity(ctx context.Context) (media.ServerIdentity, error) {
 	}, nil
 }
 
-func (c *Client) Sections(ctx context.Context) ([]media.Section, error) {
-	var raw struct {
-		MediaContainer struct {
-			Directory []struct {
-				Key      string `json:"key"`
-				Title    string `json:"title"`
-				Type     string `json:"type"`
-				Location []struct {
-					Path string `json:"path"`
-				} `json:"Location"`
-			} `json:"Directory"`
-		} `json:"MediaContainer"`
-	}
-	if _, err := c.doJSON(ctx, http.MethodGet, "/library/sections", &raw); err != nil {
-		return nil, err
-	}
-	out := make([]media.Section, 0, len(raw.MediaContainer.Directory))
-	for _, d := range raw.MediaContainer.Directory {
-		if d.Type == "movie" || d.Type == "show" || d.Type == "artist" {
-			locs := make([]string, 0, len(d.Location))
-			for _, l := range d.Location {
-				if p := strings.TrimSpace(l.Path); p != "" {
-					locs = append(locs, p)
-				}
-			}
-			out = append(out, media.Section{Key: d.Key, Title: d.Title, Type: d.Type, Locations: locs})
-		}
-	}
-	return out, nil
-}
-
 // RefreshSectionPath triggers a targeted Plex library scan for a specific directory path
 // (GET /library/sections/{sectionKey}/refresh?path=...), replicating Autoscan/Autopulse behavior.
 func (c *Client) RefreshSectionPath(ctx context.Context, sectionKey, dirPath string) error {
@@ -392,7 +361,7 @@ func (c *Client) listSectionItems(ctx context.Context, sec media.Section, start,
 	var raw struct {
 		MediaContainer struct {
 			TotalSize int            `json:"totalSize"`
-			Size      int            `json:"size"`
+			Size      *int           `json:"size"`
 			Metadata  []plexMetadata `json:"Metadata"`
 		} `json:"MediaContainer"`
 	}
@@ -400,8 +369,12 @@ func (c *Client) listSectionItems(ctx context.Context, sec media.Section, start,
 		return nil, 0, err
 	}
 	tot := raw.MediaContainer.TotalSize
-	if tot == 0 {
-		tot = raw.MediaContainer.Size
+	if tot == 0 && raw.MediaContainer.Size != nil {
+		tot = *raw.MediaContainer.Size
+	}
+	count := len(raw.MediaContainer.Metadata)
+	if tot < 0 || (raw.MediaContainer.Size != nil && *raw.MediaContainer.Size != count) || (count == 0 && (raw.MediaContainer.Size == nil || tot > start)) {
+		return nil, 0, errors.New("incomplete Plex section page")
 	}
 	metaList := raw.MediaContainer.Metadata
 	// Bulk pages omit evidence. Never overwrite verified results with a
@@ -808,6 +781,7 @@ func (c *Client) TriggerAnalyze(ctx context.Context, ratingKey string, triggers 
 		{"chapter_thumbs", "chapterThumbs?manual=1"},
 		{"metadata", "analyze"},
 		{"intros", "intro"},
+		{"intros_force", "intro?force=1"},
 		{"credits", "credits?manual=1"},
 		{"previews", "index"},
 		{"previews_force", "index?force=1"},
@@ -834,7 +808,8 @@ func (c *Client) TriggerAnalyze(ctx context.Context, ratingKey string, triggers 
 
 func (c *Client) Activities(ctx context.Context) ([]media.ActivityInfo, error) {
 	var raw struct {
-		MediaContainer struct {
+		MediaContainer *struct {
+			Size     *int `json:"size"`
 			Activity []struct {
 				UUID        string  `json:"uuid"`
 				Type        string  `json:"type"`
@@ -847,6 +822,9 @@ func (c *Client) Activities(ctx context.Context) ([]media.ActivityInfo, error) {
 	}
 	if _, err := c.doJSON(ctx, http.MethodGet, "/activities", &raw); err != nil {
 		return nil, err
+	}
+	if raw.MediaContainer == nil || (raw.MediaContainer.Size != nil && *raw.MediaContainer.Size != len(raw.MediaContainer.Activity)) {
+		return nil, errors.New("incomplete Plex activity snapshot")
 	}
 	out := make([]media.ActivityInfo, 0, len(raw.MediaContainer.Activity))
 	for _, a := range raw.MediaContainer.Activity {

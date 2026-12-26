@@ -274,6 +274,7 @@ func TestArrAutoscanSeasonCoalescingAndPickup(t *testing.T) {
 		},
 	}
 	cfg := config.DefaultScannerConfig()
+	cfg.EnabledLibraries = []string{"Series"}
 	cfg.WebhookDebounceSeconds = 30
 	cfg.WebhookPickupWaitSeconds = 2
 	arrCfg := config.DefaultArrConfig()

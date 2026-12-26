@@ -748,7 +748,8 @@ export const fr: Record<string, string> = {
     "Actualise les éléments nouveaux et modifiés. 0 désactive la programmation ; actualisation manuelle et webhooks restent disponibles.",
   "settings.discover.tip":
     "Interroge le serveur multimédia pour lister les bibliothèques actuelles et ajouter les nouvelles avec les capacités applicables par défaut.",
-  "settings.discover_summary": "{{count}} bibliothèques détectées sur le serveur (enregistrez pour appliquer) :",
+  "settings.discover_summary":
+    "Plex indique {{count}} bibliothèques. Choisissez celles à analyser dans les paramètres du scanner.",
   "settings.discover_title": "Bibliothèques détectées",
   "settings.drag_reorder": "Glisser pour réordonner",
   "settings.drive_budget_gib": "Budget disque (Gio)",
@@ -778,9 +779,9 @@ export const fr: Record<string, string> = {
   "settings.analysis_optional": "Facultatif",
   "settings.analysis_off": "Désactivé",
   "settings.analysis_help":
-    "Une analyse facultative est demandée une fois. Après une nouvelle vérification de Plex, les résultats manquants peuvent être ignorés. Les résultats obligatoires doivent être vérifiés avant le transfert.",
+    "Plex peut terminer la détection des génériques ou des publicités DVR sans marqueur. Sweeparr doit observer la progression et vérifier à nouveau le même fichier. Les autres résultats obligatoires doivent être présents. Les résultats facultatifs peuvent être ignorés après une demande et une nouvelle vérification.",
   "settings.libs_caps.tip":
-    "Faites glisser les bibliothèques pour définir l'ordre d'analyse automatique. Décochez une bibliothèque pour l'exclure.",
+    "Faites glisser les bibliothèques pour définir l’ordre d’analyse. Décochez et enregistrez pour retirer une bibliothèque du catalogue et de la file. Plex et les fichiers restent intacts. Cochez-la à nouveau pour reconstruire le catalogue.",
   "settings.local_path_placeholder": "Chemin conteneur (ex. /media)",
   "settings.localization_display": "Langue et affichage",
   "settings.log_retention_days": "Rétention des journaux (Jours)",
@@ -1155,7 +1156,7 @@ export const fr: Record<string, string> = {
   "evidence.missing": "Manquante",
   "evidence.unknown": "Inconnue",
   "evidence.failed": "Échec",
-  "evidence.no_match": "Aucune correspondance",
+  "evidence.no_match": "Vérifié sans marqueur",
   "evidence.never_started": "Jamais démarré",
   "evidence.awaiting_publication": "En attente de publication",
   "evidence.checked": "Vérification",

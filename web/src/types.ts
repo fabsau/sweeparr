@@ -601,6 +601,7 @@ export interface ServerStatus {
     cap_stats: Record<string, CapStat>;
   };
   libraries: LibrarySummary[];
+  available_libraries: LibrarySummary[];
   config: ScannerConfig;
 }
 

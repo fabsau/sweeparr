@@ -26,6 +26,7 @@ func (w *ServerWorker) scanLoop() {
 	lastRefresh := time.Time{}
 	lastFullSync := time.Now()
 	lastCleanup := time.Time{}
+	lastRecovery := time.Time{}
 	for {
 		select {
 		case <-w.stopCh:
@@ -141,12 +142,28 @@ func (w *ServerWorker) scanLoop() {
 		w.mu.RLock()
 		preferClass := w.nextPickClass
 		w.mu.RUnlock()
-		if preferClass == "" {
-			preferClass = "publication"
+		// Existing waiting uploads also need recovery in webhook-only mode.
+		if !cfg.DryRun && !w.demoMode && cfg.Uploads != nil && cfg.Uploads.Enabled && time.Since(lastRecovery) >= 10*time.Minute {
+			lastRecovery = time.Now()
+			if err := w.db.RecheckParkedImports(w.rec.ID, lastRecovery.Unix()); err != nil {
+				w.db.AddEvent(w.rec.ID, "warning", "upload", "Could not schedule parked files for verification")
+			}
 		}
 		item, pickedClass, err := w.db.PickNextItemForClass(w.rec.ID, cfg, preferClass)
-		if err != nil || item == nil {
-			w.setDaemon("idle", "All caught up — waiting for new or incomplete media")
+		if err != nil {
+			w.setDaemon("error", "Could not read the scan queue")
+			w.db.AddEvent(w.rec.ID, "error", "scan", "Could not read the scan queue: "+err.Error())
+			w.waitNext(20 * time.Second)
+			continue
+		}
+		if item == nil {
+			detail := "No scans due"
+			if len(cfg.EnabledLibraries) == 0 {
+				detail = "No libraries enabled"
+			} else if count := w.db.UploadSummary(w.rec.ID).Waiting; count > 0 {
+				detail = fmt.Sprintf("No scans due. %d upload(s) still waiting for analysis", count)
+			}
+			w.setDaemon("idle", detail)
 			w.waitNext(20 * time.Second)
 			continue
 		}
@@ -254,8 +271,13 @@ func (w *ServerWorker) isItemLocalOnDisk(item *db.MediaItem, cfg config.ScannerC
 		if mapping == nil || relative == "" {
 			return false
 		}
-		info, err := os.Stat(filepath.Join(mapping.Source, filepath.FromSlash(relative)))
-		if err != nil || !info.Mode().IsRegular() {
+		root, err := os.OpenRoot(mapping.Source)
+		if err != nil {
+			return false
+		}
+		info, err := root.Lstat(filepath.FromSlash(relative))
+		_ = root.Close()
+		if err != nil || !info.Mode().IsRegular() || part.Size <= 0 || info.Size() != part.Size {
 			return false
 		}
 	}
@@ -288,7 +310,7 @@ func (w *ServerWorker) tryCompleteMetadataOnly(item *db.MediaItem, cfg config.Sc
 	if len(updated.Missing) != 0 {
 		return false
 	}
-	_ = w.db.UpsertItems(w.rec.ID, []db.MediaItem{*updated})
+	_ = w.db.RefreshItem(w.rec.ID, *updated)
 	_ = w.db.MarkItemResult(w.rec.ID, item.Key, "complete", item.Attempts, 0, "", []string{})
 	w.db.AddEvent(w.rec.ID, "info", "scan", fmt.Sprintf("Completed %s (%s)", updated.Title, updated.Library))
 	w.bumpVersion(true)

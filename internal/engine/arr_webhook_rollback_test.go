@@ -17,6 +17,7 @@ func TestSweepAuditWebhookAtomicity(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			ad := &mockMediaAdapter{sections: []media.Section{{Key: "1", Title: "Movies", Type: "movie", Locations: []string{"/media"}}}}
 			cfg := config.DefaultScannerConfig()
+			cfg.EnabledLibraries = []string{"Movies"}
 			cfg.Arr = &config.ArrConfig{Enabled: true, Instances: []config.ArrInstance{{Name: "primary", Kind: "radarr", Library: "Movies", Enabled: true, PathMappings: []config.PathMapping{{Remote: "/incoming", Local: "/media"}}}}}
 			w, d := newTestWorker(t, ad, cfg)
 			defer w.cancel()
@@ -171,6 +172,7 @@ func TestFLIX124WebhookRollback(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			ad := &mockMediaAdapter{sections: []media.Section{{Key: "1", Title: "Movies", Type: "movie", Locations: []string{"/media"}}}}
 			cfg := config.DefaultScannerConfig()
+			cfg.EnabledLibraries = []string{"Movies"}
 			cfg.Arr = &config.ArrConfig{Enabled: true, Instances: []config.ArrInstance{{Name: "primary", Kind: "radarr", Library: "Movies", Enabled: true}}}
 			w, d := newTestWorker(t, ad, cfg)
 			defer w.cancel()

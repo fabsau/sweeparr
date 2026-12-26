@@ -379,8 +379,7 @@ export function ConnectionsSettingsView({
             : undefined
         }
         onSelectServer={onSelectServer}
-        onChangeCfg={() => {}}
-        onLibrariesDiscovered={() => {}}
+        availableLibraries={status?.available_libraries ?? []}
       />
 
       {serverId && isAdmin && loadedServer !== serverId && <LoadingState />}

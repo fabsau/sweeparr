@@ -21,25 +21,11 @@ func analysisVersion(current *db.MediaItem, jobs []db.UploadJob) string {
 	return version
 }
 
-// Explicit best-effort policy applies only to capabilities already attempted on
-// this exact version. A timeout reading metadata never qualifies as evidence.
-func (w *ServerWorker) optionalResults(current *db.MediaItem, cfg config.ScannerConfig, jobs []db.UploadJob) []string {
-	optional := cfg.BestEffort[current.Library]
-	if len(optional) == 0 {
-		return nil
-	}
-	p, err := w.db.AnalysisProgress(w.rec.ID, current.Key, analysisVersion(current, jobs))
-	if err != nil {
-		return nil
-	}
-	var omitted []string
-	for _, cap := range current.Missing {
-		a := p.Caps[cap]
-		if slices.Contains(optional, cap) && a.Attempts > 0 && a.Requested > 0 && time.Now().Unix()-a.Requested >= 60 {
-			omitted = append(omitted, cap)
-		}
-	}
-	return omitted
+// Only an exact, locked upload may recover exhausted native analysis.
+// Preserve attempt counters and checkpoints across restarts. A day without
+// a request permits one more attempt, never an entire fresh retry cycle.
+func localRecoveryDue(jobs []db.UploadJob, requested, now int64) bool {
+	return len(jobs) == 1 && jobs[0].Identity != "" && requested > 0 && requested <= now-24*3600
 }
 
 func capabilityOrder(cap string) int {
@@ -67,9 +53,9 @@ func (w *ServerWorker) requestMissing(ctx context.Context, item, current *db.Med
 		w.recordScanFailure(item, cfg, "error:cannot load analysis checkpoint", nil, current.Missing, started)
 		return
 	}
-	now := time.Now()
+	now := w.now()
 	for cap := range p.Caps {
-		if !slices.Contains(current.Missing, cap) && !slices.Contains(cfg.BestEffort[current.Library], cap) {
+		if p.Caps[cap].MarkerCheckedAt == 0 && !slices.Contains(current.Missing, cap) && !slices.Contains(cfg.BestEffort[current.Library], cap) {
 			delete(p.Caps, cap)
 		}
 	}
@@ -187,7 +173,7 @@ func (w *ServerWorker) requestMissing(ctx context.Context, item, current *db.Med
 				continue
 			}
 		}
-		if a.Attempts >= cfg.MaxAttempts {
+		if a.Attempts >= cfg.MaxAttempts && (a.Attempts > cfg.MaxAttempts || cfg.PreviewProvider.EnabledForCapability(current.Library, cap) || !localRecoveryDue(jobs, a.Requested, now.Unix())) {
 			continue
 		}
 		selected = cap
@@ -264,7 +250,16 @@ func (w *ServerWorker) requestMissing(ctx context.Context, item, current *db.Med
 		subjectKind = "season"
 		subjectKey = current.Library + ":" + current.SeasonKey
 		if members, mErr := w.db.SeasonMembers(w.rec.ID, current.Library, current.SeasonKey); mErr == nil {
+			identities, idErr := w.db.SeasonUploadIdentities(w.rec.ID, current.Library, current.SeasonKey)
 			for _, m := range members {
+				version := ""
+				if idErr == nil && len(identities[m.Key]) <= 1 {
+					var uploads []db.UploadJob
+					for _, id := range identities[m.Key] {
+						uploads = append(uploads, db.UploadJob{Identity: id})
+					}
+					version = analysisVersion(&m, uploads)
+				}
 				pks := make([]string, 0, len(m.FileParts))
 				for _, fp := range m.FileParts {
 					if fp.Key != "" {
@@ -272,7 +267,7 @@ func (w *ServerWorker) requestMissing(ctx context.Context, item, current *db.Med
 					}
 				}
 				seasonBaseline = append(seasonBaseline, db.SeasonMemberBaseline{
-					ItemKey:      m.Key,
+					ItemKey: m.Key, Version: version,
 					RatingKey:    m.RatingKey,
 					MissingIntro: slices.Contains(m.Missing, "intro"),
 					PartKeys:     pks,
@@ -305,6 +300,8 @@ func (w *ServerWorker) requestMissing(ctx context.Context, item, current *db.Med
 		}
 	}
 	a := p.Caps[selected]
+	a.MarkerCheckedAt = 0
+	a.MarkerSeason = ""
 	nextAttempt := a.Attempts + 1
 	provider := "plex"
 	if selectedPublishedAnalyze {
@@ -372,6 +369,11 @@ func (w *ServerWorker) requestMissing(ctx context.Context, item, current *db.Med
 	target := *current
 	target.Missing = []string{selected}
 	triggers := triggersForItem(&target, cfg)
+	// An ordinary accepted intro request can be a no-op on an already
+	// analyzed season. Force only the coordinated local recovery request.
+	if selected == "intro" && seasonDecision.batch != nil && seasonDecision.batch.Exhausted {
+		triggers = []string{"intros_force"}
+	}
 	if selectedPublishedAnalyze {
 		triggers = []string{"metadata"}
 	}

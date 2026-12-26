@@ -20,6 +20,7 @@ func TestVerifiedImportSkipsGenerationAndReleasesExactVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := config.DefaultScannerConfig()
+	cfg.EnabledLibraries = []string{"Series"}
 	cfg.Uploads = &config.UploadConfig{Enabled: true, StagingDir: filepath.Join(root, ".stage"), Mappings: []config.UploadMapping{{Source: root, AnalysisMode: "required", Remote: "test"}}}
 	item := db.MediaItem{Key: "Series:1", RatingKey: "1", Library: "Series", Kind: "episode", Status: "complete", FileParts: []db.MediaFilePart{{Path: path, Key: "part1", Size: 5}}}
 	adapter := &mockMediaAdapter{items: []db.MediaItem{item}}
@@ -80,6 +81,7 @@ func TestGrowingFileAndDelayedAnalysisSurviveRestart(t *testing.T) {
 
 func TestRetainImportAfterRetryLimit(t *testing.T) {
 	cfg := config.DefaultScannerConfig()
+	cfg.EnabledLibraries = []string{"Movies"}
 	adapter := &mockMediaAdapter{sections: []media.Section{{Key: "1", Title: "Movies", Locations: []string{"/movies"}}}}
 	worker, d := newTestWorker(t, adapter, cfg)
 	result, err := worker.SubmitArrEvent(t.Context(), "Radarr", "test", "Movies", []string{"/movies/title/movie.mkv"}, nil)

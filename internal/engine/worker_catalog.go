@@ -3,11 +3,12 @@ package engine
 import (
 	"context"
 	"fmt"
+	"slices"
+	"time"
+
 	"github.com/fabsau/sweeparr/internal/config"
 	"github.com/fabsau/sweeparr/internal/db"
 	"github.com/fabsau/sweeparr/internal/media"
-	"slices"
-	"time"
 )
 
 func triggersForItem(item *db.MediaItem, cfg config.ScannerConfig) []string {
@@ -190,6 +191,10 @@ func (w *ServerWorker) syncCatalog(full bool) {
 		w.db.AddEvent(w.rec.ID, "warning", "sync", fmt.Sprintf("Catalog sync failed: %v", err))
 		return
 	}
+	if secs == nil {
+		w.db.AddEvent(w.rec.ID, "warning", "sync", "Missing Plex section snapshot")
+		return
+	}
 	if w.getCfgSnapshot().LibraryDiscoveryPending {
 		selections := map[string][]string{}
 		titles := []string{}
@@ -215,7 +220,7 @@ func (w *ServerWorker) syncCatalog(full bool) {
 				w.cfg.EnabledLibraries = titles
 				w.cfg.LibraryCapabilities = selections
 				w.cfg.LibraryDiscoveryPending = false
-				_ = w.db.UpdateServerConfig(w.rec.ID, w.cfg)
+				_ = w.db.UpdateServerConfig(w.rec.ID, w.scannerSettings(w.cfg))
 			}
 			w.mu.Unlock()
 		}
@@ -228,6 +233,7 @@ func (w *ServerWorker) syncCatalog(full bool) {
 	partial := false
 	lastBump := time.Time{}
 	discovered := []db.LibrarySummary{}
+	empty := map[string]bool{}
 	for _, sec := range secs {
 		capModes, err := w.adapter.LibraryCapModes(ctx, sec.Key)
 		var disabled []string
@@ -241,7 +247,20 @@ func (w *ServerWorker) syncCatalog(full bool) {
 			_ = w.db.SetLibraryDisabledCaps(w.rec.ID, sec.Title, disabled)
 		}
 		discovered = append(discovered, discoveredLibrary(sec, capModes, disabled))
-		if !full && len(cfg.EnabledLibraries) > 0 && !slices.Contains(cfg.EnabledLibraries, sec.Title) {
+	}
+	// The complete section list is authoritative independently of slow or
+	// unavailable item pages in unrelated libraries.
+	if ctx.Err() != nil {
+		return
+	}
+	if err := w.reconcileLibraries(discovered, nil); err != nil {
+		w.db.AddEvent(w.rec.ID, "error", "sync", "Could not reconcile libraries: "+err.Error())
+		return
+	}
+	w.bumpVersion(true)
+	for index, sec := range secs {
+		capModes, disabled := discovered[index].CapModes, discovered[index].DisabledCaps
+		if !slices.Contains(cfg.EnabledLibraries, sec.Title) {
 			continue
 		}
 		start := 0
@@ -285,17 +304,27 @@ func (w *ServerWorker) syncCatalog(full bool) {
 				break
 			}
 			if len(items) == 0 {
+				if start == 0 && tot == 0 {
+					empty[sec.Title] = true
+				} else {
+					partial = true
+				}
 				break
 			}
 			if !w.demoMode {
 				w.db.ApplyChapterEvidence(w.rec.ID, items)
+				if err := w.applyCatalogMarkerChecks(items); err != nil {
+					partial = true
+					w.db.AddEvent(w.rec.ID, "warning", "sync", "Could not read marker checks for "+sec.Title)
+					break
+				}
 			}
 			for i := range items {
 				st, miss := evaluateItemStatus(items[i], cfg, disabled, capModes)
 				items[i].Status = st
 				items[i].Missing = miss
 			}
-			if err := w.db.UpsertItems(w.rec.ID, items); err != nil {
+			if err := w.storeEnabledItems(items); err != nil {
 				partial = true
 				w.db.AddEvent(w.rec.ID, "error", "sync", "Could not save catalog page for "+sec.Title)
 				break
@@ -316,9 +345,15 @@ func (w *ServerWorker) syncCatalog(full bool) {
 			}
 		}
 	}
-	w.mu.Lock()
-	w.discoveredLibs = discovered
-	w.mu.Unlock()
+	if ctx.Err() != nil {
+		partial = true
+	}
+	if !partial && len(empty) > 0 {
+		if err := w.reconcileLibraries(discovered, empty); err != nil {
+			partial = true
+			w.db.AddEvent(w.rec.ID, "error", "sync", "Could not reconcile libraries: "+err.Error())
+		}
+	}
 	mode := "delta"
 	if full {
 		mode = "full"
