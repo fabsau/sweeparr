@@ -68,6 +68,7 @@
               pkgs.typos
               pkgs.gitleaks
               pkgs.chromium
+              pkgs.ffmpeg-headless
             ];
             shellHook = ''
               export SWEEPARR_DEVSHELL=1

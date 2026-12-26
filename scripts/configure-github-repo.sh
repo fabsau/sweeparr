@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Applies GitHub repository security settings, rulesets (protecting main),
-# squash-only merges, auto-merge for Dependabot, and vulnerability scanning
+# squash-only merges, auto-merge for Renovate, and vulnerability scanning
 # to https://github.com/fabsau/sweeparr.
 #
 # Prerequisites:
@@ -21,14 +21,12 @@ gh api -X PATCH "repos/${REPO}" \
   --field squash_merge_commit_message=PR_BODY \
   --field 'security_and_analysis[secret_scanning][status]=enabled' \
   --field 'security_and_analysis[secret_scanning_push_protection][status]=enabled' \
-  --field 'security_and_analysis[dependabot_security_updates][status]=enabled' \
+  --field 'security_and_analysis[dependabot_security_updates][status]=disabled' \
   >/dev/null
 
-echo "Enabling Dependabot vulnerability alerts..."
+echo "Enabling GitHub vulnerability alerts (consumed by Renovate) and disabling Dependabot security PRs..."
 gh api -X PUT "repos/${REPO}/vulnerability-alerts" >/dev/null
-
-echo "Enabling automated security fixes..."
-gh api -X PUT "repos/${REPO}/automated-security-fixes" >/dev/null
+gh api -X DELETE "repos/${REPO}/automated-security-fixes" >/dev/null || true
 
 echo "Applying repository ruleset to protect main (PR required, no force push, CI checks required)..."
 RULESET_PAYLOAD=$(
@@ -63,8 +61,9 @@ RULESET_PAYLOAD=$(
       "parameters": {
         "strict_required_status_checks_policy": true,
         "required_status_checks": [
-          {"context": "Frontend Build & Locale Parity", "integration_id": 15368},
-          {"context": "Go Vet & Race Tests", "integration_id": 15368},
+          {"context": "Frontend Build & Policy Checks", "integration_id": 15368},
+          {"context": "Go Lint & Race Tests", "integration_id": 15368},
+          {"context": "Playwright E2E & Accessibility", "integration_id": 15368},
           {"context": "Docker Build Check", "integration_id": 15368},
           {"context": "Frontend Dependency Audit", "integration_id": 15368},
           {"context": "Go Vulnerability Check", "integration_id": 15368},
@@ -136,12 +135,11 @@ gh api -X PUT "repos/${REPO}/actions/permissions/selected-actions" \
   "patterns_allowed": [
     "aquasecurity/trivy-action@*",
     "aquasecurity/setup-trivy@3fb12ec12f41e471780db15c232d5dd185dcb514",
-    "dependabot/fetch-metadata@*",
     "docker/build-push-action@*",
     "docker/login-action@*",
     "docker/metadata-action@*",
     "docker/setup-buildx-action@*",
-    "docker/setup-qemu-action@*",
+    "docker/setup-qemu-action@*"
   ]
 }
 JSON

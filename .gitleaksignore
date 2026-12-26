@@ -1,0 +1,6 @@
+# Verified false-positive documentation placeholders in the initial v0.9.0 commit (2fbcbc6).
+# config.example.yaml:57 contained commented dummy hex "0123456789abcdef..."
+# web/src/views/ApiDocsView.tsx:59,256 contained placeholder "swp_your_key_here"
+2fbcbc6f95aa06145a1f0219c1efae0b823121cf:config.example.yaml:generic-api-key:57
+2fbcbc6f95aa06145a1f0219c1efae0b823121cf:web/src/views/ApiDocsView.tsx:curl-auth-header:59
+2fbcbc6f95aa06145a1f0219c1efae0b823121cf:web/src/views/ApiDocsView.tsx:curl-auth-header:256

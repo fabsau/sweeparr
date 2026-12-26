@@ -45,24 +45,37 @@ Suppressions require an explicit justification in parentheses on the same line o
 
 ## 3. Tier 3: Testing Pyramid
 
-1. **Unit, Race & Goroutine Leak Tests:** `STRICT_TESTS=1 go test -race -count=1 ./...` with `go.uber.org/goleak` in `internal/engine` and `internal/api`.
-2. **Real Integration & Contention Tests:** Real loopback `rclone` RC contract tests (never silently skipped when `STRICT_TESTS=1`), multi-goroutine SQLite WAL contention tests (`internal/db/contention_test.go`), and domain invariant suites in `internal/engine/`.
-3. **Go Native Fuzzing:** Fuzz targets for Plex XML/JSON parsing, MP4 chapter box parsing, and MPG progress decoding run in smoke mode (`-fuzztime=2s`) during verification.
+1. **Unit, Race, Shuffle & Goroutine Leak Tests:** `STRICT_TESTS=1 go test -race -shuffle=on -count=1 ./...` with `go.uber.org/goleak` in `internal/engine` and `internal/api`.
+2. **Real Integration & Contention Tests:** Real loopback `rclone` RC contract tests (never silently skipped when `STRICT_TESTS=1`), multi-goroutine SQLite WAL contention tests (`internal/db/contention_test.go`), real `ffmpeg` media-container tests, and domain invariant suites in `internal/engine/`.
+3. **Go Native Fuzzing:** Fuzz targets for Plex XML/JSON parsing, MP4 chapter box parsing, and MPG progress decoding run in parallel smoke mode (`-fuzztime=2s`) during both local `--fast` and GitHub CI verification.
 4. **Frontend Unit & Component Tests:** `npm --prefix web test` (Vitest + Testing Library).
 5. **Playwright + axe-core E2E Suite:** `npm --prefix web run e2e` drives the built `sweeparr --demo` binary across desktop (`1440x900`), tablet (`768x1024`), and mobile (`390x844`) viewports, asserting zero console/page errors, zero horizontal overflow, and zero critical accessibility violations.
 
-## 4. Developer Commands
+## 4. Local vs. GitHub Verification Split
+
+| Layer | Where | What Runs |
+| --- | --- | --- |
+| **Per-commit** (`.githooks/pre-commit`) | Local | Parallel staged-snapshot checks with persistent caches (`${XDG_CACHE_HOME:-~/.cache}/sweeparr-ci`): `gitleaks --staged`, `gofmt`, `golangci-lint` (staged packages), `biome`, `tsc --noEmit`, `ruff`, `mypy`, `shellcheck`, `shfmt`, `nixfmt`, `yamllint`, `jq`, `taplo`, `markdownlint-cli2`, `typos`, and `policy_lint.py`. |
+| **Pre-push** (`.githooks/pre-push`) | Local | `./scripts/verify.sh --fast` — parallelized full Tier-1/Tier-2 lint, frontend typecheck/unit/build, OpenAPI drift check, `go vet`, `STRICT_TESTS=1 go test -race -shuffle=on`, script tests, and parallel fuzz smoke checks. |
+| **CI Gate** (`.github/workflows/ci.yml`) | GitHub | Authoritative server-side gate for PRs, `main`, Renovate, and releases: Frontend build + Biome + Knip + Shellcheck + Policy lint; Go OpenAPI + `golangci-lint` (cached) + `race -shuffle=on` + fuzz smoke; Playwright E2E + axe-core; multi-arch Docker check (skipped when called by `release.yml`). |
+| **Security** (`.github/workflows/security.yml`) | GitHub | CodeQL (Go + TS), `govulncheck`, `npm audit --audit-level=high`, Trivy FS/IaC SARIF (cached), and Gitleaks history scan (cached). |
+| **Release** (`.github/workflows/release.yml`) | GitHub | Signed tag verification, Trivy image scan + multi-arch GHCR publish sharing one BuildKit GHA cache scope, image index verification, SLSA build provenance attestation, and channel promotion. |
+
+## 5. Developer Commands
 
 ```bash
-# Enter reproducible devShell (auto-enables .githooks and provides rclone + Chromium)
+# Enter reproducible devShell (auto-enables .githooks and provides rclone, ffmpeg, and Chromium)
 nix develop
 
 # Format all supported languages via treefmt
 nix fmt
 
-# Run fast local verification (linters, policy checks, race+strict Go tests, web checks, fuzz smoke)
+# Run fast local verification in parallel (linters, policy checks, race+shuffle Go tests, web checks, fuzz smoke)
 ./scripts/verify.sh --fast
 
 # Run full verification including Playwright E2E and Docker build check
 ./scripts/verify.sh
+
+# Run online/deep security checks locally (govulncheck, npm audit, full gitleaks history)
+./scripts/verify.sh --security
 ```

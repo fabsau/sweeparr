@@ -27,10 +27,10 @@ case "$GITHUB_REF" in
     # A scheduled check catches bot merges whose GitHub token suppresses push workflows.
     if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
       source=$(gh api "repos/$repo/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=50" \
-        --jq '[.[] | select(.user.login == "dependabot[bot]" and .merged_at != null)] | sort_by(.merged_at) | last | .merge_commit_sha // ""')
+        --jq '[.[] | select(.user.login == "renovate[bot]" and .merged_at != null)] | sort_by(.merged_at) | last | .merge_commit_sha // ""')
       [[ "$source" =~ ^[a-f0-9]{40}$ ]] || exit 0
     else
-      pr=$(gh api "repos/$repo/commits/$source/pulls" --jq '[.[] | select(.user.login == "dependabot[bot]" and .merged_at != null and .base.ref == "main")] | first | .number // ""')
+      pr=$(gh api "repos/$repo/commits/$source/pulls" --jq '[.[] | select(.user.login == "renovate[bot]" and .merged_at != null and .base.ref == "main")] | first | .number // ""')
       test -n "$pr" || exit 0
     fi
     git merge-base --is-ancestor "$source" refs/remotes/origin/main

@@ -3,29 +3,43 @@
   "extends": [
     "config:best-practices",
     ":semanticCommitTypeAll(deps)",
-    ":automergeMinor",
-    ":automergeDigest"
+    "helpers:pinGitHubActionDigests"
   ],
+  "configMigration": true,
+  "dependencyDashboard": true,
   "timezone": "UTC",
   "schedule": [
-    "before 6am on monday"
+    "before 5am"
   ],
+  "minimumReleaseAge": "3 days",
   "rangeStrategy": "pin",
-  "prConcurrentLimit": 5,
+  "pinDigests": true,
+  "prConcurrentLimit": 8,
+  "prHourlyLimit": 4,
   "labels": [
     "dependencies"
   ],
+  "automerge": true,
   "automergeType": "pr",
   "automergeStrategy": "squash",
   "platformAutomerge": true,
+  "postUpdateOptions": [
+    "gomodTidy",
+    "gomodUpdateImportPaths"
+  ],
+  "nix": {
+    "enabled": true
+  },
   "lockFileMaintenance": {
     "enabled": true,
+    "automerge": true,
     "schedule": [
-      "before 6am on monday"
+      "before 5am on monday"
     ]
   },
   "vulnerabilityAlerts": {
     "enabled": true,
+    "minimumReleaseAge": "0 days",
     "labels": [
       "dependencies",
       "security"
@@ -58,8 +72,7 @@
       "labels": [
         "dependencies",
         "go"
-      ],
-      "automerge": true
+      ]
     },
     {
       "matchManagers": [
@@ -73,8 +86,7 @@
       "labels": [
         "dependencies",
         "frontend"
-      ],
-      "automerge": true
+      ]
     },
     {
       "matchManagers": [
@@ -92,8 +104,7 @@
       "labels": [
         "dependencies",
         "frontend"
-      ],
-      "automerge": false
+      ]
     },
     {
       "matchManagers": [
@@ -108,8 +119,7 @@
       "labels": [
         "dependencies",
         "docker"
-      ],
-      "automerge": true
+      ]
     },
     {
       "matchManagers": [
@@ -122,8 +132,7 @@
       "labels": [
         "dependencies",
         "ci"
-      ],
-      "automerge": true
+      ]
     },
     {
       "matchManagers": [
@@ -141,8 +150,7 @@
       "labels": [
         "dependencies",
         "ci"
-      ],
-      "automerge": true
+      ]
     },
     {
       "matchManagers": [
@@ -157,6 +165,29 @@
         "dependencies",
         "ci",
         "frontend"
+      ]
+    },
+    {
+      "matchManagers": [
+        "nix"
+      ],
+      "groupName": "nix-flake",
+      "labels": [
+        "dependencies",
+        "nix"
+      ]
+    },
+    {
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "matchPackageNames": [
+        "aquasecurity/trivy"
+      ],
+      "labels": [
+        "dependencies",
+        "ci",
+        "security"
       ],
       "automerge": true
     },
@@ -164,10 +195,10 @@
       "matchManagers": [
         "custom.regex"
       ],
-      "matchUpdateTypes": [
-        "minor",
-        "patch"
+      "matchPackageNames": [
+        "!aquasecurity/trivy"
       ],
+      "description": "SHA256-verified CI binaries require updating the companion *_SHA256 checksum",
       "labels": [
         "dependencies",
         "ci"

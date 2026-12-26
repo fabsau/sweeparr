@@ -1,17 +1,21 @@
 import copy
 import importlib.util
 import pathlib
+import typing
 import unittest
 
 spec = importlib.util.spec_from_file_location(
     "image_index", pathlib.Path(__file__).parents[1] / "verify-image-index.py"
 )
+assert spec is not None and spec.loader is not None
 image_index = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(image_index)
 
 
 class ImageIndexTest(unittest.TestCase):
-    def setUp(self):
+    index: dict[str, typing.Any]
+
+    def setUp(self) -> None:
         self.index = {
             "manifests": [{"platform": {"os": "linux", "architecture": arch}} for arch in ["amd64", "arm64"]],
             "annotations": {

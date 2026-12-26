@@ -12,6 +12,11 @@ on:
         required: false
         type: string
         default: ""
+      skip_docker:
+        description: Skip Docker build check when the caller runs its own multi-arch build/scan/publish
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -47,8 +52,9 @@ jobs:
       - name: Run Frontend Typecheck, Tests & Build
         run: ./scripts/verify.sh --frontend
 
-      - name: Run Tier-2 Policy Linter (incl. 5-locale key + placeholder parity)
+      - name: Run Tier-2 Policy Linter & Shellcheck
         run: |
+          find scripts .githooks -type f \( -name '*.sh' -o -path '.githooks/*' \) -print0 | xargs -0 shellcheck -x
           python3 linters/policy_lint.py --root .
           python3 -m unittest discover -s linters/tests -v
 
@@ -129,16 +135,24 @@ jobs:
       - name: Add cached CI tools to PATH
         run: echo "${HOME}/.local/sweeparr-ci-tools" >> "$GITHUB_PATH"
 
+      - name: Cache golangci-lint analysis results
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/golangci-lint
+          key: golangci-lint-${{ runner.os }}-${{ env.GOLANGCI_LINT_VERSION }}-${{ hashFiles('go.sum', '.golangci.yml') }}
+          restore-keys: |
+            golangci-lint-${{ runner.os }}-${{ env.GOLANGCI_LINT_VERSION }}-
+
       - name: Install ffmpeg for media container tests
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ffmpeg
 
       - name: Run golangci-lint
         run: golangci-lint run ./...
 
-      - name: Run Backend Verification (go vet, race + STRICT_TESTS=1, Python tests)
-        run: ./scripts/verify.sh --backend
+      - name: Run Backend Verification (go vet, race+shuffle STRICT_TESTS=1, fuzz smoke, Python tests)
+        run: ./scripts/verify.sh --backend --fuzz
 
   e2e:
     name: Playwright E2E & Accessibility
@@ -192,6 +206,7 @@ jobs:
 
   docker:
     name: Docker Build Check
+    if: ${{ !inputs.skip_docker }}
     runs-on: ubuntu-26.04
     needs: [frontend, backend]
     steps:
@@ -206,8 +221,8 @@ jobs:
         with:
           context: .
           outputs: type=cacheonly
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=docker
+          cache-to: type=gha,mode=max,scope=docker
 
       - name: Cross-build both release architectures
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -216,7 +231,7 @@ jobs:
           target: binary-check
           platforms: linux/amd64,linux/arm64
           outputs: type=local,dest=architecture-check
-          cache-from: type=gha
+          cache-from: type=gha,scope=docker
 
       - name: Verify executable architectures
         run: |
