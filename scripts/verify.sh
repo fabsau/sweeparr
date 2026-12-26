@@ -79,7 +79,7 @@ if [[ "$EXPLICIT" -eq 0 ]]; then
   RUN_DOCKER=1
 fi
 
-if [[ "${SWEEPARR_DEVSHELL:-0}" != "1" && "${CI:-false}" != "true" ]]; then
+if [[ "${SWEEPARR_DEVSHELL:-0}" != "1" && "${CI:-false}" != "true" ]] && command -v nix >/dev/null 2>&1; then
   exec nix develop --no-warn-dirty --command "$0" "$@"
 fi
 
@@ -136,7 +136,7 @@ if [[ "$RUN_LINT" -eq 1 || "$RUN_FRONTEND" -eq 1 ]]; then
 
   if [[ "$RUN_LINT" -eq 1 ]]; then
     parallel_run "treefmt" treefmt --fail-on-change
-    parallel_run "biome" bash -c 'cd web && biome check .'
+    parallel_run "biome" bash -c 'cd web && biome check --error-on-warnings --diagnostic-level=info .'
     if [[ -f web/package.json && -d web/node_modules ]]; then
       parallel_run "knip" npm --prefix web run knip
     fi
@@ -144,7 +144,7 @@ if [[ "$RUN_LINT" -eq 1 || "$RUN_FRONTEND" -eq 1 ]]; then
     parallel_run "ruff check" ruff check linters scripts
     parallel_run "ruff format" ruff format --check linters scripts
     parallel_run "mypy" mypy linters scripts
-    parallel_run "yamllint" yamllint -c .yamllint.yaml .
+    parallel_run "yamllint" yamllint --strict -c .yamllint.yaml .
     parallel_run "markdownlint" markdownlint-cli2 "**/*.md"
     parallel_run "typos" typos --config _typos.toml
     parallel_run "gitleaks (working tree)" gitleaks detect --no-git --source . --config .gitleaks.toml --redact
@@ -155,9 +155,9 @@ if [[ "$RUN_LINT" -eq 1 || "$RUN_FRONTEND" -eq 1 ]]; then
   parallel_wait
 fi
 
-# Phase 2: Go lint, OpenAPI contract, backend race+shuffle tests, script tests, and fuzzing in parallel
-if [[ "$RUN_LINT" -eq 1 || "$RUN_BACKEND" -eq 1 || "$RUN_FUZZ" -eq 1 ]]; then
-  echo "==> [phase 2] Running Go lint, backend tests, OpenAPI & fuzzing in parallel..."
+# Phase 2: Go lint, OpenAPI contract, backend race+shuffle tests, and script tests in parallel
+if [[ "$RUN_LINT" -eq 1 || "$RUN_BACKEND" -eq 1 ]]; then
+  echo "==> [phase 2] Running Go lint, backend tests & OpenAPI checks in parallel..."
   parallel_init
 
   if [[ "$RUN_LINT" -eq 1 ]]; then
@@ -173,18 +173,23 @@ if [[ "$RUN_LINT" -eq 1 || "$RUN_BACKEND" -eq 1 || "$RUN_FUZZ" -eq 1 ]]; then
     parallel_run "scripts/tests" python3 -m unittest discover -s scripts/tests -v
   fi
 
-  if [[ "$RUN_FUZZ" -eq 1 ]]; then
-    while IFS=: read -r pkg fuzz_fn; do
-      [[ -z "$pkg" || -z "$fuzz_fn" ]] && continue
-      parallel_run "fuzz: $fuzz_fn" go test -run='^$' -fuzz="^${fuzz_fn}$" -fuzztime=2s "$pkg"
-    done < <(
-      find internal cmd -name '*_test.go' -print0 \
-        | xargs -0 grep -H -E '^func Fuzz[A-Za-z0-9_]+\(' \
-        | sed -E 's|^(.+)/[^/]+:func (Fuzz[A-Za-z0-9_]+)\(.*|./\1:\2|' \
-        | sort -u
-    )
-  fi
+  parallel_wait
+fi
 
+# Phase 2b: Fuzz smoke checks run after race tests (with -parallel=1) so CPU-bound fuzzers
+# never starve latency-sensitive tests on smaller CI runners.
+if [[ "$RUN_FUZZ" -eq 1 ]]; then
+  echo "==> [fuzz] Running Go fuzz smoke checks in parallel (2s each, -parallel=1)..."
+  parallel_init
+  while IFS=: read -r pkg fuzz_fn; do
+    [[ -z "$pkg" || -z "$fuzz_fn" ]] && continue
+    parallel_run "fuzz: $fuzz_fn" go test -run='^$' -fuzz="^${fuzz_fn}$" -fuzztime=2s -parallel=1 "$pkg"
+  done < <(
+    find internal cmd -name '*_test.go' -print0 \
+      | xargs -0 grep -H -E '^func Fuzz[A-Za-z0-9_]+\(' \
+      | sed -E 's|^(.+)/[^/]+:func (Fuzz[A-Za-z0-9_]+)\(.*|./\1:\2|' \
+      | sort -u
+  )
   parallel_wait
 fi
 
@@ -203,7 +208,8 @@ if [[ "$RUN_E2E" -eq 1 || "$RUN_DOCKER" -eq 1 || "$RUN_SECURITY" -eq 1 ]]; then
 
   if [[ "$RUN_SECURITY" -eq 1 ]]; then
     parallel_run "govulncheck" go tool -modfile=tools/go.mod govulncheck ./...
-    parallel_run "npm audit (high+)" npm --prefix web audit --audit-level=high
+    parallel_run "npm audit (web)" npm --prefix web audit --audit-level=high
+    parallel_run "npm audit (openapi)" npm --prefix scripts/openapi audit --audit-level=high
     parallel_run "gitleaks (git history)" gitleaks git --config .gitleaks.toml --redact --no-banner
   fi
 

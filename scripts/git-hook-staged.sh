@@ -49,7 +49,7 @@ if [[ "${1:-}" == "commit-msg" ]]; then
   exit 0
 fi
 
-if [[ "${SWEEPARR_DEVSHELL:-0}" != "1" ]]; then
+if [[ "${SWEEPARR_DEVSHELL:-0}" != "1" ]] && command -v nix >/dev/null 2>&1; then
   exec nix develop --no-warn-dirty --command "$0" "$@"
 fi
 
@@ -164,7 +164,7 @@ run_pre_commit() {
     for f in "${web_files[@]}"; do
       web_rel+=("${f#web/}")
     done
-    parallel_run "biome" bash -c 'cd web && biome check "$@"' _ "${web_rel[@]}"
+    parallel_run "biome" bash -c 'cd web && biome check --error-on-warnings --diagnostic-level=info "$@"' _ "${web_rel[@]}"
   fi
 
   if [[ "${#ts_files[@]}" -gt 0 && -d web/node_modules ]]; then
@@ -184,7 +184,7 @@ run_pre_commit() {
   fi
 
   if [[ "${#yaml_files[@]}" -gt 0 ]]; then
-    parallel_run "yamllint" yamllint -c .yamllint.yaml "${yaml_files[@]}"
+    parallel_run "yamllint" yamllint --strict -c .yamllint.yaml "${yaml_files[@]}"
   fi
 
   if [[ "${#json_files[@]}" -gt 0 ]]; then

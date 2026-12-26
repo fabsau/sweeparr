@@ -74,8 +74,9 @@ jobs:
           cache-dependency-path: web/package-lock.json
 
       - name: Audit npm dependencies
-        working-directory: web
-        run: npm audit --audit-level=high
+        run: |
+          npm --prefix web audit --audit-level=high
+          npm --prefix scripts/openapi audit --audit-level=high
 
   trivy-fs:
     name: Trivy Filesystem & IaC Scan
